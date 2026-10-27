@@ -615,7 +615,8 @@ with saved swatches, 2–8 color stops, cyclic blending and stop opacity. Partic
 heads, world-space trails and orbs set to **Match particles** share that gradient.
 
 New panes use **Particles · Flow & motion → Center gravity**: particles return
-elastically toward the middle, then bounce off the fields. **Particles · Center gravity**
+elastically toward the middle, then bounce off the fields. The chosen particle
+count remains a persistent population, without timed respawning at the outer edge. **Particles · Center gravity**
 controls the particle spring and return damping separately from the orb bodies.
 Choose **Orbital flow** for the circulating flock; its attraction, orbital force,
 flocking and particle release controls are inactive in Center gravity mode.

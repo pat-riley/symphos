@@ -86,10 +86,11 @@ fn simulate(@builtin(global_invocation_id) gid: vec3u) {
     }
     var age=particles[i].velocity.w+max(f.clock.x,0.0);
     if f.orb_cluster.x>0.5 || f.particle_physics.x>0.5 {
-        // Recycle a bounded cloud from the orb surfaces. No CPU particles,
-        // readbacks, allocations or unbounded emission queues are involved.
+        // Initialize Center gravity once. Only Orbital flow recycles aged
+        // particles; center-bound particles keep their position and momentum.
+        // Both modes use the same fixed-capacity particle storage.
         let lifetime=3.0+hash(i+191u)*4.0;
-        if f.clock.w>0.5 || (f.clock.x>0.0 && age>lifetime) {
+        if f.clock.w>0.5 || (f.particle_physics.x<0.5 && f.clock.x>0.0 && age>lifetime) {
             let j=i%max(u32(f.orbs.x),1u);
             let cycle=u32(max(f.clock.y,0.0)/lifetime);
             let a=hash(i*17u+cycle*31u+3u)*6.2831853;
@@ -101,7 +102,7 @@ fn simulate(@builtin(global_invocation_id) gid: vec3u) {
             let surge=clamp(f.audio.x+f.orb_motion[j].w,0.0,2.0);
             v=f.orb_motion[j].xyz+safe(normal*0.8+tangent*0.5)*min(f.flock.w,0.35+f.orb_cluster.y*(0.18+surge*0.2));
             if f.particle_physics.x>0.5 {
-                // Return from a surrounding cloud, rather than emit an orbital stream.
+                // Seed the initial cloud; subsequent motion never respawns it.
                 p=normal*max(enclosure(),f.audio.w*(0.65+hash(i+83u)*0.3));
                 v=-normal*min(f.flock.w,0.35);
             }

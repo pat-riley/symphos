@@ -160,10 +160,12 @@ The development supervisor watches `crates/` including WGSL changes.
 
 New Magnosphere panes use Center gravity: a spring pulls each particle to the
 origin, with independent return damping. Orbital tangents, flocking and the legacy
-surface emission/ejection forces are bypassed. Recycled particles begin outside
-an enclosing sphere around the active fields and return inward. Orbital flow keeps
-the previous circulating simulation. This choice is independent of whether orb
-bodies use Gravity cluster or Geometric orbit. Particle state remains in fixed GPU
+surface emission/ejection forces are bypassed. A fixed population is initialized
+outside an enclosing sphere around the active fields and returns inward. Particles
+retain their evolving position and momentum without timed respawning. Resetting
+or reopening the simulation, or changing the particle count, rebuilds the population.
+Orbital flow keeps the previous circulating simulation and surface recycling.
+This choice is independent of whether orb bodies use Gravity cluster or Geometric orbit. Particle state remains in fixed GPU
 buffers; there are no interactive CPU readbacks or per-frame particle allocations.
 
 Orbs → Surface field provides Soft field, Solid surface · slide, and Hard field ·

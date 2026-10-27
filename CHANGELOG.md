@@ -5,6 +5,9 @@ All notable changes to Symphos will be documented here. The project follows
 
 ## [Unreleased]
 
+- Keep Center gravity particles as a persistent fixed population, removing timed
+  outer-cloud respawning so particles retain their position and momentum.
+
 - Add Magnosphere Center gravity particle motion with an elastic return spring
   and independent damping. Default new panes to hard outer surface fields with
   adjustable bounce and audio expansion boost. Prevent entry with swept moving/

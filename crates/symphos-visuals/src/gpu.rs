@@ -1014,6 +1014,37 @@ impl OrbitalGpu {
         f.particle_physics[2] = 6.0;
         let damped = step(f, Some(spring_seed));
         assert!(damped[0][4].abs() < spring[0][4].abs());
+        // A persistent population must not teleport back to the outer cloud
+        // when an old particle crosses the legacy 3–7 second recycle lifetime.
+        let reactive = f;
+        f.particle_physics = [1.0, 0.0, 0.0, 0.0];
+        f.clock[0] = 1.0 / 30.0;
+        let persistent_seed = [2.0, 0.0, 0.0, 0.5, 0.1, 0.0, 0.0, 10.0];
+        for tick in 0..480 {
+            f.clock[1] += f.clock[0];
+            let particles = step(f, (tick == 0).then_some(persistent_seed));
+            assert_eq!(particles.len(), 128, "population stays fixed");
+            let expected = 2.0 + (tick + 1) as f32 * f.clock[0] * 0.1;
+            for p in particles {
+                assert!(
+                    (p[0] - expected).abs() < 0.002 && p[1].abs() < 0.0001 && p[2].abs() < 0.0001,
+                    "persistent particle teleported at step {tick}: {p:?}"
+                );
+                assert_eq!(
+                    &p[4..7],
+                    &[0.1, 0.0, 0.0],
+                    "momentum survives age thresholds"
+                );
+                assert!(p[7] > 10.0, "age must never reset in Center gravity");
+            }
+        }
+        f.particle_physics[0] = 0.0;
+        let recycled = step(f, Some(persistent_seed));
+        assert!(
+            recycled.iter().all(|p| p[7] == 0.0),
+            "Orbital flow retains its surface recycling"
+        );
+        f = reactive;
         // Strong growth and intersecting fields across frame rates remain bounded.
         f.orb_field[0] = 1.0;
         f.field_contact = [2.0, 1.0, 3.0, 0.0];
@@ -1033,7 +1064,7 @@ impl OrbitalGpu {
             );
         }
         eprintln!(
-            "Hard fields: outer-shell exclusion, swept reflection, restitution, moving/growing impulses, boost, overlap, paused edits, center spring/damping and mixed-rate stress verified"
+            "Hard fields: outer-shell exclusion, swept reflection, restitution, moving/growing impulses, boost, overlap, paused edits, center spring/damping, persistent population and mixed-rate stress verified"
         );
     }
     pub fn verify_paths(&self, device: &w::Device, queue: &w::Queue) {

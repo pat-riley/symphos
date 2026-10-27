@@ -478,11 +478,13 @@ velocities, envelopes and impact history are not saved.
 
 The host uploads current/previous orb poses, radii and velocities in the shared
 GPU frame ABI. Particle simulation, surface sweeps, sphere rendering, paths,
-lensing and corona passes consume the same poses. A bounded GPU cloud recycles
-particles at moving surfaces; audio and impact envelopes add outward force.
+lensing and corona passes consume the same poses. Orbital flow recycles a bounded
+GPU cloud at moving surfaces; audio and impact envelopes add outward force.
 New panes use a separate Center gravity particle model: spring attraction to the
 origin and independent damping replace flocking, tangential circulation and surface
-emission. Particles respawn outside the field union and return toward the middle.
+emission. The fixed particle population is seeded outside the field union once and
+returns toward the middle. Center gravity has no age-based recycling; particles
+retain their state until an explicit simulation reset or population rebuild.
 Hard fields exclude orb radius + clearance + reach, reflect velocity relative to
 moving/growing surfaces, and expose restitution and an extra expansion impulse.
 Swept growing-sphere tests plus eight projection passes and a conservative escape
