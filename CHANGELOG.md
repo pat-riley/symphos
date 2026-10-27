@@ -5,6 +5,12 @@ All notable changes to Symphos will be documented here. The project follows
 
 ## [Unreleased]
 
+- Add Magnosphere Center gravity particle motion with an elastic return spring
+  and independent damping. Default new panes to hard outer surface fields with
+  adjustable bounce and audio expansion boost. Prevent entry with swept moving/
+  growing collisions and overlap correction; retain Orbital flow, solid sliding
+  and soft permeable fields as options and preserve saved legacy choices.
+
 - Use the shared gradient and swatch picker for Magnosphere particles, including
   saved palettes, 2–8 editable stops, cyclic gradients and per-stop opacity.
   Apply the same gradient to trails and orbs set to Match particles, and inherit

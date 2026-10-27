@@ -480,7 +480,16 @@ The host uploads current/previous orb poses, radii and velocities in the shared
 GPU frame ABI. Particle simulation, surface sweeps, sphere rendering, paths,
 lensing and corona passes consume the same poses. A bounded GPU cloud recycles
 particles at moving surfaces; audio and impact envelopes add outward force.
-Particle state remains on the GPU with no interactive readback. Geometric orbit
+New panes use a separate Center gravity particle model: spring attraction to the
+origin and independent damping replace flocking, tangential circulation and surface
+emission. Particles respawn outside the field union and return toward the middle.
+Hard fields exclude orb radius + clearance + reach, reflect velocity relative to
+moving/growing surfaces, and expose restitution and an extra expansion impulse.
+Swept growing-sphere tests plus eight projection passes and a conservative escape
+handle fast crossings and overlapping shells. Paused field edits project positions
+without advancing velocity or age. Older serialized scenes retain their original
+motion and solid/soft field modes. Particle state remains on the GPU with no
+interactive readback. Geometric orbit
 retains analytic placement as an explicit mode. Surface fields start enabled;
 reference grid, axes and navigator start off. Pause holds both orb dynamics and
 particles; camera navigation is independent. Source changes clear response history.

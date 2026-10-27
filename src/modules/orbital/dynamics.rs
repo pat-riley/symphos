@@ -39,6 +39,22 @@ fn hash(n: u32) -> f32 {
     ((x >> 22) ^ x) as f32 / u32::MAX as f32
 }
 
+pub(super) fn visual_radius(
+    s: &OrbitalSettings,
+    i: usize,
+    time: f32,
+    level: f32,
+    burst: f32,
+) -> f32 {
+    s.radius
+        * s.orb_scale
+        * (1.0 + s.orb_size_variation * (hash(i as u32 + 719) - 0.5))
+        * (1.0
+            + s.orb_pulse
+                * (time * s.orb_pulse_rate * std::f32::consts::TAU + i as f32 * 1.7).sin())
+        * (1.0 + level * s.orb_audio_size)
+        * (1.0 + burst * s.orb_burst_size)
+}
 #[derive(Clone, Default)]
 pub(super) struct Cluster {
     positions: [V; 5],
@@ -76,16 +92,9 @@ impl Cluster {
         })
     }
     fn radius(s: &OrbitalSettings, i: usize, time: f32, level: f32, burst: f32) -> f32 {
-        (s.radius
-            * s.orb_scale
-            * (1.0 + s.orb_size_variation * (hash(i as u32 + 719) - 0.5))
-            * (1.0
-                + s.orb_pulse
-                    * (time * s.orb_pulse_rate * std::f32::consts::TAU + i as f32 * 1.7).sin())
-            * (1.0 + level * s.orb_audio_size)
-            * (1.0 + burst * s.orb_burst_size))
-            .clamp(0.02, 2.5)
+        visual_radius(s, i, time, level, burst).clamp(0.02, 2.5)
     }
+
     pub fn update(
         &mut self,
         s: &OrbitalSettings,

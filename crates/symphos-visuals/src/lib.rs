@@ -61,6 +61,8 @@ pub struct Frame {
     pub orb_motion: [[f32; 4]; 5], // velocity + decaying contact/expansion intensity
     pub particle_palette: [f32; 4], // stop count (zero retains legacy), cyclic, reserved
     pub particle_stops: [[f32; 4]; 8], // shared sRGB stops with opacity
+    pub particle_physics: [f32; 4], // center-gravity mode, spring, damping, reserved
+    pub field_contact: [f32; 4], // behavior: 0 legacy/soft, 1 solid/slide, 2 hard/bounce; restitution, expansion boost
 }
 
 /// Bound VRAM/fill-rate at Retina resolutions. Rendering quality is per component.
@@ -180,6 +182,8 @@ mod tests {
                 paths: [0.0, 128.0, 2.0, 1.0],
                 path_style: [0.5, 1.5, 0.0, 0.0],
                 path_clock: [0.0; 4],
+                particle_physics: [0.0; 4],
+                field_contact: [0.0; 4],
                 particle_palette: [0.0; 4],
                 particle_stops: [[0.0; 4]; 8],
                 orb_cluster: [0.0; 4],
@@ -646,6 +650,32 @@ mod tests {
                             .count()
                             > 1000
                     );
+                    cluster.particle_physics = [1.0, 6.0, 0.25, 0.0];
+                    cluster.field_contact = [2.0, 0.9, 0.6, 0.0];
+                    cluster.flock[3] = 4.5;
+                    let start = std::time::Instant::now();
+                    for tick in 0..120 {
+                        cluster.orb_previous = cluster.orb_poses;
+                        cluster.clock[1] += 1.0 / 60.0;
+                        for i in 0..3 {
+                            cluster.orb_poses[i][3] =
+                                0.55 + (tick as f32 * 0.1 + i as f32).sin() * 0.3;
+                        }
+                        pixels = render(cluster);
+                    }
+                    eprintln!(
+                        "Center gravity + hard fields, 32,768 particles at 1280×720: {:.2} ms/frame (submission + GPU + image readback, synchronized)",
+                        start.elapsed().as_secs_f64() * 1000.0 / 120.0
+                    );
+                    assert!(
+                        pixels
+                            .as_chunks::<4>()
+                            .0
+                            .iter()
+                            .filter(|p| p[0].max(p[1]).max(p[2]) > 30)
+                            .count()
+                            > 1000
+                    );
                     if let Ok(directory) = std::env::var("SYMPHOS_GPU_PREVIEW_DIR") {
                         std::fs::create_dir_all(&directory).unwrap();
                         let mut ppm = b"P6\n1280 720\n255\n".to_vec();
@@ -768,6 +798,7 @@ mod tests {
                     gpu.verify_cloud(&device, &queue);
                     eprintln!("Strong flocking forces remain finite and bounded");
                     OrbitalGpu::verify_surface_fields(&device, &queue, &lib, frame);
+                    OrbitalGpu::verify_strict_fields(&device, &queue, &lib, frame);
                     OrbitalGpu::verify_optical_depth(&device, &queue, &lib, frame);
                 }
                 let mut encoder = device.create_command_encoder(&Default::default());

@@ -4,7 +4,7 @@ struct Frame {
     axis_x: vec4f, axis_y: vec4f, axis_z: vec4f,
     audio: vec4f, output: vec4f,
     particle_style: vec4f, particle_detail: vec4f, particle_color: vec4f, particle_light: vec4f, color_start: vec4f, color_end: vec4f,
-    orb_style:vec4f, orb_shape:vec4f, orb_material:vec4f, orb_surface:vec4f, orb_light:vec4f, orb_color:vec4f, orb_tint:vec4f, orb_start:vec4f, orb_end:vec4f, camera:vec4f, behavior:vec4f, dynamics:vec4f, field:vec4f, circulation:vec4f, paths:vec4f, path_style:vec4f, path_clock:vec4f, orb_field:vec4f, orb_barrier:vec4f, orb_optics:vec4f, orb_corona:vec4f, orb_flare:vec4f, orb_colors:array<vec4f,5>, orb_cluster:vec4f, orb_poses:array<vec4f,5>, orb_previous:array<vec4f,5>, orb_motion:array<vec4f,5>, particle_palette:vec4f, particle_stops:array<vec4f,8>,
+    orb_style:vec4f, orb_shape:vec4f, orb_material:vec4f, orb_surface:vec4f, orb_light:vec4f, orb_color:vec4f, orb_tint:vec4f, orb_start:vec4f, orb_end:vec4f, camera:vec4f, behavior:vec4f, dynamics:vec4f, field:vec4f, circulation:vec4f, paths:vec4f, path_style:vec4f, path_clock:vec4f, orb_field:vec4f, orb_barrier:vec4f, orb_optics:vec4f, orb_corona:vec4f, orb_flare:vec4f, orb_colors:array<vec4f,5>, orb_cluster:vec4f, orb_poses:array<vec4f,5>, orb_previous:array<vec4f,5>, orb_motion:array<vec4f,5>, particle_palette:vec4f, particle_stops:array<vec4f,8>, particle_physics:vec4f, field_contact:vec4f,
 }
 struct Particle { position: vec4f, velocity: vec4f }
 struct Cell { count: atomic<i32>, px: atomic<i32>, py: atomic<i32>, pz: atomic<i32>, vx: atomic<i32>, vy: atomic<i32>, vz: atomic<i32>, pad: i32 }
@@ -33,6 +33,28 @@ fn barrier_radius(i:u32)->f32 {
     // the obstacle independent of camera rotation. Bound extreme visual scales.
     return min(8.0,orb_visual_radius(i)*max(f.orb_style.z,1.0)+f.orb_field.y);
 }
+// Hard fields exclude the complete configured shell, independent of force strength.
+fn contact_radius(i:u32)->f32 {
+    return min(8.0,barrier_radius(i)+select(0.0,f.orb_field.z,f.field_contact.x>1.5));
+}
+fn previous_radius(i:u32)->f32 {
+    if f.orb_previous[i].w<=0.0 {return contact_radius(i);}
+    return min(8.0,f.orb_previous[i].w*max(f.orb_style.z,1.0)+f.orb_field.y+select(0.0,f.orb_field.z,f.field_contact.x>1.5));
+}
+fn enclosure()->f32 {
+    var extent=0.0;
+    if f.orb_field.x>0.5 && f.orb_barrier.z>0.5 {
+        for(var j=0u;j<u32(f.orbs.x);j++) {extent=max(extent,length(orb(j))+contact_radius(j));}
+    }
+    return extent+0.002;
+}
+fn contact_velocity(v:vec3f,normal:vec3f,center_velocity:vec3f,growth:f32,dt:f32)->vec3f {
+    if dt<=0.0 {return v;}
+    let incoming=dot(v-center_velocity-normal*growth,normal);
+    let bounce=select(0.0,f.field_contact.y,f.field_contact.x>1.5);
+    let boost=select(0.0,growth*f.field_contact.z,f.field_contact.x>1.5 && incoming<0.0);
+    return v-normal*min(incoming,0.0)*(1.0+bounce)+normal*boost;
+}
 fn cell(p: vec3f) -> vec3i { return clamp(vec3i(floor((p / f.audio.w * 0.5 + 0.5) * 16.0)), vec3i(0), vec3i(15)); }
 fn index(c: vec3i) -> u32 { return u32(c.x + c.y * 16 + c.z * 256); }
 @compute @workgroup_size(128)
@@ -43,7 +65,7 @@ fn clear_grid(@builtin(global_invocation_id) gid: vec3u) {
 }
 @compute @workgroup_size(128)
 fn bin_particles(@builtin(global_invocation_id) gid: vec3u) {
-    let i = gid.x; if i >= u32(f.clock.z) || f.clock.w > 0.5 { return; }
+    let i = gid.x; if i >= u32(f.clock.z) || f.clock.w > 0.5 || f.particle_physics.x>0.5 { return; }
     let p = particles[i]; let c = index(cell(p.position.xyz));
     // Fixed-point sums stay below i32 capacity even with all 131k particles in one cell.
     let pos = vec3i(clamp(p.position.xyz, vec3f(-12.0), vec3f(12.0)) * 512.0);
@@ -63,26 +85,32 @@ fn simulate(@builtin(global_invocation_id) gid: vec3u) {
         v = vec3f(-sin(angle), 0.0, cos(angle)) * f.flock.w * 0.6;
     }
     var age=particles[i].velocity.w+max(f.clock.x,0.0);
-    if f.orb_cluster.x>0.5 {
+    if f.orb_cluster.x>0.5 || f.particle_physics.x>0.5 {
         // Recycle a bounded cloud from the orb surfaces. No CPU particles,
         // readbacks, allocations or unbounded emission queues are involved.
         let lifetime=3.0+hash(i+191u)*4.0;
-        if f.clock.w>0.5 || age>lifetime {
+        if f.clock.w>0.5 || (f.clock.x>0.0 && age>lifetime) {
             let j=i%max(u32(f.orbs.x),1u);
             let cycle=u32(max(f.clock.y,0.0)/lifetime);
             let a=hash(i*17u+cycle*31u+3u)*6.2831853;
             let y=hash(i*23u+cycle*19u+7u)*2.0-1.0;
             let radial=sqrt(max(1.0-y*y,0.0));
             let normal=vec3f(cos(a)*radial,y,sin(a)*radial);
-            p=orb(j)+normal*(barrier_radius(j)+0.015);
+            p=orb(j)+normal*(contact_radius(j)+0.015);
             let tangent=safe(cross(normal,vec3f(0.3,1.0,0.2)));
             let surge=clamp(f.audio.x+f.orb_motion[j].w,0.0,2.0);
             v=f.orb_motion[j].xyz+safe(normal*0.8+tangent*0.5)*min(f.flock.w,0.35+f.orb_cluster.y*(0.18+surge*0.2));
+            if f.particle_physics.x>0.5 {
+                // Return from a surrounding cloud, rather than emit an orbital stream.
+                p=normal*max(enclosure(),f.audio.w*(0.65+hash(i+83u)*0.3));
+                v=-normal*min(f.flock.w,0.35);
+            }
             age=select(0.0,hash(i+97u)*lifetime,f.clock.w>0.5);
         }
     }
     var force = vec3f(0.0);
     // Bounded 27-cell aggregate flocking, rather than O(N²) pairwise neighbors.
+    if f.particle_physics.x<0.5 {
     let c = cell(p); var center = vec3f(0.0); var heading = vec3f(0.0); var total = 0.0;
     for (var z = -1; z <= 1; z++) { for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) {
         let n = c + vec3i(x,y,z);
@@ -102,10 +130,12 @@ fn simulate(@builtin(global_invocation_id) gid: vec3u) {
     if total > 1.0 {
         force += (center / total - p) * f.flock.x + (heading / total - v) * f.flock.y;
     }
+    } else {force-=p*f.particle_physics.y;}
     for (var j = 0u; j < u32(f.orbs.x); j++) {
         let d = orb(j) - p; let distance = max(length(d), 0.06); let dir = d / distance;
         let axis = safe(vec3f(sin(f32(j)*2.4)*0.5*f.circulation.x, 1.0, cos(f32(j)*1.7)*0.5*f.circulation.x));
         let strength = (1.0 + f.audio.x * f.audio.y * 3.0) / (1.0 + distance * distance * 0.3);
+        if f.particle_physics.x<0.5 {
         force += (dir * f.forces.x + safe(cross(axis, dir)) * f.forces.y) * strength;
         force -= dir * f.forces.z * (1.0 + f.audio.x * 2.0) * exp(-distance * distance / max(f.orbs.z * f.orbs.z * 3.0, 0.01));
         if f.orb_cluster.x>0.5 {
@@ -113,10 +143,11 @@ fn simulate(@builtin(global_invocation_id) gid: vec3u) {
             let shell=exp(-max(distance-r,0.0)/max(r*0.7,0.15));
             force-=dir*shell*f.orb_cluster.y*(0.1+f.audio.x*1.4+f.orb_motion[j].w*2.0);
         }
+        }
         if f.orb_field.x>0.5 {
             let gap=max(length(d)-barrier_radius(j),0.0);
             let weight=pow(clamp(1.0-gap/max(f.orb_field.z,0.001),0.0,1.0),f.orb_barrier.y);
-            force += (-dir*f.orb_field.w+safe(cross(axis,dir))*f.orb_barrier.x)*weight;
+            force += (-dir*f.orb_field.w+safe(cross(axis,dir))*f.orb_barrier.x*select(0.0,1.0,f.particle_physics.x<0.5))*weight;
         }
     }
     let phase=hash(i*7u+31u)*6.2831853;
@@ -131,54 +162,72 @@ fn simulate(@builtin(global_invocation_id) gid: vec3u) {
     // The distant safety enclosure is independent of artistic boundary strength.
     force -= safe(p)*max(radius-10.0,0.0)*20.0;
     force=safe(force)*min(length(force),f.behavior.w);
-    let dt = min(f.clock.x, 0.0666667);
-    v = (v + force * dt) * exp(-f.dynamics.x * dt);
+    let dt = clamp(f.clock.x, 0.0, 0.0666667);
+    v = (v + force * dt) * exp(-(f.dynamics.x+select(0.0,f.particle_physics.z,f.particle_physics.x>0.5)) * dt);
     let direction=select(safe(v),vec3f(cos(phase),0.0,sin(phase)),length(v)<0.0001);
-    v = direction * clamp(length(v),min(f.dynamics.y,f.flock.w),f.flock.w);
+    if dt>0.0 {v = direction * clamp(length(v),min(f.dynamics.y,f.flock.w),f.flock.w);}
     let previous=p;
     p += v * dt;
-    if length(p)>11.5 {p=safe(p)*11.5;v-=safe(p)*max(dot(v,safe(p)),0.0);}
+    if dt>0.0 && length(p)>11.5 {p=safe(p)*11.5;v-=safe(p)*max(dot(v,safe(p)),0.0);}
     if f.orb_field.x>0.5 && f.orb_barrier.z>0.5 {
-        // Sweep in the moving orb's reference frame: even a fast particle
-        // crossing a small orb in one step must encounter the surface.
-        for(var iteration=0u; iteration<4u; iteration++) {
+        // Sweep against a linearly moving AND growing sphere. Both endpoints
+        // may be outside; solving the full quadratic prevents crossing through.
+        for(var iteration=0u; iteration<8u; iteration++) {
             var corrected=false;
             for(var j=0u; j<u32(f.orbs.x); j++) {
-                let center=orb(j); let old_center=select(orb_at(j,f.clock.y-dt),f.orb_previous[j].xyz,f.orb_cluster.x>0.5);
-                let r=barrier_radius(j)+0.0005;
+                let center=orb(j);
+                let old_center=select(orb_at(j,f.clock.y-dt),f.orb_previous[j].xyz,f.orb_cluster.x>0.5);
+                let r=contact_radius(j)+0.0005;
+                let r0=previous_radius(j)+0.0005;
+                let growth=max((r-r0)/max(dt,0.0001),0.0);
+                let center_velocity=(center-old_center)/max(dt,0.0001);
                 let start=previous-old_center;
-                var relative=p-center;
-                if iteration==0u && dot(start,start)>r*r {
-                    let step=relative-start; let a=dot(step,step);
-                    let b=dot(start,step); let c=dot(start,start)-r*r;
+                if iteration==0u && dt>0.0 && dot(start,start)>r0*r0 {
+                    let step=(p-center)-start; let dr=r-r0;
+                    let a=dot(step,step)-dr*dr;
+                    let b=dot(start,step)-r0*dr; let c=dot(start,start)-r0*r0;
                     let discriminant=b*b-a*c;
-                    if a>0.0000001 && b<0.0 && discriminant>=0.0 {
-                        let hit=(-b-sqrt(discriminant))/a;
-                        if hit>=0.0 && hit<=1.0 {
-                            let normal=safe(start+step*hit);
-                            let remaining=step*(1.0-hit);
-                            relative=normal*r+remaining-normal*min(dot(remaining,normal),0.0);
-                            p=center+relative;
-                            corrected=true;
-                            var orb_velocity=(center-old_center)/max(dt,0.0001);
-                            if f.orb_cluster.x>0.5 {orb_velocity+=normal*max((orb_visual_radius(j)-f.orb_previous[j].w)/max(dt,0.0001),0.0);}
-                            v-=normal*min(dot(v-orb_velocity,normal),0.0);
-                        }
+                    var hit=2.0;
+                    if abs(a)<0.0000001 {
+                        if abs(b)>0.0000001 {let root=-c/(2.0*b);if root>=0.0 && root<=1.0 {hit=root;}}
+                    } else if discriminant>=0.0 {
+                        let root1=(-b-sqrt(discriminant))/a;let root2=(-b+sqrt(discriminant))/a;
+                        if root1>=0.0 && root1<=1.0 {hit=root1;}
+                        if root2>=0.0 && root2<=1.0 {hit=min(hit,root2);}
+                    }
+                    if hit<=1.0 {
+                        let normal=safe(start+step*hit);
+                        v=contact_velocity(v,normal,center_velocity,growth,dt);
+                        v=safe(v)*min(length(v),f.flock.w);
+                        p=mix(old_center,center,hit)+normal*mix(r0,r,hit)+v*dt*(1.0-hit);
+                        // A fast wall may outrun the particle speed cap. Keep
+                        // the particle on its contact side rather than letting
+                        // the wall engulf it and project it out the back.
+                        p+=normal*max(r-dot(p-center,normal),0.0);
+                        corrected=true;
                     }
                 }
+                let relative=p-center;
                 if length(relative)<r {
                     var normal=safe(relative);
                     if length(relative)<0.0001 {normal=vec3f(cos(phase),0.0,sin(phase));}
                     p=center+normal*r;
+                    v=contact_velocity(v,normal,center_velocity,growth,dt);
                     corrected=true;
-                    var orb_velocity=(center-old_center)/max(dt,0.0001);
-                            if f.orb_cluster.x>0.5 {orb_velocity+=normal*max((orb_visual_radius(j)-f.orb_previous[j].w)/max(dt,0.0001),0.0);}
-                    v-=normal*min(dot(v-orb_velocity,normal),0.0);
                 }
             }
             if !corrected {break;}
         }
-        v=safe(v)*min(length(v),f.flock.w);
+        // Overlapping shells can give contradictory local corrections. A bounded
+        // escape outside their enclosing sphere guarantees no residual entry.
+        var inside=false;
+        for(var j=0u;j<u32(f.orbs.x);j++) {inside=inside || distance(p,orb(j))<contact_radius(j);}
+        if inside {
+            var normal=safe(p);
+            if length(p)<0.0001 {normal=vec3f(cos(phase),0.0,sin(phase));}
+            p=normal*enclosure();
+        }
+        if dt>0.0 {v=safe(v)*min(length(v),f.flock.w);}
     }
     if f.path_clock.z>0.5 && i%u32(f.path_clock.w)==0u {
         let tracer=i/u32(f.path_clock.w);

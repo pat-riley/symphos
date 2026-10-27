@@ -24,6 +24,11 @@ macro_rules! parameters {
             pub quality:u32,
             pub attractors:u32,
             pub orb_arrangement:u32,
+            // Missing selectors preserve authored legacy particle/field behavior.
+            #[serde(default)]
+            pub particle_motion:u32,
+            #[serde(default)]
+            pub field_mode:Option<u32>,
             pub particle_shape:u32,
             #[serde(default)]
             pub palette:Option<crate::colors::Palette>,
@@ -50,12 +55,12 @@ macro_rules! parameters {
             pub auto_orbit:bool,
         }
         impl Default for OrbitalSettings {
-            fn default()->Self { Self {camera_motion:super::camera_motion::Settings::y_up_default(),$($field:$default,)*color_alpha:[255;2],orb_color_alpha:[255;7],quality:1,attractors:4,orb_arrangement:0,particle_shape:0,palette:Some(crate::colors::Palette::Spectrum),color_palette:0,color_mode:0,color_start:[20,220,255],color_end:[255,40,150],orb_style:0,orb_color_mode:0,orb_palette:2,orb_color_start:[20,220,255],orb_color_end:[255,40,150],orb_colors:[[40,200,255],[255,70,140],[255,190,40],[120,255,90],[150,90,255]],orb_field_enabled:true,orb_solid:true,show_paths:false,show_grid:false,show_axes:false,show_gizmo:false,grid_plane:0,projection:0,auto_orbit:false} }
+            fn default()->Self { Self {camera_motion:super::camera_motion::Settings::y_up_default(),$($field:$default,)*color_alpha:[255;2],orb_color_alpha:[255;7],quality:1,attractors:4,orb_arrangement:0,particle_motion:1,field_mode:Some(2),particle_shape:0,palette:Some(crate::colors::Palette::Spectrum),color_palette:0,color_mode:0,color_start:[20,220,255],color_end:[255,40,150],orb_style:0,orb_color_mode:0,orb_palette:2,orb_color_start:[20,220,255],orb_color_end:[255,40,150],orb_colors:[[40,200,255],[255,70,140],[255,190,40],[120,255,90],[150,90,255]],orb_field_enabled:true,orb_solid:true,show_paths:false,show_grid:false,show_axes:false,show_gizmo:false,grid_plane:0,projection:0,auto_orbit:false} }
         }
         impl OrbitalSettings {
             fn sanitize(&mut self) {
                 $(self.$field=if self.$field.is_finite(){self.$field.clamp($min,$max)}else{$default};)*
-                self.orb_arrangement=self.orb_arrangement.min(1); self.quality=self.quality.min(3); self.attractors=self.attractors.clamp(1,5);
+                self.particle_motion=self.particle_motion.min(1); if let Some(mode)=&mut self.field_mode {*mode=(*mode).min(2);} self.orb_arrangement=self.orb_arrangement.min(1); self.quality=self.quality.min(3); self.attractors=self.attractors.clamp(1,5);
                 self.particle_shape=self.particle_shape.min(6);
                 self.color_palette=self.color_palette.min(7);
                 self.color_mode=self.color_mode.min(4);
@@ -66,7 +71,8 @@ macro_rules! parameters {
             }
             fn controls(&mut self,ui:&mut egui::Ui,section:&str) {
                 $(if section==$section && !(stringify!($field)=="camera_orbit_speed" && super::visual_inspector(ui).is_some()) {
-                    ui.add(Parameter::new(&mut self.$field,$min..=$max,$default).key(stringify!($field)).text($label)).help_text_with(|| help::parameter(stringify!($field),$label,$help,$section,[$min as f32,$max as f32,$default as f32]));
+                    let active=match stringify!($field) {"particle_ejection"=>self.particle_motion==0,"field_bounce"|"field_expansion_boost"=>self.boundary_mode()==2,"field_flow"=>self.particle_motion==0 && self.boundary_mode()!=2,"field_repulsion"|"field_falloff"=>self.boundary_mode()!=2,_=>true};
+                    ui.add_enabled_ui(active,|ui| {ui.add(Parameter::new(&mut self.$field,$min..=$max,$default).key(stringify!($field)).text($label)).help_text_with(|| help::parameter(stringify!($field),$label,$help,$section,[$min as f32,$max as f32,$default as f32]));});
                 })*
             }
             #[cfg(test)]
@@ -79,15 +85,19 @@ macro_rules! parameters {
     }
 }
 parameters! {
+    particle_spring: 6.0, 0.0, 30.0, "Center gravity", "Particle center spring", "Pull particles elastically toward the world origin in Center gravity mode. Larger values return particles more quickly after a bounce. Orbital flow uses the existing attraction and flocking forces instead.";
+    particle_damping: 0.25, 0.0, 6.0, "Center gravity", "Return damping", "Damp particle oscillation around the center. Low values retain energetic rebounds; high values settle the return. This adds to Particle drag and does not change orb-body damping.";
+    field_bounce: 0.9, 0.0, 1.0, "Surface field", "Field bounce", "Elasticity at the Hard field boundary, in the moving surface's frame. Zero absorbs incoming normal velocity; one reflects it. The field remains non-penetrable at every value.";
+    field_expansion_boost: 0.6, 0.0, 3.0, "Surface field", "Expansion boost", "Extra outward impulse when a growing orb expands its hard field. Zero keeps the natural moving-wall bounce; larger values make audio growth launch particles more strongly. Speed limit still bounds particle velocity.";
     orb_gravity: 14.0, 0.0, 60.0, "Cluster physics", "Center spring", "Elastic attraction toward the center in Gravity cluster mode. Higher values pull the balls into a tighter knot; zero lets them drift.";
     orb_damping: 1.2, 0.0, 6.0, "Cluster physics", "Orb damping", "Dissipate orb momentum. Low damping gives longer elastic rebounds; high damping settles the cluster faster. Particle drag is independent.";
     orb_restitution: 0.78, 0.0, 1.0, "Cluster physics", "Orb bounce", "Elasticity of collisions between balls. Zero absorbs the collision; one preserves the relative impact speed. Audio expansion changes the collision radius as well as the visible sphere.";
     orb_audio_kick: 1.4, 0.0, 4.0, "Cluster physics", "Audio impulse", "Kick the balls outward on rising energy in their bass-to-treble territories. Center spring draws them back. Zero retains size-driven collisions without an extra impulse.";
-    particle_ejection: 4.0, 0.0, 12.0, "Cluster physics", "Particle release", "Launch particles from the moving orb surfaces and push nearby trails outward with audio and collision surges. Zero removes the extra launch force while retaining gravity and surface avoidance.";
+    particle_ejection: 4.0, 0.0, 12.0, "Cluster physics", "Particle release", "In Orbital flow, launch particles from moving orb surfaces and push nearby trails outward with audio and collision surges. Center gravity instead returns particles inward and uses field bounce and expansion boost for outward kicks.";
     cohesion: 0.35, 0.0, 4.0, "Flocking", "Cohesion", "Pull nearby particles toward one another, gathering them into groups. Higher values make tighter schools; lower values let streams spread out.";
     alignment: 0.65, 0.0, 4.0, "Flocking", "Alignment", "Encourage nearby particles to travel in the same direction. Higher values create organized currents; lower values let individual directions differ.";
     separation: 0.8, 0.0, 4.0, "Flocking", "Separation", "Push crowded groups apart so particles have room to move. This estimates local crowding rather than testing collisions between every pair of particles.";
-    speed: 3.2, 0.1, 6.0, "Particle motion", "Speed limit", "Maximum particle speed in world units per second. Motion uses elapsed time, independent of display FPS.";
+    speed: 4.5, 0.1, 6.0, "Particle motion", "Speed limit", "Maximum particle speed in world units per second. Motion uses elapsed time, independent of display FPS.";
     attraction: 1.0, 0.0, 5.0, "Attraction and orbit", "Attraction", "Pull particles toward the moving attractor orbs.";
     orbit: 1.8, -4.0, 4.0, "Attraction and orbit", "Orbital force", "Tangential force around each orb's tilted axis. Negative reverses circulation.";
     repulsion: 3.5, 0.0, 8.0, "Attraction and orbit", "Core repulsion", "Push particles away from orb centers, opening luminous cavities.";
@@ -175,8 +185,8 @@ parameters! {
     orb_burst_size: 0.2, 0.0, 1.0, "Transient flares", "Burst expansion", "Expand orbs during a burst, as a fraction of their resting radius. Zero changes light only. The optional surface field follows the changing radius so the swarm moves around the expanded orb.";
     orb_burst_drive: 0.0, 0.0, 1.0, "Transient flares", "Burst drive", "Manual flare envelope. Map a kick, MIDI pad, LFO or other Signal here to control the flash directly. This combines with automatic bursts and works even when no main audio is connected.";
     field_clearance: 0.08, 0.0, 1.5, "Surface field", "Surface clearance", "Extra space in world units around each visible orb. The field follows visual size, size variation, pulse and audio expansion. Stretched orbs use a surrounding sphere. The protective radius is capped at eight world units for extreme visual scales. Increase clearance to leave an empty halo around the surface.";
-    field_reach: 0.8, 0.05, 4.0, "Surface field", "Field reach", "How far beyond the protected surface particles begin turning away. A broad field makes gentle sweeping detours; a narrow field produces close surface-hugging flow.";
-    field_repulsion: 12.0, 0.0, 40.0, "Surface field", "Field repulsion", "Outward push within the surface field. Raise it to resist attraction before particles reach the orb. Zero removes the soft push; Solid surface can still keep particle centers outside.";
+    field_reach: 0.8, 0.05, 4.0, "Surface field", "Field reach", "Thickness beyond the orb plus clearance. Hard field uses the outer edge as its collision boundary; particles cannot enter this volume. Soft field and Solid surface use it as a gradual force falloff.";
+    field_repulsion: 12.0, 0.0, 40.0, "Surface field", "Field repulsion", "Soft outward force in the field. Soft field is permeable; Solid surface prevents core penetration. Hard field bounces at the outer edge regardless of this force, so zero still gives an impenetrable boundary.";
     field_flow: 2.0, -8.0, 8.0, "Surface field", "Surface circulation", "Additional sideways motion near the orb, guiding particles around its surface. Positive follows Orbital force's positive direction; negative reverses it. Zero lets particles slide in their incoming direction.";
     field_falloff: 1.5, 0.25, 4.0, "Surface field", "Field falloff", "Shape the field's fade toward its outer edge. Low values spread the push and circulation throughout the field; high values concentrate them near the surface.";
     path_count: 128.0, 16.0, 512.0, "Paths and trails", "Traced particles", "How many evenly distributed particles leave a visible path. Start near 64 to inspect individual routes; more paths show the overall flow but can become crowded. Rounded to a whole number.";
@@ -205,6 +215,7 @@ pub struct Orbital {
     energy: f32,
     burst: BurstEnvelope,
     cluster: dynamics::Cluster,
+    previous_radii: [f32; 5],
 }
 impl Orbital {
     pub(super) fn set_palette(&mut self, palette: crate::colors::Palette) {
@@ -229,6 +240,7 @@ impl Orbital {
         self.energy = 0.0;
         self.burst = BurstEnvelope::default();
         self.cluster = dynamics::Cluster::default();
+        self.previous_radii = [0.0; 5];
     }
     pub fn release_if_inactive(&mut self) {
         if self.last.is_some() {
@@ -335,6 +347,31 @@ impl Orbital {
             ]
         };
         let (particle_palette, particle_stops) = s.gpu_palette(theme);
+        let field_mode = s.boundary_mode();
+        let mut previous = self.cluster.previous;
+        let radii = std::array::from_fn(|i| {
+            if s.orb_arrangement == 0 {
+                self.cluster.poses()[i][3]
+            } else {
+                dynamics::visual_radius(
+                    s,
+                    i,
+                    self.time,
+                    self.energy,
+                    (burst * s.orb_burst).max(s.orb_burst_drive),
+                )
+            }
+        });
+        if s.orb_arrangement == 1 {
+            for i in 0..5 {
+                previous[i][3] = if self.previous_radii[i] > 0.0 {
+                    self.previous_radii[i]
+                } else {
+                    radii[i]
+                };
+            }
+        }
+        self.previous_radii = radii;
         self.gpu.show(
             ui,
             rect,
@@ -350,7 +387,19 @@ impl Orbital {
                     0.0,
                 ],
                 orb_poses: self.cluster.poses(),
-                orb_previous: self.cluster.previous,
+                orb_previous: previous,
+                particle_physics: [
+                    s.particle_motion as f32,
+                    s.particle_spring,
+                    s.particle_damping,
+                    0.0,
+                ],
+                field_contact: [
+                    field_mode as f32,
+                    s.field_bounce,
+                    s.field_expansion_boost,
+                    0.0,
+                ],
                 orb_motion: self.cluster.motion(),
                 look: [s.size, s.streak, s.brightness, s.hue],
                 light: [s.lighting, s.bloom, s.exposure, s.trails],
@@ -384,7 +433,7 @@ impl Orbital {
                 orb_barrier: [
                     s.field_flow,
                     s.field_falloff,
-                    s.orb_solid as u8 as f32,
+                    (field_mode > 0) as u8 as f32,
                     s.orb_particle_light,
                 ],
                 orb_optics: [
@@ -519,6 +568,9 @@ fn wrap_angle(v: f32) -> f32 {
 }
 
 impl OrbitalSettings {
+    fn boundary_mode(&self) -> u32 {
+        self.field_mode.unwrap_or(u32::from(self.orb_solid))
+    }
     fn gpu_palette(&self, theme: &AppTheme) -> ([f32; 4], [[f32; 4]; 8]) {
         self.palette.map_or(([0.0; 4], [[0.0; 4]; 8]), |palette| {
             let gradient = palette.gradient(theme);
@@ -609,6 +661,8 @@ impl OrbitalSettings {
         self.orb_burst_size = 0.2;
         self.orb_field_enabled = true;
         self.orb_solid = true;
+        self.field_mode = Some(1);
+        self.particle_motion = 0;
         self.field_clearance = 0.05;
         self.field_reach = 1.2;
         self.field_repulsion = 18.0;

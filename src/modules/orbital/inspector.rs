@@ -17,6 +17,8 @@ enum Extra {
     OrbPalette,
     Field,
     Physics,
+    ParticleMotion,
+    Gravity,
     CameraBasic,
     CameraAdvanced,
     Guides,
@@ -42,7 +44,13 @@ const PARTICLES: &[Group] = &[
     group("Appearance", "Particle appearance", true, Extra::None),
     group("Color", "Particle color", false, Extra::ParticleColor),
     group("Orientation", "Particle orientation", false, Extra::None),
-    group("Flow & motion", "Particle motion", false, Extra::None),
+    group(
+        "Flow & motion",
+        "Particle motion",
+        true,
+        Extra::ParticleMotion,
+    ),
+    group("Center gravity", "Center gravity", true, Extra::Gravity),
     group("Flocking", "Flocking", false, Extra::None),
     group("Turbulence", "Turbulence", false, Extra::None),
     group("Cloud boundaries", "Cloud boundaries", false, Extra::None),
@@ -152,7 +160,15 @@ pub(super) fn controls(ui: &mut egui::Ui, orbital: &mut Orbital) {
                     } else {
                         extras(ui, &mut orbital.settings, g.extra);
                     }
-                    if g.extra == Extra::Physics {
+                    if g.extra == Extra::Gravity {
+                        ui.add_enabled_ui(orbital.settings.particle_motion == 1, |ui| {
+                            orbital.settings.controls(ui, g.numeric)
+                        });
+                    } else if matches!(g.numeric, "Flocking" | "Attraction and orbit") {
+                        ui.add_enabled_ui(orbital.settings.particle_motion == 0, |ui| {
+                            orbital.settings.controls(ui, g.numeric)
+                        });
+                    } else if g.extra == Extra::Physics {
                         ui.add_enabled_ui(orbital.settings.orb_arrangement == 0, |ui| {
                             orbital.settings.controls(ui, g.numeric)
                         });
@@ -307,9 +323,22 @@ fn extras(ui: &mut egui::Ui, s: &mut OrbitalSettings, extra: Extra) {
             }
         }
         Extra::Physics => {}
+        Extra::ParticleMotion => choice(
+            ui,
+            "Particle motion model",
+            &mut s.particle_motion,
+            &["Orbital flow", "Center gravity"],
+            "Center gravity pulls particles elastically toward the origin without tangential circulation or flock alignment. Hard fields bounce them away and audio expansion launches them outward. Orbital flow restores the circulating flock.",
+        ),
+        Extra::Gravity => {}
         Extra::Field => {
-            ui.checkbox(&mut s.orb_field_enabled,"Enable surface field").help_text("Bend particles around each orb with an adjustable repulsive and circulating field. Off preserves the original center attraction and repulsion.");
-            ui.add_enabled_ui(s.orb_field_enabled,|ui| {ui.checkbox(&mut s.orb_solid,"Solid surface").help_text("Keep particle centers outside the orb plus clearance, sliding along its moving surface. Off leaves a permeable soft field. Visibility is independently controlled by Core occlusion in Lens & depth. Avoid deeply overlapping large orbs for clean flow.");});
+            ui.checkbox(&mut s.orb_field_enabled,"Enable surface field").help_text("Keep particles outside each orb or its outer shell, or use a permeable soft field. Disable to allow passage while retaining the selected particle motion model.");
+            ui.add_enabled_ui(s.orb_field_enabled,|ui| {
+                let mut mode=s.boundary_mode(); let previous=mode;
+                choice(ui,"Field behavior",&mut mode,&["Soft field","Solid surface · slide","Hard field · bounce"],
+                    "Soft field can be entered. Solid surface prevents entry into the orb plus clearance and lets particles slide. Hard field excludes the entire volume out to Field reach, reflects incoming particles and transfers momentum from expanding or moving orbs.");
+                if mode!=previous {s.field_mode=Some(mode);s.orb_solid=mode>0;}
+            });
         }
         Extra::CameraBasic => camera::basic_controls(ui, s),
         Extra::CameraAdvanced => camera::advanced_controls(ui, s),
@@ -345,7 +374,7 @@ mod tests {
             }
         }
         let fields = OrbitalSettings::inspector_fields();
-        assert_eq!(fields.len(), 116);
+        assert_eq!(fields.len(), 120);
         let mut seen = std::collections::HashSet::new();
         for &(field, group) in &fields {
             assert!(seen.insert(field), "duplicate field {field}");

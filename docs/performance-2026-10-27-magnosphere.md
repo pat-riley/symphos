@@ -38,3 +38,26 @@ Sustained multi-pane memory use and capture-to-visible response remain manual
 acceptance checks. No general particle-to-particle rigid-body solver is introduced:
 orb-to-orb contacts run on the CPU; particle flocking and orb-surface avoidance
 remain on the GPU.
+
+## Hard fields and Center gravity follow-up
+
+On the same adapter/profile, a later 120-frame run with three uploaded test orbs
+and changing radii measured **1.07 ms/frame** for Center gravity plus hard fields,
+32,768 particles at 1280×720, including submission, synchronized GPU work and image
+readback. The circulating cluster configuration in that run measured 1.33 ms/frame.
+These configurations differ in active forces; this is not a general before/after
+speed claim. Center gravity skips spatial particle binning and neighbor aggregation.
+The new physics uniform rows add 32 bytes; particle/path storage budgets are unchanged.
+
+The real compute test additionally seeds known particle states to check outer-shell
+exclusion at zero repulsion, swept entry when both endpoints are outside, bounce
+at restitution zero/one, growing and translating field impulses, expansion boost,
+intersecting shells, paused edits without age/velocity advancement, center spring
+and damping with legacy orbital/flocking forces turned up, and 180 frames of
+speed-bounded, finite stress at mixed 30/60/120 Hz steps. The existing legacy field,
+optics, world-path, palette, resizing and independent-instance checks still pass.
+
+Hard fields constrain particle centers. Sprite extent and historical path segments
+are visual geometry rather than colliding bodies. Extreme intersecting shells may
+use a conservative outward position correction to enforce exclusion. This test
+does not measure long-running memory usage or audio capture latency.

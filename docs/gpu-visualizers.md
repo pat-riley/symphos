@@ -61,7 +61,7 @@ particle identity, speed, distance, height or nearest attractor. Spread, offset,
 saturation and cycling are continuous macro targets. The non-spectral gradients
 ping-pong at their ends when animated; Monochrome is neutral white. Attractor
 brightness is independent, including zero to hide spheres without removing forces.
-All 116 continuous parameters can be assigned to scene macros. Shapes, palette,
+All 120 continuous parameters can be assigned to scene macros. Shapes, palette,
 color driver and swatches are saved inspector choices. Existing projects default
 to the original spectral soft-glow look. Appearance edits also redraw paused views.
 
@@ -156,27 +156,42 @@ paused resize, soaks the default simulation for a minute and checks finite state
 layout, window presentation, other components and external display overhead.
 The development supervisor watches `crates/` including WGSL changes.
 
-## Optional orb surface field
+## Particle motion and orb surface fields
 
-Orbs → Surface field adds an opt-in surface interaction layer without changing
-legacy scenes. Surface clearance expands a spherical obstacle around the rendered
-orb; visual scale, per-orb size variation, pulse and audio expansion all contribute.
-A stretched silhouette uses a conservative surrounding sphere. Extreme obstacle
-radii are limited to eight world units. Field reach, repulsion, falloff and signed
-surface circulation control a soft force outside that boundary. These five numeric
-controls are scene-persisted and macro-addressable.
+New Magnosphere panes use Center gravity: a spring pulls each particle to the
+origin, with independent return damping. Orbital tangents, flocking and the legacy
+surface emission/ejection forces are bypassed. Recycled particles begin outside
+an enclosing sphere around the active fields and return inward. Orbital flow keeps
+the previous circulating simulation. This choice is independent of whether orb
+bodies use Gravity cluster or Geometric orbit. Particle state remains in fixed GPU
+buffers; there are no interactive CPU readbacks or per-frame particle allocations.
 
-Solid surface uses a swept segment/sphere test in the moving orb's reference frame
-plus penetration correction, preserving tangential motion rather than bouncing.
-It can be disabled for a permeable field, or the whole field can be disabled for
-original pass-through dynamics. Correction uses up to four bounded passes for
-multiple orbs and exits early without contacts. Avoid deeply overlapping large
-orbs: this is an artistic steering/avoidance model, not a rigid-body solver. The
-surface collision does not control visibility; Core occlusion in Orbs → Lens & depth
-independently hides particles behind the visible surface.
+Orbs → Surface field provides Soft field, Solid surface · slide, and Hard field ·
+bounce. Clearance expands the rendered conservative sphere (including aspect,
+size variation, pulse and audio); hard mode adds Field reach to the forbidden
+radius. Obstacle radii are capped at eight world units. Soft mode is permeable.
+Solid mode preserves tangential slide at the orb-plus-clearance surface. Hard
+mode reflects relative normal velocity with adjustable restitution and optional
+extra expansion impulse. The particle speed limit applies after impulses.
 
-Metal tests cover fast particles crossing a complete orb in one step, disabled
-and soft-field passage, and clearance around multiple moving/pulsing orbs.
+Swept collisions solve a quadratic against linearly moving and growing spheres,
+including when both particle endpoints lie outside. Current/previous host radii
+include audio size and bursts in both orb arrangements. A fast moving boundary
+that outruns the speed cap still projects particles onto the contact side. Eight
+bounded projection passes resolve multiple fields; remaining overlaps escape to
+a conservative enclosing sphere to guarantee exclusion. Extreme overlapping
+fields can therefore produce visible outward corrections. This is a discrete
+particle-center constraint; oversized sprites or saved trail history can visually
+cross a field. Core occlusion remains a separate visibility control.
+
+Paused hard-field parameter edits run position correction without advancing age,
+velocity or the simulation clock. Legacy scenes missing the new mode fields retain
+Orbital flow and their previous solid/soft choice. Numeric spring, damping,
+bounce and expansion-boost controls are persisted and macro-addressable.
+
+Real GPU checks cover fast outer-shell crossings, restitution, disabled/soft
+passage, moving and growing fields, expansion boost, overlapping fields, paused
+edits, center spring/damping and finite, speed-bounded mixed-frame-rate stress.
 
 ## Lensing cores, corona and transient flares
 
@@ -227,7 +242,7 @@ running the ignored GPU test to export optional PPM proof renders.
 The inspector now has five categories:
 
 - **Particles:** population/quality, size/shape, appearance, color, orientation,
-  flow/motion, flocking, turbulence, cloud boundaries, and paths/trails.
+  flow/motion, center gravity, flocking, turbulence, cloud boundaries, and paths/trails.
 - **Orbs:** arrangement/motion, size/shape, appearance, color/palette, lighting,
   surface details, size pulsing, attraction/orbit, surface field, lens/depth,
   and corona/rays.

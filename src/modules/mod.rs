@@ -1964,6 +1964,7 @@ pub(crate) fn settings_group_with_default(
                 "Particles",
                 "Population & quality"
                 | "Flow & motion"
+                | "Center gravity"
                 | "Flocking"
                 | "Turbulence"
                 | "Cloud boundaries",

@@ -614,7 +614,19 @@ controls center spring, damping, bounce, audio impulse and particle release.
 with saved swatches, 2–8 color stops, cyclic blending and stop opacity. Particle
 heads, world-space trails and orbs set to **Match particles** share that gradient.
 
-The inspector exposes 116 continuous parameters that can be dragged
+New panes use **Particles · Flow & motion → Center gravity**: particles return
+elastically toward the middle, then bounce off the fields. **Particles · Center gravity**
+controls the particle spring and return damping separately from the orb bodies.
+Choose **Orbital flow** for the circulating flock; its attraction, orbital force,
+flocking and particle release controls are inactive in Center gravity mode.
+
+**Orbs · Surface field → Hard field · bounce** blocks the complete shell out to
+**Field reach**, even at zero repulsion. **Field bounce** sets restitution and
+**Expansion boost** adds launch energy when audio grows the orbs. **Solid surface · slide**
+blocks only the orb plus clearance; **Soft field** permits passage. Existing saved
+panes retain their prior particle motion and surface behavior until changed.
+
+The inspector exposes 120 continuous parameters that can be dragged
 onto scene macros and connected to Signals. Audio force/light provide optional
 main-audio response; turn those down to use only manual controls and signal mappings.
 

@@ -410,3 +410,34 @@ fn shared_particle_gradients_preserve_stops_opacity_and_legacy_rendering() {
     assert_eq!(saved.selected_palette(), Palette::Custom(gradient));
     assert!(OrbitalSettings::default().palette.is_some());
 }
+
+#[test]
+fn particle_physics_defaults_legacy_modes_and_persistence() {
+    let settings = OrbitalSettings::default();
+    assert_eq!(settings.particle_motion, 1);
+    assert_eq!(settings.boundary_mode(), 2);
+    let mut old = serde_json::to_value(&settings).unwrap();
+    old.as_object_mut().unwrap().remove("particle_motion");
+    old.as_object_mut().unwrap().remove("field_mode");
+    for solid in [false, true] {
+        old["orb_solid"] = solid.into();
+        let restored: OrbitalSettings = serde_json::from_value(old.clone()).unwrap();
+        assert_eq!(restored.particle_motion, 0);
+        assert_eq!(restored.boundary_mode(), u32::from(solid));
+    }
+    let decoded: OrbitalSettings =
+        serde_json::from_value(serde_json::to_value(&settings).unwrap()).unwrap();
+    assert_eq!(decoded, settings);
+    let mut hostile = OrbitalSettings {
+        particle_motion: u32::MAX,
+        field_mode: Some(u32::MAX),
+        particle_spring: f32::NAN,
+        field_bounce: 3.0,
+        ..settings
+    };
+    hostile.sanitize();
+    assert_eq!(hostile.particle_motion, 1);
+    assert_eq!(hostile.boundary_mode(), 2);
+    assert_eq!(hostile.particle_spring, 6.0);
+    assert_eq!(hostile.field_bounce, 1.0);
+}

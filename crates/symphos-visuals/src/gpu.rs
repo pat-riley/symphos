@@ -619,7 +619,10 @@ impl OrbitalGpu {
         ];
         // Resizing clears history naturally through fresh, zero-initialized textures.
         queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&frame));
-        if frame.clock[0] > 0.0 || !self.initialized {
+        if frame.clock[0] > 0.0
+            || !self.initialized
+            || (paused_edit && frame.field_contact[0] > 1.5 && frame.orb_field[0] > 0.5)
+        {
             let mut pass = encoder.begin_compute_pass(&w::ComputePassDescriptor {
                 label: Some("Spatial flocking"),
                 timestamp_writes: None,
@@ -882,6 +885,155 @@ impl OrbitalGpu {
         }
         eprintln!(
             "Orb fields: swept collision, disabled/soft passage, moving and pulsing surface clearance verified"
+        );
+    }
+    /// Exercise the actual compute shader, including cases a force-only field
+    /// cannot enforce. Particle state is read back only by this ignored GPU test.
+    pub fn verify_strict_fields(device: &w::Device, queue: &w::Queue, lib: &Library, mut f: Frame) {
+        let mut gpu = Self::new(device, lib, 128, [64, 64]);
+        f.clock = [1.0 / 15.0, 0.0, 128.0, 0.0];
+        f.orbs = [1.0, 0.0, 0.1, 0.0];
+        f.orb_style[1] = 1.0;
+        f.orb_style[2] = 1.0;
+        f.orb_shape = [0.0; 4];
+        f.orb_flare = [0.0; 4];
+        f.orb_cluster = [1.0, 0.0, 0.0, 0.0];
+        f.orb_poses = [[0.0, 0.0, 0.0, 0.1]; 5];
+        f.orb_previous = f.orb_poses;
+        f.orb_motion = [[0.0; 4]; 5];
+        f.flock = [0.0, 0.0, 0.0, 6.0];
+        f.forces = [0.0; 4];
+        f.dynamics = [0.0; 4];
+        f.field = [0.0, 1.0, 1.0, 0.0];
+        f.paths = [0.0; 4];
+        f.orb_field = [1.0, 0.0, 0.4, 0.0];
+        f.orb_barrier = [0.0, 1.5, 1.0, 0.0];
+        f.field_contact = [2.0, 1.0, 0.0, 0.0];
+        f.particle_physics = [0.0; 4];
+        let mut step = |frame: Frame, seed: Option<[f32; 8]>| {
+            if let Some(seed) = seed {
+                queue.write_buffer(
+                    &gpu.particles[gpu.current],
+                    0,
+                    bytemuck::cast_slice(&vec![seed; 128]),
+                );
+                gpu.initialized = true;
+            }
+            let mut encoder = device.create_command_encoder(&Default::default());
+            gpu.prepare(device, queue, &mut encoder, lib, frame, [64, 64]);
+            queue.submit([encoder.finish()]);
+            gpu.read_particles(device, queue)
+        };
+        let incoming = [0.7, 0.0, 0.0, 0.5, -6.0, 0.0, 0.0, 0.25];
+        let elastic = step(f, Some(incoming));
+        assert!(
+            elastic.iter().all(|p| p[0] > 0.69 && p[4] > 5.99),
+            "hard outer shell must reflect fast crossing: {:?}",
+            elastic[0]
+        );
+        f.field_contact[1] = 0.0;
+        let absorbed = step(f, Some(incoming));
+        assert!(
+            absorbed
+                .iter()
+                .all(|p| p[0] >= 0.5004 && p[4].abs() < 0.001)
+        );
+        f.orb_barrier[2] = 0.0;
+        f.field_contact[0] = 0.0;
+        assert!(
+            step(f, Some(incoming)).iter().all(|p| p[0] < 0.31),
+            "soft field must remain permeable"
+        );
+        f.orb_barrier[2] = 1.0;
+        f.field_contact = [2.0, 0.0, 0.0, 0.0];
+        f.orb_poses[0][3] = 0.2;
+        let stationary = [0.55, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.25];
+        let growing = step(f, Some(stationary));
+        assert!(
+            growing.iter().all(|p| p[0] >= 0.6004 && p[4] > 1.49),
+            "expanding field transfers momentum: {:?}",
+            growing[0]
+        );
+        f.field_contact[2] = 1.0;
+        let boosted = step(f, Some(stationary));
+        assert!(
+            boosted[0][4] > growing[0][4] + 1.4,
+            "growth boost adds launch velocity"
+        );
+        f.field_contact[1] = 1.0;
+        f.field_contact[2] = 0.0;
+        f.orb_poses[0] = [0.3, 0.0, 0.0, 0.1];
+        f.orb_previous[0] = [-0.8, 0.0, 0.0, 0.1];
+        let moved = step(f, Some([0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.25]));
+        assert!(
+            moved[0][0] >= 0.8004 && moved[0][4] > 5.99,
+            "moving field launches stationary particle"
+        );
+        // Paused parameter edits enforce exclusion without advancing age or velocity.
+        f.clock[0] = 0.0;
+        f.orbs[0] = 5.0;
+        for j in 0..5 {
+            f.orb_poses[j] = [(j as f32 - 2.0) * 0.08, 0.0, 0.0, 0.7];
+        }
+        f.orb_previous = f.orb_poses;
+        let paused = step(f, Some([0.0, 0.0, 0.0, 0.5, 0.1, 0.2, 0.3, 0.25]));
+        let outside = |particles: &[[f32; 8]], frame: Frame| {
+            for p in particles {
+                assert!(p.iter().all(|x| x.is_finite()));
+                for j in 0..frame.orbs[0] as usize {
+                    let center = frame.orb_poses[j];
+                    let r = (center[3] * frame.orb_style[2].max(1.0)
+                        + frame.orb_field[1]
+                        + frame.orb_field[2])
+                        .min(8.0);
+                    let d = ((p[0] - center[0]).powi(2)
+                        + (p[1] - center[1]).powi(2)
+                        + (p[2] - center[2]).powi(2))
+                    .sqrt();
+                    assert!(
+                        d >= r - 0.0001,
+                        "overlapping hard field penetration: {d} < {r}"
+                    );
+                }
+            }
+        };
+        outside(&paused, f);
+        assert_eq!(&paused[0][4..], &[0.1, 0.2, 0.3, 0.25]);
+        f.clock[0] = 1.0 / 60.0;
+        f.orb_field[0] = 0.0;
+        f.particle_physics = [1.0, 6.0, 0.0, 0.0];
+        f.flock = [4.0, 4.0, 4.0, 6.0];
+        f.forces = [5.0, 4.0, 8.0, 0.0];
+        let spring_seed = [2.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.25];
+        let spring = step(f, Some(spring_seed));
+        assert!(spring[0][0] < 2.0 && (spring[0][4] + 0.2).abs() < 0.0001);
+        assert!(
+            spring[0][5].abs() < 0.0001 && spring[0][6].abs() < 0.0001,
+            "center gravity ignores orbital and flocking forces"
+        );
+        f.particle_physics[2] = 6.0;
+        let damped = step(f, Some(spring_seed));
+        assert!(damped[0][4].abs() < spring[0][4].abs());
+        // Strong growth and intersecting fields across frame rates remain bounded.
+        f.orb_field[0] = 1.0;
+        f.field_contact = [2.0, 1.0, 3.0, 0.0];
+        for tick in 0..180 {
+            f.clock[0] = [1.0 / 30.0, 1.0 / 60.0, 1.0 / 120.0][tick % 3];
+            f.clock[1] += f.clock[0];
+            f.orb_previous = f.orb_poses;
+            for j in 0..5 {
+                f.orb_poses[j][3] = 0.2 + ((tick as f32 * 0.2 + j as f32).sin() * 0.5 + 0.5) * 1.8;
+            }
+            let particles = step(f, None);
+            outside(&particles, f);
+            assert!(
+                particles
+                    .iter()
+                    .all(|p| (p[4] * p[4] + p[5] * p[5] + p[6] * p[6]).sqrt() <= 6.001)
+            );
+        }
+        eprintln!(
+            "Hard fields: outer-shell exclusion, swept reflection, restitution, moving/growing impulses, boost, overlap, paused edits, center spring/damping and mixed-rate stress verified"
         );
     }
     pub fn verify_paths(&self, device: &w::Device, queue: &w::Queue) {

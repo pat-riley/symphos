@@ -7,8 +7,14 @@ pub(super) fn parameter(
     range: [f32; 3],
 ) -> String {
     let tip = match field {
-        "field_clearance" | "field_reach" | "field_repulsion" | "field_flow" | "field_falloff" => {
-            "Enable the surface field in Orbs → Surface field first. Start with Solid surface on, reach 0.8 and circulation 2. Increase reach for smoother detours and clearance for a wider halo. Solid surface prevents penetration even when attraction wins; turn it off for a soft, permeable field. Use particle paths to inspect the flow. Core occlusion in Orbs → Lens & depth controls whether particles behind an orb remain visible."
+        "field_clearance"
+        | "field_reach"
+        | "field_repulsion"
+        | "field_flow"
+        | "field_falloff"
+        | "field_bounce"
+        | "field_expansion_boost" => {
+            "Enable the surface field in Orbs → Surface field. Hard field blocks the entire shell out to Field reach, even with zero repulsion; Field bounce reflects incoming motion and Expansion boost strengthens kicks from audio-driven growth. Solid surface slides at the orb plus clearance, and Soft field allows entry. Surface circulation applies only to Orbital flow. Particle centers are constrained; large sprites and older trail segments can still overlap visually. Core occlusion controls visibility separately."
         }
         "orb_core_darkness" | "orb_lens" | "orb_lens_reach" | "orb_dispersion" => {
             "Start with Lensing swarm in Rendering → Starting looks. Core occlusion gives depth by hiding particles behind each orb while foreground particles remain visible. Lens warp bends the rendered image around that shape; Orbs → Surface field controls the actual movement. A little dispersion adds color at the rim. These are stylized optical effects rather than a physical relativity simulation."
@@ -24,6 +30,9 @@ pub(super) fn parameter(
         | "orb_burst_drive" => {
             "Automatic bursts detect sudden energy increases in the main audio. For precise control, map your own prepared Signal to Burst drive; it works with audio, MIDI or an LFO. Use a short release for kicks or a longer one for swelling light. Burst expansion also moves the surface field, pushing particles around the growing orb."
         }
+        "particle_spring" | "particle_damping" => {
+            "Choose Center gravity in Particles → Flow & motion. The particle spring pulls toward the world origin; Return damping controls how much momentum survives each outward kick. Use Hard field · bounce under Orbs → Surface field to exclude the shell. These controls are separate from the spring and damping that move the orb bodies."
+        }
         "cohesion" => {
             "Turn this up to gather particles into schools; turn it down to let separate streams drift apart. Balance it with Separation so the cloud does not bunch into a dense knot."
         }
@@ -37,7 +46,7 @@ pub(super) fn parameter(
             "Try showing a few particle paths and hiding the orbs temporarily. You can see whether the current circles one axis or twists through several planes."
         }
         "attraction" | "repulsion" | "radius" => {
-            "Attraction draws particles toward orb centers. Core repulsion keeps them away from the immediate center. The balance creates the cavity around each orb; changing visual size does not change that legacy cavity. For surface-following avoidance, enable the surface field and Solid surface under Orbs."
+            "Attraction draws particles toward orb centers. Core repulsion keeps them away from the immediate center. The balance creates the cavity around each orb; changing visual size does not change that legacy cavity. For surface-following avoidance, choose Solid surface · slide or Hard field · bounce under Orbs → Surface field. Attraction and Core repulsion apply only to Orbital flow."
         }
         "noise" | "noise_scale" | "noise_speed" => {
             "Start with low turbulence to establish a recognizable orbit, then add it gradually. Strength sets how hard it pushes, scale sets the size of the bends, and evolution sets how quickly the field changes."
@@ -101,7 +110,7 @@ pub(super) fn parameter(
                 "Gravity cluster uses spring attraction and orb collisions. Geometric orbit uses the spacing and angular motion controls to restore prescribed paths. Camera zoom changes only framing."
             }
             "Cluster physics" => {
-                "Center spring pulls the balls into a knot. Orb bounce and damping control elastic impacts; Audio impulse adds outward kicks on attacks. Each ball's bass-to-treble territory controls its radius, so expansion also pushes its neighbors. Particle release sends nearby trails outward on expansion and collision surges. These controls apply to Gravity cluster; particle Attraction and Surface field are independent."
+                "Center spring pulls the balls into a knot. Orb bounce and damping control elastic impacts; Audio impulse adds outward kicks on attacks. Each ball's bass-to-treble territory controls its radius, so expansion also pushes its neighbors. Particle release applies to Orbital flow. Center gravity instead returns particles inward and uses the moving hard field plus Expansion boost to launch them outward. Orb-body physics and particle motion are independent choices."
             }
             _ => {
                 "Try small adjustments while keeping the other controls steady. Appearance settings are saved with the component and can be changed without restarting the particle simulation."
