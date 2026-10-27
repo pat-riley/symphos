@@ -4,7 +4,7 @@ struct Frame {
     axis_x: vec4f, axis_y: vec4f, axis_z: vec4f,
     audio: vec4f, output: vec4f,
     particle_style: vec4f, particle_detail: vec4f, particle_color: vec4f, particle_light: vec4f, color_start: vec4f, color_end: vec4f,
-    orb_style:vec4f, orb_shape:vec4f, orb_material:vec4f, orb_surface:vec4f, orb_light:vec4f, orb_color:vec4f, orb_tint:vec4f, orb_start:vec4f, orb_end:vec4f, camera:vec4f, behavior:vec4f, dynamics:vec4f, field:vec4f, circulation:vec4f, paths:vec4f, path_style:vec4f, path_clock:vec4f, orb_field:vec4f, orb_barrier:vec4f, orb_optics:vec4f, orb_corona:vec4f, orb_flare:vec4f, orb_colors:array<vec4f,5>, orb_cluster:vec4f, orb_poses:array<vec4f,5>, orb_previous:array<vec4f,5>, orb_motion:array<vec4f,5>,
+    orb_style:vec4f, orb_shape:vec4f, orb_material:vec4f, orb_surface:vec4f, orb_light:vec4f, orb_color:vec4f, orb_tint:vec4f, orb_start:vec4f, orb_end:vec4f, camera:vec4f, behavior:vec4f, dynamics:vec4f, field:vec4f, circulation:vec4f, paths:vec4f, path_style:vec4f, path_clock:vec4f, orb_field:vec4f, orb_barrier:vec4f, orb_optics:vec4f, orb_corona:vec4f, orb_flare:vec4f, orb_colors:array<vec4f,5>, orb_cluster:vec4f, orb_poses:array<vec4f,5>, orb_previous:array<vec4f,5>, orb_motion:array<vec4f,5>, particle_palette:vec4f, particle_stops:array<vec4f,8>,
 }
 struct Particle { position: vec4f, velocity: vec4f }
 struct Cell { count: atomic<i32>, px: atomic<i32>, py: atomic<i32>, pz: atomic<i32>, vx: atomic<i32>, vy: atomic<i32>, vz: atomic<i32>, pad: i32 }
@@ -251,17 +251,22 @@ fn vertex(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> V
     out.uv = uv;
     out.camera_point=p;
     let driver=select(color_driver(world,velocity,tint),tint,is_orb);
-    out.color = palette(driver * f.particle_color.z + f.look.w + f.clock.y*f.particle_light.z, f.particle_color.x, f.color_start.rgb, f.color_end.rgb);
+    let color_position=driver*f.particle_color.z+f.look.w+f.clock.y*f.particle_light.z;
+    var alpha=1.0;
+    if f.particle_palette.x>1.5 {
+        let sample=shared_particle_color(color_position);
+        out.color=sample.rgb;alpha=sample.a;
+    } else {
+        out.color=palette(color_position,f.particle_color.x,f.color_start.rgb,f.color_end.rgb);
+        if u32(f.particle_color.x)==7u {alpha=mix(f.color_start.a,f.color_end.a,1.0-abs(fract(color_position*0.5)*2.0-1.0));}
+    }
     let luminance=dot(out.color,vec3f(0.2126,0.7152,0.0722));
     out.color=max(mix(vec3f(luminance),out.color,f.particle_color.w),vec3f(0.0));
     let variation_light=mix(1.0,mix(0.1,1.9,hash(ii+547u)),f.particle_light.y);
     out.color *= f.look.z * (1.0 + f.audio.x * f.audio.z * 3.0) * select(f.particle_light.x*variation_light,f.particle_light.w,is_orb);
     if !is_orb {
         out.color*=optical_illumination(p);
-        if u32(f.particle_color.x)==7u {
-            let t=driver*f.particle_color.z+f.look.w+f.clock.y*f.particle_light.z;
-            out.color*=mix(f.color_start.a,f.color_end.a,1.0-abs(fract(t*0.5)*2.0-1.0));
-        }
+        out.color*=alpha;
     }
     out.kind = select(0.0,f32(ii)-f.clock.z+1.0,is_orb); return out;
 }

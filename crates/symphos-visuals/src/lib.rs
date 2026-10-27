@@ -59,6 +59,8 @@ pub struct Frame {
     pub orb_poses: [[f32; 4]; 5], // world position + visible/collision radius
     pub orb_previous: [[f32; 4]; 5], // previous rendered positions/radii for swept contacts
     pub orb_motion: [[f32; 4]; 5], // velocity + decaying contact/expansion intensity
+    pub particle_palette: [f32; 4], // stop count (zero retains legacy), cyclic, reserved
+    pub particle_stops: [[f32; 4]; 8], // shared sRGB stops with opacity
 }
 
 /// Bound VRAM/fill-rate at Retina resolutions. Rendering quality is per component.
@@ -178,6 +180,8 @@ mod tests {
                 paths: [0.0, 128.0, 2.0, 1.0],
                 path_style: [0.5, 1.5, 0.0, 0.0],
                 path_clock: [0.0; 4],
+                particle_palette: [0.0; 4],
+                particle_stops: [[0.0; 4]; 8],
                 orb_cluster: [0.0; 4],
                 orb_poses: [[0.0; 4]; 5],
                 orb_previous: [[0.0; 4]; 5],
@@ -338,6 +342,8 @@ mod tests {
                             if path_frames == 160 {
                                 gpu.verify_paths(&device, &queue);
                             }
+                        } else if style.paths[0] < 0.5 {
+                            path_frames = 0;
                         }
                         let bytes = readback.slice(..).get_mapped_range().unwrap().to_vec();
                         readback.unmap();
@@ -511,6 +517,79 @@ mod tests {
                             .unwrap();
                         }
                     }
+                    // Shared UI gradients must reach real heads, trails and
+                    // matching orb surfaces, including the eighth stop and alpha.
+                    let mut shared = frame;
+                    shared.clock[0] = 0.0;
+                    shared.light = [1.0, 0.0, 1.0, 0.0];
+                    shared.particle_light = [1.0, 0.0, 0.0, 0.0];
+                    shared.particle_color = [0.0, 0.0, 0.0, 1.0];
+                    shared.orb_barrier[3] = 0.0;
+                    let channel_sums = |pixels: &[u8]| {
+                        pixels
+                            .as_chunks::<4>()
+                            .0
+                            .iter()
+                            .fold([0u64; 3], |mut sums, p| {
+                                for i in 0..3 {
+                                    sums[i] += p[i] as u64;
+                                }
+                                sums
+                            })
+                    };
+                    for (count, t, index, cyclic) in [
+                        (2, 1.0, 1, false),
+                        (3, 0.5, 1, false),
+                        (5, 0.5, 2, false),
+                        (8, 6.0 / 7.0, 6, false),
+                        (3, 1.0, 0, true),
+                    ] {
+                        shared.particle_palette = [count as f32, f32::from(cyclic), 0.0, 0.0];
+                        shared.particle_stops = [[0.0, 0.0, 1.0, 1.0]; 8];
+                        shared.particle_stops[index] = [1.0, 0.0, 0.0, 1.0];
+                        shared.look[3] = t;
+                        let sums = channel_sums(&render(shared));
+                        assert!(
+                            sums[0] > sums[2] * 2 && sums[0] > 1000,
+                            "shared gradient {count} stops, cyclic {cyclic}: {sums:?}"
+                        );
+                    }
+                    shared.particle_palette = [3.0, 0.0, 0.0, 0.0];
+                    shared.particle_stops = [[1.0, 0.0, 0.0, 1.0]; 8];
+                    shared.particle_light[0] = 0.0;
+                    shared.particle_light[3] = 1.0;
+                    shared.orb_color[0] = 0.0;
+                    let sums = channel_sums(&render(shared));
+                    assert!(
+                        sums[0] > sums[2] * 2 && sums[0] > 1000,
+                        "matching orbs must use the shared gradient"
+                    );
+                    shared.particle_light[3] = 0.0;
+                    shared.paths[0] = 1.0;
+                    shared.clock[0] = 1.0 / 60.0;
+                    for _ in 0..64 {
+                        shared.clock[1] += 1.0 / 60.0;
+                        render(shared);
+                    }
+                    shared.clock[0] = 0.0;
+                    let sums = channel_sums(&render(shared));
+                    assert!(
+                        sums[0] > sums[2] * 2 && sums[0] > 1000,
+                        "world paths must use the shared gradient"
+                    );
+                    shared.particle_light[0] = 1.0;
+                    shared.particle_light[3] = 1.0;
+                    for stop in &mut shared.particle_stops {
+                        stop[3] = 0.0;
+                    }
+                    let sums = channel_sums(&render(shared));
+                    assert_eq!(
+                        sums, [0; 3],
+                        "transparent stops must hide heads, paths and matching orbs"
+                    );
+                    eprintln!(
+                        "Shared gradients: 2/3/5/8 stops, cyclic seam, matching orbs, world paths and stop opacity verified from GPU pixels"
+                    );
                     let mut cluster = frame;
                     cluster.orb_cluster = [1.0, 4.0, 0.0, 0.0];
                     cluster.orb_poses = [

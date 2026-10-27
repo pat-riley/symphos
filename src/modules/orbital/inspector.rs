@@ -202,13 +202,12 @@ fn extras(ui: &mut egui::Ui, s: &mut OrbitalSettings, extra: Extra) {
             "Particle silhouette. Arrow follows velocity and ignores decorative rotation/spin. Paths & trails contains velocity stretching and recorded trajectories.",
         ),
         Extra::ParticleColor => {
-            choice(
-                ui,
-                "Palette",
-                &mut s.color_palette,
-                PALETTES,
-                "Particle color family. Orbs can follow this palette or use independent colors in Orbs → Color.",
-            );
+            let mut selected = s.selected_palette();
+            let previous = selected;
+            ui.push_id("particle-palette", |ui| selected.controls(ui));
+            if selected != previous {
+                s.palette = Some(selected);
+            }
             choice(
                 ui,
                 "Color by",
@@ -222,22 +221,6 @@ fn extras(ui: &mut egui::Ui, s: &mut OrbitalSettings, extra: Extra) {
                 ],
                 "Choose what samples the palette. Identity stays fixed per particle; other modes reveal live motion and structure.",
             );
-            if s.color_palette == 7 {
-                swatch(
-                    ui,
-                    "Start color",
-                    &mut s.color_start,
-                    &mut s.color_alpha[0],
-                    "Start of the particle gradient.",
-                );
-                swatch(
-                    ui,
-                    "End color",
-                    &mut s.color_end,
-                    &mut s.color_alpha[1],
-                    "End of the particle gradient.",
-                );
-            }
         }
         Extra::Paths => {
             ui.checkbox(&mut s.show_paths,"Show particle paths").help_text("Record recent 3D trajectories for a sampled set of particles. Paths reproject when the camera moves and pause with the simulation. Motion streak stretches particle heads; Trail half-life is screen-space light persistence, a separate effect.");

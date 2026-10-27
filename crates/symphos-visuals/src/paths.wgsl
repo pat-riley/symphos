@@ -4,7 +4,7 @@ struct Frame {
     axis_x: vec4f, axis_y: vec4f, axis_z: vec4f,
     audio: vec4f, output: vec4f,
     particle_style: vec4f, particle_detail: vec4f, particle_color: vec4f, particle_light: vec4f, color_start: vec4f, color_end: vec4f,
-    orb_style:vec4f, orb_shape:vec4f, orb_material:vec4f, orb_surface:vec4f, orb_light:vec4f, orb_color:vec4f, orb_tint:vec4f, orb_start:vec4f, orb_end:vec4f, camera:vec4f, behavior:vec4f, dynamics:vec4f, field:vec4f, circulation:vec4f, paths:vec4f, path_style:vec4f, path_clock:vec4f, orb_field:vec4f, orb_barrier:vec4f, orb_optics:vec4f, orb_corona:vec4f, orb_flare:vec4f, orb_colors:array<vec4f,5>, orb_cluster:vec4f, orb_poses:array<vec4f,5>, orb_previous:array<vec4f,5>, orb_motion:array<vec4f,5>,
+    orb_style:vec4f, orb_shape:vec4f, orb_material:vec4f, orb_surface:vec4f, orb_light:vec4f, orb_color:vec4f, orb_tint:vec4f, orb_start:vec4f, orb_end:vec4f, camera:vec4f, behavior:vec4f, dynamics:vec4f, field:vec4f, circulation:vec4f, paths:vec4f, path_style:vec4f, path_clock:vec4f, orb_field:vec4f, orb_barrier:vec4f, orb_optics:vec4f, orb_corona:vec4f, orb_flare:vec4f, orb_colors:array<vec4f,5>, orb_cluster:vec4f, orb_poses:array<vec4f,5>, orb_previous:array<vec4f,5>, orb_motion:array<vec4f,5>, particle_palette:vec4f, particle_stops:array<vec4f,8>,
 }
 struct Particle {position:vec4f,velocity:vec4f}
 @group(0) @binding(0) var<uniform> f:Frame;
@@ -75,7 +75,15 @@ struct Vertex { @builtin(position) clip:vec4f, @location(0) color:vec3f, @locati
     if f.clock.y-start.w>f.paths.z || f.camera.x+p.z<0.3 || f.camera.x+q.z<0.3 {out.clip=vec4f(5,5,0.5,1);}
     let particle=particles[min(tracer*u32(f.path_clock.w),u32(f.clock.z)-1u)];
     let driver=color_driver(particle.position.xyz,particle.velocity.xyz,particle.position.w);
-    var color=palette(driver*f.particle_color.z+f.look.w+f.clock.y*f.particle_light.z,f.particle_color.x,f.color_start.rgb,f.color_end.rgb);
+    let color_position=driver*f.particle_color.z+f.look.w+f.clock.y*f.particle_light.z;
+    var color=vec3f(0.0);var opacity=1.0;
+    if f.particle_palette.x>1.5 {
+        let sample=shared_particle_color(color_position);
+        color=sample.rgb;opacity=sample.a;
+    } else {
+        color=palette(color_position,f.particle_color.x,f.color_start.rgb,f.color_end.rgb);
+        if u32(f.particle_color.x)==7u {opacity=mix(f.color_start.a,f.color_end.a,1.0-abs(fract(color_position*0.5)*2.0-1.0));}
+    }
     let gray=dot(color,vec3f(0.2126,0.7152,0.0722));
     color=max(mix(vec3f(gray),color,f.particle_color.w),vec3f(0));
     let sample_time=mix(start.w,mix(start.w,end.w,cutoff),corner.x);
@@ -83,6 +91,6 @@ struct Vertex { @builtin(position) clip:vec4f, @location(0) color:vec3f, @locati
     let dt=select(f.clock.x,1.0/60.0,f.output.w>0.5 || f.clock.w>0.5);
     let normalize_trail=select(1.0,1.0-exp2(-dt/max(f.light.w,0.001)),f.light.w>0.001);
     out.camera_point=mix(p,q,corner.x);
-    out.color=color*optical_illumination(out.camera_point)*f.path_style.x*f.look.z*fade*normalize_trail;out.edge=corner.y;return out;
+    out.color=color*opacity*optical_illumination(out.camera_point)*f.path_style.x*f.look.z*fade*normalize_trail;out.edge=corner.y;return out;
 }
 @fragment fn fragment(in:Vertex)->@location(0) vec4f {return vec4f(in.color*optical_visibility(in.camera_point,99u)*(1.0-smoothstep(0.65,1.0,abs(in.edge))),0.0);}

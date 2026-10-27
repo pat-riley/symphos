@@ -5,6 +5,11 @@ All notable changes to Symphos will be documented here. The project follows
 
 ## [Unreleased]
 
+- Use the shared gradient and swatch picker for Magnosphere particles, including
+  saved palettes, 2–8 editable stops, cyclic gradients and per-stop opacity.
+  Apply the same gradient to trails and orbs set to Match particles, and inherit
+  the app's starting palette for new panes.
+
 - Rename Orbital to Magnosphere and default to a compact gravity cluster of
   spring-bound, colliding orbs. Frequency-local audio expands each orb and drives
   elastic rebounds; GPU particles launch from moving surfaces and react to audio

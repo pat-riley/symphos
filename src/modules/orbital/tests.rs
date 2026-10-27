@@ -356,3 +356,57 @@ fn consolidated_inspector_migrates_legacy_tabs_and_preserves_saved_values() {
         );
     }
 }
+
+#[test]
+fn shared_particle_gradients_preserve_stops_opacity_and_legacy_rendering() {
+    use crate::colors::{Gradient, Palette};
+    let theme = AppTheme::default();
+    let mut settings = OrbitalSettings {
+        palette: None,
+        color_palette: 7,
+        color_start: [12, 34, 56],
+        color_end: [210, 180, 90],
+        color_alpha: [40, 210],
+        ..Default::default()
+    };
+    let old = serde_json::to_value(&settings).unwrap();
+    let mut missing = old.clone();
+    missing.as_object_mut().unwrap().remove("palette");
+    let restored: OrbitalSettings = serde_json::from_value(missing).unwrap();
+    assert_eq!(restored, settings);
+    let Palette::Custom(legacy) = settings.selected_palette() else {
+        panic!("legacy editor must expose its colors")
+    };
+    assert_eq!(legacy.count, 2);
+    assert_eq!(legacy.colors[0], settings.color_start);
+    assert_eq!(&legacy.alpha[..2], &settings.color_alpha);
+    assert_eq!(
+        settings.gpu_palette(&theme).0[0],
+        0.0,
+        "opening the picker must not silently replace legacy colors"
+    );
+    let gradient = Gradient {
+        colors: [
+            [5, 230, 120],
+            [10, 70, 240],
+            [180, 20, 90],
+            [250, 150, 10],
+            [80, 40, 170],
+            [30, 220, 230],
+            [170, 140, 120],
+            [250, 250, 250],
+        ],
+        alpha: [255, 230, 190, 140, 90, 60, 30, 0],
+        count: 8,
+        cyclic: true,
+    };
+    settings.palette = Some(Palette::Custom(gradient));
+    let (meta, stops) = settings.gpu_palette(&theme);
+    assert_eq!(meta[..2], [8.0, 1.0]);
+    assert_eq!(stops, gradient.gpu());
+    let saved: OrbitalSettings =
+        serde_json::from_value(serde_json::to_value(&settings).unwrap()).unwrap();
+    assert_eq!(saved, settings);
+    assert_eq!(saved.selected_palette(), Palette::Custom(gradient));
+    assert!(OrbitalSettings::default().palette.is_some());
+}

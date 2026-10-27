@@ -1,5 +1,15 @@
 // Shared analytic orb geometry for particle/path visibility and optical effects.
 // No texture or storage dependency: all shapes derive from the same frame data.
+// Shared gradient sampling for heads, world-space trails and matching orbs.
+fn shared_particle_color(t:f32)->vec4f {
+    let count=clamp(u32(f.particle_palette.x),2u,8u);
+    var position=(1.0-abs(fract(t*0.5)*2.0-1.0))*f32(count-1u);
+    if f.particle_palette.y>0.5 {position=fract(t)*f32(count);}
+    let i=min(u32(floor(position)),count-1u);
+    let next=select(min(i+1u,count-1u),(i+1u)%count,f.particle_palette.y>0.5);
+    let color=mix(f.particle_stops[i],f.particle_stops[next],fract(position));
+    return vec4f(pow(color.rgb,vec3f(2.2)),color.a);
+}
 fn optical_hash(n:u32)->f32 {
     var x=n*747796405u+2891336453u;
     x=((x>>((x>>28u)+4u))^x)*277803737u;
@@ -65,6 +75,9 @@ fn optical_alpha(i:u32)->f32 {
     if u32(f.orb_color.x)==2u {return f.orb_start.a;}
     if u32(f.orb_color.x)==3u {return f.orb_colors[min(i,4u)].a;}
     if u32(f.orb_color.x)==1u && u32(f.orb_color.y)==7u {return mix(f.orb_start.a,f.orb_end.a,k);}
+    if u32(f.orb_color.x)==0u && f.particle_palette.x>1.5 {
+        return shared_particle_color(f32(i)/max(f.orbs.x,1.0)*f.particle_color.z+f.look.w+f.clock.y*f.particle_light.z).a;
+    }
     if u32(f.orb_color.x)==0u && u32(f.particle_color.x)==7u {
         let p=f32(i)/max(f.orbs.x,1.0)*f.particle_color.z+f.look.w+f.clock.y*f.particle_light.z;
         return mix(f.color_start.a,f.color_end.a,1.0-abs(fract(p*0.5)*2.0-1.0));
@@ -78,7 +91,9 @@ fn optical_color(i:u32)->vec3f {
         let k=f32(i)/max(f.orbs.x,1.0)*f.particle_color.z+f.look.w+f.clock.y*f.particle_light.z;
         // Match the particle palette, including its custom gradient.
         color=optical_palette(k,u32(f.particle_color.x));
-        if u32(f.particle_color.x)==7u {
+        if f.particle_palette.x>1.5 {
+            color=shared_particle_color(k).rgb;
+        } else if u32(f.particle_color.x)==7u {
             let u=1.0-abs(fract(k*0.5)*2.0-1.0);
             color=mix(pow(f.color_start.rgb,vec3f(2.2)),pow(f.color_end.rgb,vec3f(2.2)),u);
         }

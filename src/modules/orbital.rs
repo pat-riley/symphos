@@ -25,6 +25,8 @@ macro_rules! parameters {
             pub attractors:u32,
             pub orb_arrangement:u32,
             pub particle_shape:u32,
+            #[serde(default)]
+            pub palette:Option<crate::colors::Palette>,
             pub color_palette:u32,
             pub color_mode:u32,
             pub color_start:[u8;3],
@@ -48,7 +50,7 @@ macro_rules! parameters {
             pub auto_orbit:bool,
         }
         impl Default for OrbitalSettings {
-            fn default()->Self { Self {camera_motion:super::camera_motion::Settings::y_up_default(),$($field:$default,)*color_alpha:[255;2],orb_color_alpha:[255;7],quality:1,attractors:4,orb_arrangement:0,particle_shape:0,color_palette:0,color_mode:0,color_start:[20,220,255],color_end:[255,40,150],orb_style:0,orb_color_mode:0,orb_palette:2,orb_color_start:[20,220,255],orb_color_end:[255,40,150],orb_colors:[[40,200,255],[255,70,140],[255,190,40],[120,255,90],[150,90,255]],orb_field_enabled:true,orb_solid:true,show_paths:false,show_grid:false,show_axes:false,show_gizmo:false,grid_plane:0,projection:0,auto_orbit:false} }
+            fn default()->Self { Self {camera_motion:super::camera_motion::Settings::y_up_default(),$($field:$default,)*color_alpha:[255;2],orb_color_alpha:[255;7],quality:1,attractors:4,orb_arrangement:0,particle_shape:0,palette:Some(crate::colors::Palette::Spectrum),color_palette:0,color_mode:0,color_start:[20,220,255],color_end:[255,40,150],orb_style:0,orb_color_mode:0,orb_palette:2,orb_color_start:[20,220,255],orb_color_end:[255,40,150],orb_colors:[[40,200,255],[255,70,140],[255,190,40],[120,255,90],[150,90,255]],orb_field_enabled:true,orb_solid:true,show_paths:false,show_grid:false,show_axes:false,show_gizmo:false,grid_plane:0,projection:0,auto_orbit:false} }
         }
         impl OrbitalSettings {
             fn sanitize(&mut self) {
@@ -205,6 +207,9 @@ pub struct Orbital {
     cluster: dynamics::Cluster,
 }
 impl Orbital {
+    pub(super) fn set_palette(&mut self, palette: crate::colors::Palette) {
+        self.settings.palette = Some(palette);
+    }
     pub fn settings_snapshot(&self) -> OrbitalSettings {
         self.settings.clone()
     }
@@ -329,6 +334,7 @@ impl Orbital {
                 0.0,
             ]
         };
+        let (particle_palette, particle_stops) = s.gpu_palette(theme);
         self.gpu.show(
             ui,
             rect,
@@ -468,6 +474,8 @@ impl Orbital {
                     s.color_cycle,
                     s.orb_brightness,
                 ],
+                particle_palette,
+                particle_stops,
                 color_start: rgba(s.color_start, s.color_alpha[0]),
                 color_end: rgba(s.color_end, s.color_alpha[1]),
             },
@@ -510,7 +518,65 @@ fn wrap_angle(v: f32) -> f32 {
     (v + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI
 }
 
-impl OrbitalSettings {}
+impl OrbitalSettings {
+    fn gpu_palette(&self, theme: &AppTheme) -> ([f32; 4], [[f32; 4]; 8]) {
+        self.palette.map_or(([0.0; 4], [[0.0; 4]; 8]), |palette| {
+            let gradient = palette.gradient(theme);
+            (
+                [
+                    gradient.count.clamp(2, 8) as f32,
+                    f32::from(gradient.cyclic),
+                    0.0,
+                    0.0,
+                ],
+                gradient.gpu(),
+            )
+        })
+    }
+    fn selected_palette(&self) -> crate::colors::Palette {
+        use crate::colors::{Gradient, Palette};
+        if let Some(palette) = self.palette {
+            return palette;
+        }
+        // Existing authored palettes keep their shader path until edited. Offer
+        // their stops in the shared editor without rewriting settings on open.
+        let mut g = Gradient {
+            colors: [[0; 3]; 8],
+            alpha: [255; 8],
+            count: 3,
+            cyclic: false,
+        };
+        let colors = match self.color_palette {
+            1 => [[0.3, 0.002, 0.008], [1.0, 0.08, 0.003], [1.0, 0.8, 0.12]],
+            2 => [[0.008, 0.035, 0.35], [0.0, 0.6, 1.0], [0.7, 1.0, 1.0]],
+            3 => [[0.2, 0.005, 0.6], [0.0, 0.65, 0.35], [0.4, 1.0, 0.05]],
+            4 => [[0.05, 0.3, 1.0], [0.8, 0.01, 0.8], [1.0, 0.16, 0.28]],
+            5 => [[0.3, 0.045, 0.005], [1.0, 0.45, 0.02], [1.0, 0.9, 0.45]],
+            _ => [[1.0; 3]; 3],
+        };
+        for (out, color) in g.colors.iter_mut().zip(colors) {
+            *out = color.map(|x: f32| (x.powf(1.0 / 2.2) * 255.0).round() as u8);
+        }
+        if self.color_palette == 0 {
+            g.count = 8;
+            g.cyclic = true;
+            for i in 0..8 {
+                g.colors[i] = [0.05, 0.32, 0.60].map(|phase: f32| {
+                    ((0.55 + 0.45 * ((phase + i as f32 / 8.0) * std::f32::consts::TAU).cos())
+                        .powf(1.0 / 2.2)
+                        * 255.0)
+                        .round() as u8
+                });
+            }
+        } else if self.color_palette == 7 {
+            g.count = 2;
+            g.colors[0] = self.color_start;
+            g.colors[1] = self.color_end;
+            g.alpha[..2].copy_from_slice(&self.color_alpha);
+        }
+        Palette::Custom(g)
+    }
+}
 
 impl OrbitalSettings {
     fn apply_look(&mut self, solar: bool) {
@@ -552,6 +618,7 @@ impl OrbitalSettings {
         self.size_variation = 0.5;
         self.streak = if solar { 1.8 } else { 0.8 };
         self.color_palette = if solar { 5 } else { 4 };
+        self.palette = None;
         self.color_mode = 4;
         self.color_spread = 0.75;
         self.brightness = 0.7;

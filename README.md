@@ -610,6 +610,10 @@ reference grids, XYZ axes and the axis navigator start hidden.
 In **Geometry → Orbs · Arrangement & motion**, choose **Gravity cluster** or
 **Geometric orbit** to restore prescribed orbital paths. **Orbs · Cluster physics**
 controls center spring, damping, bounce, audio impulse and particle release.
+**Appearance → Particles · Color** uses the shared palette/gradient picker,
+with saved swatches, 2–8 color stops, cyclic blending and stop opacity. Particle
+heads, world-space trails and orbs set to **Match particles** share that gradient.
+
 The inspector exposes 116 continuous parameters that can be dragged
 onto scene macros and connected to Signals. Audio force/light provide optional
 main-audio response; turn those down to use only manual controls and signal mappings.

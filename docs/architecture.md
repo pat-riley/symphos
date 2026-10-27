@@ -484,3 +484,10 @@ Particle state remains on the GPU with no interactive readback. Geometric orbit
 retains analytic placement as an explicit mode. Surface fields start enabled;
 reference grid, axes and navigator start off. Pause holds both orb dynamics and
 particles; camera navigation is independent. Source changes clear response history.
+
+Magnosphere particle palettes use the shared `Palette`/`Gradient` editor, saved
+color library and initial-palette preference. An optional serialized `palette`
+keeps old authored shader colors until the user edits the palette; new panes
+start with a shared palette. Eight sRGB/alpha stops plus count/cyclic metadata
+are sampled consistently by particle heads, world-space paths and orb optics in
+Match particles mode. The independent orb material/color controls are unchanged.
