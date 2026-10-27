@@ -159,7 +159,7 @@ impl ModuleKind {
             Self::ParticleWaves => "Particle Waves",
             Self::Cymatics => "Cymatics",
             Self::Milkdrop => "MilkDrop",
-            Self::Orbital => "Orbital",
+            Self::Orbital => "Magnosphere",
             Self::Resonance => "Lotus Flower",
             Self::Rings => "3D Rings",
             Self::Cylinder => "3D Cylinder",
@@ -207,7 +207,7 @@ impl ModuleKind {
             Self::ParticleWaves => "Layered spectral particle ribbons",
             Self::Cymatics => "Audio-driven vibrating plates",
             Self::Milkdrop => "MilkDrop-compatible presets",
-            Self::Orbital => "GPU orbital flocking",
+            Self::Orbital => "Elastic orbs and particle fields",
             Self::Resonance => "Spectrum-driven petal layers",
             Self::Rings => "Orbital waveform rings",
             Self::Cylinder => "Cylindrical frequency history",
@@ -242,7 +242,7 @@ impl ModuleKind {
                 "Import, edit and perform MilkDrop presets with native audio response, feedback, waves, shapes and shaders. Drag inspector adjustments to scene macros. Powered by projectM."
             }
             Self::Orbital => {
-                "GPU particles flock around moving attractor orbs. Shape orbital forces, collective motion, lighting, bloom and trails. Drag to rotate freely; Shift/right-drag pans. Parameters can be assigned to scene macros and driven by Signals."
+                "Audio-reactive orbs spring toward the center, collide and release GPU particle trails. Choose Gravity cluster for elastic motion or Geometric orbit for arranged paths. Shape forces, lighting, bloom and trails. Drag to rotate freely; Shift/right-drag pans. Parameters can be assigned to scene macros and driven by Signals."
             }
             Self::Resonance => {
                 "Translucent lotus petals driven by the selected audio spectrum. Map bass to treble across layers, from pole to pole, or around petals; add spectral movement, attack accents and frequency-driven light. The resting flower remains an artistic form, not a calibrated spectrum plot. Drag to rotate; Shift/right-drag to pan."
@@ -1402,6 +1402,7 @@ impl ModulePane {
         self.particle_waves.clear_input_history();
         self.spectral_bloom.clear_input_history();
         self.filament.clear_input_history();
+        self.orbital.clear_input_history();
     }
 
     pub fn routed_frame(&mut self, main: &AnalysisFrame) -> AnalysisFrame {
@@ -1972,6 +1973,7 @@ pub(crate) fn settings_group_with_default(
                 ModuleKind::Orbital,
                 "Orbs",
                 "Arrangement & motion"
+                | "Cluster physics"
                 | "Size & shape"
                 | "Attraction & orbit"
                 | "Surface field"

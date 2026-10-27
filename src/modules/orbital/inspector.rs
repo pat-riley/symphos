@@ -16,6 +16,7 @@ enum Extra {
     OrbColor,
     OrbPalette,
     Field,
+    Physics,
     CameraBasic,
     CameraAdvanced,
     Guides,
@@ -54,6 +55,7 @@ const ORBS: &[Group] = &[
         true,
         Extra::Arrangement,
     ),
+    group("Cluster physics", "Cluster physics", true, Extra::Physics),
     group("Size & shape", "Orb size", true, Extra::None),
     group("Appearance", "Orb appearance", true, Extra::OrbStyle),
     group("Color", "Orb color", false, Extra::OrbColor),
@@ -150,7 +152,15 @@ pub(super) fn controls(ui: &mut egui::Ui, orbital: &mut Orbital) {
                     } else {
                         extras(ui, &mut orbital.settings, g.extra);
                     }
-                    if g.extra == Extra::Field {
+                    if g.extra == Extra::Physics {
+                        ui.add_enabled_ui(orbital.settings.orb_arrangement == 0, |ui| {
+                            orbital.settings.controls(ui, g.numeric)
+                        });
+                    } else if g.extra == Extra::Arrangement {
+                        ui.add_enabled_ui(orbital.settings.orb_arrangement == 1, |ui| {
+                            orbital.settings.controls(ui, g.numeric)
+                        });
+                    } else if g.extra == Extra::Field {
                         ui.add_enabled_ui(orbital.settings.orb_field_enabled, |ui| {
                             orbital.settings.controls(ui, g.numeric)
                         });
@@ -233,8 +243,15 @@ fn extras(ui: &mut egui::Ui, s: &mut OrbitalSettings, extra: Extra) {
             ui.checkbox(&mut s.show_paths,"Show particle paths").help_text("Record recent 3D trajectories for a sampled set of particles. Paths reproject when the camera moves and pause with the simulation. Motion streak stretches particle heads; Trail half-life is screen-space light persistence, a separate effect.");
         }
         Extra::Arrangement => {
+            choice(
+                ui,
+                "Orb motion model",
+                &mut s.orb_arrangement,
+                &["Gravity cluster", "Geometric orbit"],
+                "Gravity cluster pulls elastic, colliding balls toward the origin. Each ball grows with its own frequency territory and launches particle trails. Geometric orbit restores the evenly arranged prescribed paths using Geometric spacing and motion.",
+            );
             property_row(ui, "Attractors", |ui| {
-                ui.add(egui::DragValue::new(&mut s.attractors).range(1..=5)).help_text("One to five attractor orbs. Orb spacing and motion place their centers; Attraction & orbit sets how they steer particles.");
+                ui.add(egui::DragValue::new(&mut s.attractors).range(1..=5)).help_text("One to five orbs. Gravity cluster packs them around the center; Geometric orbit uses the spacing and motion controls. Their fields steer the particle cloud.");
             });
         }
         Extra::OrbStyle => choice(
@@ -306,6 +323,7 @@ fn extras(ui: &mut egui::Ui, s: &mut OrbitalSettings, extra: Extra) {
                 }
             }
         }
+        Extra::Physics => {}
         Extra::Field => {
             ui.checkbox(&mut s.orb_field_enabled,"Enable surface field").help_text("Bend particles around each orb with an adjustable repulsive and circulating field. Off preserves the original center attraction and repulsion.");
             ui.add_enabled_ui(s.orb_field_enabled,|ui| {ui.checkbox(&mut s.orb_solid,"Solid surface").help_text("Keep particle centers outside the orb plus clearance, sliding along its moving surface. Off leaves a permeable soft field. Visibility is independently controlled by Core occlusion in Lens & depth. Avoid deeply overlapping large orbs for clean flow.");});
@@ -344,7 +362,7 @@ mod tests {
             }
         }
         let fields = OrbitalSettings::inspector_fields();
-        assert_eq!(fields.len(), 111);
+        assert_eq!(fields.len(), 116);
         let mut seen = std::collections::HashSet::new();
         for &(field, group) in &fields {
             assert!(seen.insert(field), "duplicate field {field}");

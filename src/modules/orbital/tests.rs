@@ -36,7 +36,7 @@ fn hostile_settings_are_bounded_before_shader_upload() {
         ..Default::default()
     };
     settings.sanitize();
-    assert_eq!(settings.speed, 1.8);
+    assert_eq!(settings.speed, OrbitalSettings::default().speed);
     assert_eq!(settings.boundary, 2.0);
     assert_eq!(settings.quality, 3);
     assert_eq!(settings.attractors, 1);
@@ -146,7 +146,7 @@ fn legacy_orbs_keep_their_look_and_independent_swatches_survive_count_changes() 
         ),
         (8, 3, 7)
     );
-    assert_eq!(restored.orb_scale, 1.0);
+    assert_eq!(restored.orb_scale, OrbitalSettings::default().orb_scale);
     assert_eq!(restored.orb_roughness, 0.05);
 }
 
@@ -198,13 +198,13 @@ fn camera_guides_use_the_renderer_projection_and_preserve_saved_controls() {
 }
 
 #[test]
-fn surface_fields_are_opt_in_for_old_projects_and_save_with_the_scene() {
+fn surface_fields_default_on_and_save_with_the_scene() {
     let mut old = serde_json::to_value(OrbitalSettings::default()).unwrap();
     old.as_object_mut().unwrap().retain(|key, _| {
         !key.starts_with("field_") && key != "orb_field_enabled" && key != "orb_solid"
     });
     let mut settings: OrbitalSettings = serde_json::from_value(old).unwrap();
-    assert!(!settings.orb_field_enabled);
+    assert!(settings.orb_field_enabled);
     assert!(settings.orb_solid);
     settings.orb_field_enabled = true;
     settings.orb_solid = false;

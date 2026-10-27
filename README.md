@@ -599,11 +599,18 @@ another starting point. Existing projects gain default Resonance settings
 without changing their components, macros, or signal channels.
 
 
-### Orbital GPU visualizer
+### Magnosphere visualizer
 
-Add **Orbital** for a GPU orbital/flocking hybrid: collective particle currents,
-moving attractor orbs, repulsive cores, turbulence, HDR trails, bloom and shaded
-orb lighting. The inspector exposes 111 continuous parameters that can be dragged
+Add **Magnosphere** for a compact cluster of elastic, colliding orbs that grow
+with incoming audio and release GPU particle trails. A center spring pulls the
+balls together while size changes and audio impulses push them apart. Each orb
+responds to its own bass-to-treble territory. Surface fields start enabled;
+reference grids, XYZ axes and the axis navigator start hidden.
+
+In **Geometry → Orbs · Arrangement & motion**, choose **Gravity cluster** or
+**Geometric orbit** to restore prescribed orbital paths. **Orbs · Cluster physics**
+controls center spring, damping, bounce, audio impulse and particle release.
+The inspector exposes 116 continuous parameters that can be dragged
 onto scene macros and connected to Signals. Audio force/light provide optional
 main-audio response; turn those down to use only manual controls and signal mappings.
 

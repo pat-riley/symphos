@@ -4,7 +4,7 @@ struct Frame {
     axis_x: vec4f, axis_y: vec4f, axis_z: vec4f,
     audio: vec4f, output: vec4f,
     particle_style: vec4f, particle_detail: vec4f, particle_color: vec4f, particle_light: vec4f, color_start: vec4f, color_end: vec4f,
-    orb_style:vec4f, orb_shape:vec4f, orb_material:vec4f, orb_surface:vec4f, orb_light:vec4f, orb_color:vec4f, orb_tint:vec4f, orb_start:vec4f, orb_end:vec4f, camera:vec4f, behavior:vec4f, dynamics:vec4f, field:vec4f, circulation:vec4f, paths:vec4f, path_style:vec4f, path_clock:vec4f, orb_field:vec4f, orb_barrier:vec4f, orb_optics:vec4f, orb_corona:vec4f, orb_flare:vec4f, orb_colors:array<vec4f,5>,
+    orb_style:vec4f, orb_shape:vec4f, orb_material:vec4f, orb_surface:vec4f, orb_light:vec4f, orb_color:vec4f, orb_tint:vec4f, orb_start:vec4f, orb_end:vec4f, camera:vec4f, behavior:vec4f, dynamics:vec4f, field:vec4f, circulation:vec4f, paths:vec4f, path_style:vec4f, path_clock:vec4f, orb_field:vec4f, orb_barrier:vec4f, orb_optics:vec4f, orb_corona:vec4f, orb_flare:vec4f, orb_colors:array<vec4f,5>, orb_cluster:vec4f, orb_poses:array<vec4f,5>, orb_previous:array<vec4f,5>, orb_motion:array<vec4f,5>,
 }
 struct Particle { position: vec4f, velocity: vec4f }
 struct Cell { count: atomic<i32>, px: atomic<i32>, py: atomic<i32>, pz: atomic<i32>, vx: atomic<i32>, vy: atomic<i32>, vz: atomic<i32>, pad: i32 }
@@ -20,6 +20,7 @@ fn hash(n: u32) -> f32 {
 }
 fn safe(v: vec3f) -> vec3f { return v / max(length(v), 0.0001); }
 fn orb_at(i: u32, time: f32) -> vec3f {
+    if f.orb_cluster.x>0.5 {return f.orb_poses[i].xyz;}
     let a = f32(i) * 6.2831853 / max(f.orbs.x, 1.0) + time * f.orbs.w;
     return vec3f(cos(a), sin(a * 1.3) * 0.35, sin(a)) * f.orbs.y;
 }
@@ -61,6 +62,25 @@ fn simulate(@builtin(global_invocation_id) gid: vec3u) {
         p = vec3f(cos(angle) * radius, (hash(i * 5u + 3u) - 0.5) * radius * 0.6, sin(angle) * radius);
         v = vec3f(-sin(angle), 0.0, cos(angle)) * f.flock.w * 0.6;
     }
+    var age=particles[i].velocity.w+max(f.clock.x,0.0);
+    if f.orb_cluster.x>0.5 {
+        // Recycle a bounded cloud from the orb surfaces. No CPU particles,
+        // readbacks, allocations or unbounded emission queues are involved.
+        let lifetime=3.0+hash(i+191u)*4.0;
+        if f.clock.w>0.5 || age>lifetime {
+            let j=i%max(u32(f.orbs.x),1u);
+            let cycle=u32(max(f.clock.y,0.0)/lifetime);
+            let a=hash(i*17u+cycle*31u+3u)*6.2831853;
+            let y=hash(i*23u+cycle*19u+7u)*2.0-1.0;
+            let radial=sqrt(max(1.0-y*y,0.0));
+            let normal=vec3f(cos(a)*radial,y,sin(a)*radial);
+            p=orb(j)+normal*(barrier_radius(j)+0.015);
+            let tangent=safe(cross(normal,vec3f(0.3,1.0,0.2)));
+            let surge=clamp(f.audio.x+f.orb_motion[j].w,0.0,2.0);
+            v=f.orb_motion[j].xyz+safe(normal*0.8+tangent*0.5)*min(f.flock.w,0.35+f.orb_cluster.y*(0.18+surge*0.2));
+            age=select(0.0,hash(i+97u)*lifetime,f.clock.w>0.5);
+        }
+    }
     var force = vec3f(0.0);
     // Bounded 27-cell aggregate flocking, rather than O(N²) pairwise neighbors.
     let c = cell(p); var center = vec3f(0.0); var heading = vec3f(0.0); var total = 0.0;
@@ -88,6 +108,11 @@ fn simulate(@builtin(global_invocation_id) gid: vec3u) {
         let strength = (1.0 + f.audio.x * f.audio.y * 3.0) / (1.0 + distance * distance * 0.3);
         force += (dir * f.forces.x + safe(cross(axis, dir)) * f.forces.y) * strength;
         force -= dir * f.forces.z * (1.0 + f.audio.x * 2.0) * exp(-distance * distance / max(f.orbs.z * f.orbs.z * 3.0, 0.01));
+        if f.orb_cluster.x>0.5 {
+            let r=barrier_radius(j);
+            let shell=exp(-max(distance-r,0.0)/max(r*0.7,0.15));
+            force-=dir*shell*f.orb_cluster.y*(0.1+f.audio.x*1.4+f.orb_motion[j].w*2.0);
+        }
         if f.orb_field.x>0.5 {
             let gap=max(length(d)-barrier_radius(j),0.0);
             let weight=pow(clamp(1.0-gap/max(f.orb_field.z,0.001),0.0,1.0),f.orb_barrier.y);
@@ -119,7 +144,7 @@ fn simulate(@builtin(global_invocation_id) gid: vec3u) {
         for(var iteration=0u; iteration<4u; iteration++) {
             var corrected=false;
             for(var j=0u; j<u32(f.orbs.x); j++) {
-                let center=orb(j); let old_center=orb_at(j,f.clock.y-dt);
+                let center=orb(j); let old_center=select(orb_at(j,f.clock.y-dt),f.orb_previous[j].xyz,f.orb_cluster.x>0.5);
                 let r=barrier_radius(j)+0.0005;
                 let start=previous-old_center;
                 var relative=p-center;
@@ -135,7 +160,8 @@ fn simulate(@builtin(global_invocation_id) gid: vec3u) {
                             relative=normal*r+remaining-normal*min(dot(remaining,normal),0.0);
                             p=center+relative;
                             corrected=true;
-                            let orb_velocity=(center-old_center)/max(dt,0.0001);
+                            var orb_velocity=(center-old_center)/max(dt,0.0001);
+                            if f.orb_cluster.x>0.5 {orb_velocity+=normal*max((orb_visual_radius(j)-f.orb_previous[j].w)/max(dt,0.0001),0.0);}
                             v-=normal*min(dot(v-orb_velocity,normal),0.0);
                         }
                     }
@@ -145,7 +171,8 @@ fn simulate(@builtin(global_invocation_id) gid: vec3u) {
                     if length(relative)<0.0001 {normal=vec3f(cos(phase),0.0,sin(phase));}
                     p=center+normal*r;
                     corrected=true;
-                    let orb_velocity=(center-old_center)/max(dt,0.0001);
+                    var orb_velocity=(center-old_center)/max(dt,0.0001);
+                            if f.orb_cluster.x>0.5 {orb_velocity+=normal*max((orb_visual_radius(j)-f.orb_previous[j].w)/max(dt,0.0001),0.0);}
                     v-=normal*min(dot(v-orb_velocity,normal),0.0);
                 }
             }
@@ -157,7 +184,7 @@ fn simulate(@builtin(global_invocation_id) gid: vec3u) {
         let tracer=i/u32(f.path_clock.w);
         if tracer<512u { path_history[u32(f.path_clock.x)*512u+tracer]=vec4f(p,f.clock.y); }
     }
-    next[i].position = vec4f(p, hash(i + 73u)); next[i].velocity = vec4f(v, 0.0);
+    next[i].position = vec4f(p, hash(i + 73u)); next[i].velocity = vec4f(v, age);
 }
 // Raster entry points use a separate read-only binding layout for the current buffer.
 struct Vertex { @builtin(position) clip: vec4f, @location(0) uv: vec2f, @location(1) color: vec3f, @location(2) kind: f32, @location(3) camera_point:vec3f }

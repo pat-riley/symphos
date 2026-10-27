@@ -8,6 +8,7 @@ use egui::{Rect, Sense};
 use std::time::Instant;
 use symphos_visuals::Frame;
 mod camera;
+mod dynamics;
 mod help;
 pub(super) mod inspector;
 
@@ -22,6 +23,7 @@ macro_rules! parameters {
             $(pub $field:f32,)*
             pub quality:u32,
             pub attractors:u32,
+            pub orb_arrangement:u32,
             pub particle_shape:u32,
             pub color_palette:u32,
             pub color_mode:u32,
@@ -46,12 +48,12 @@ macro_rules! parameters {
             pub auto_orbit:bool,
         }
         impl Default for OrbitalSettings {
-            fn default()->Self { Self {camera_motion:super::camera_motion::Settings::y_up_default(),$($field:$default,)*color_alpha:[255;2],orb_color_alpha:[255;7],quality:1,attractors:3,particle_shape:0,color_palette:0,color_mode:0,color_start:[20,220,255],color_end:[255,40,150],orb_style:0,orb_color_mode:0,orb_palette:2,orb_color_start:[20,220,255],orb_color_end:[255,40,150],orb_colors:[[40,200,255],[255,70,140],[255,190,40],[120,255,90],[150,90,255]],orb_field_enabled:false,orb_solid:true,show_paths:false,show_grid:true,show_axes:true,show_gizmo:false,grid_plane:0,projection:0,auto_orbit:false} }
+            fn default()->Self { Self {camera_motion:super::camera_motion::Settings::y_up_default(),$($field:$default,)*color_alpha:[255;2],orb_color_alpha:[255;7],quality:1,attractors:4,orb_arrangement:0,particle_shape:0,color_palette:0,color_mode:0,color_start:[20,220,255],color_end:[255,40,150],orb_style:0,orb_color_mode:0,orb_palette:2,orb_color_start:[20,220,255],orb_color_end:[255,40,150],orb_colors:[[40,200,255],[255,70,140],[255,190,40],[120,255,90],[150,90,255]],orb_field_enabled:true,orb_solid:true,show_paths:false,show_grid:false,show_axes:false,show_gizmo:false,grid_plane:0,projection:0,auto_orbit:false} }
         }
         impl OrbitalSettings {
             fn sanitize(&mut self) {
                 $(self.$field=if self.$field.is_finite(){self.$field.clamp($min,$max)}else{$default};)*
-                self.quality=self.quality.min(3); self.attractors=self.attractors.clamp(1,5);
+                self.orb_arrangement=self.orb_arrangement.min(1); self.quality=self.quality.min(3); self.attractors=self.attractors.clamp(1,5);
                 self.particle_shape=self.particle_shape.min(6);
                 self.color_palette=self.color_palette.min(7);
                 self.color_mode=self.color_mode.min(4);
@@ -75,19 +77,24 @@ macro_rules! parameters {
     }
 }
 parameters! {
-    cohesion: 0.8, 0.0, 4.0, "Flocking", "Cohesion", "Pull nearby particles toward one another, gathering them into groups. Higher values make tighter schools; lower values let streams spread out.";
-    alignment: 1.1, 0.0, 4.0, "Flocking", "Alignment", "Encourage nearby particles to travel in the same direction. Higher values create organized currents; lower values let individual directions differ.";
+    orb_gravity: 14.0, 0.0, 60.0, "Cluster physics", "Center spring", "Elastic attraction toward the center in Gravity cluster mode. Higher values pull the balls into a tighter knot; zero lets them drift.";
+    orb_damping: 1.2, 0.0, 6.0, "Cluster physics", "Orb damping", "Dissipate orb momentum. Low damping gives longer elastic rebounds; high damping settles the cluster faster. Particle drag is independent.";
+    orb_restitution: 0.78, 0.0, 1.0, "Cluster physics", "Orb bounce", "Elasticity of collisions between balls. Zero absorbs the collision; one preserves the relative impact speed. Audio expansion changes the collision radius as well as the visible sphere.";
+    orb_audio_kick: 1.4, 0.0, 4.0, "Cluster physics", "Audio impulse", "Kick the balls outward on rising energy in their bass-to-treble territories. Center spring draws them back. Zero retains size-driven collisions without an extra impulse.";
+    particle_ejection: 4.0, 0.0, 12.0, "Cluster physics", "Particle release", "Launch particles from the moving orb surfaces and push nearby trails outward with audio and collision surges. Zero removes the extra launch force while retaining gravity and surface avoidance.";
+    cohesion: 0.35, 0.0, 4.0, "Flocking", "Cohesion", "Pull nearby particles toward one another, gathering them into groups. Higher values make tighter schools; lower values let streams spread out.";
+    alignment: 0.65, 0.0, 4.0, "Flocking", "Alignment", "Encourage nearby particles to travel in the same direction. Higher values create organized currents; lower values let individual directions differ.";
     separation: 0.8, 0.0, 4.0, "Flocking", "Separation", "Push crowded groups apart so particles have room to move. This estimates local crowding rather than testing collisions between every pair of particles.";
-    speed: 1.8, 0.1, 6.0, "Particle motion", "Speed limit", "Maximum particle speed in world units per second. Motion uses elapsed time, independent of display FPS.";
+    speed: 3.2, 0.1, 6.0, "Particle motion", "Speed limit", "Maximum particle speed in world units per second. Motion uses elapsed time, independent of display FPS.";
     attraction: 1.0, 0.0, 5.0, "Attraction and orbit", "Attraction", "Pull particles toward the moving attractor orbs.";
     orbit: 1.8, -4.0, 4.0, "Attraction and orbit", "Orbital force", "Tangential force around each orb's tilted axis. Negative reverses circulation.";
     repulsion: 3.5, 0.0, 8.0, "Attraction and orbit", "Core repulsion", "Push particles away from orb centers, opening luminous cavities.";
     noise: 0.45, 0.0, 3.0, "Turbulence", "Turbulence", "Smooth time-varying forces that break up regular orbits.";
-    spacing: 1.3, 0.0, 3.0, "Orb arrangement", "Orb spacing", "Distance of attractor centers from the scene origin.";
-    radius: 0.18, 0.03, 0.7, "Orb size", "Orb radius", "Rendered orb radius and radius of its repulsive core.";
-    motion: 0.18, -1.0, 1.0, "Orb arrangement", "Orb motion", "Angular speed of the attractors; zero holds their arrangement in place.";
+    spacing: 1.3, 0.0, 3.0, "Orb arrangement", "Geometric spacing", "Distance of attractor centers from the scene origin in Geometric orbit mode. Gravity cluster uses Center spring instead.";
+    radius: 0.36, 0.03, 0.7, "Orb size", "Orb radius", "Rendered orb radius and radius of its repulsive core.";
+    motion: 0.18, -1.0, 1.0, "Orb arrangement", "Geometric motion", "Angular speed in Geometric orbit mode. Gravity cluster is driven by springs, collisions and audio instead of prescribed paths.";
     boundary: 4.5, 2.0, 8.0, "Cloud boundaries", "Cloud radius", "Soft spherical boundary and spatial-grid extent. Larger values spread the cloud.";
-    size: 1.5, 0.5, 12.0, "Particle size", "Particle size", "Particle width in render-target pixels. Lower sizes reduce GPU fill cost.";
+    size: 0.9, 0.5, 12.0, "Particle size", "Particle size", "Particle width in render-target pixels. Lower sizes reduce GPU fill cost.";
     streak: 0.9, 0.0, 4.0, "Paths and trails", "Motion streak", "Stretch moving particles along velocity to reveal flow; stationary particles remain visible.";
     brightness: 0.7, 0.0, 3.0, "Scene rendering", "Overall brightness", "Particle and orb radiance before HDR bloom and tone mapping.";
     hue: 0.05, 0.0, 1.0, "Particle color", "Color offset", "Shift the sampled position within the selected palette. With zero color spread, this selects one color for all particles.";
@@ -98,19 +105,19 @@ parameters! {
     rotation: 0.0, -180.0, 180.0, "Particle orientation", "Rotation °", "Rotate particle shapes relative to their direction of travel.";
     spin: 0.0, -180.0, 180.0, "Particle orientation", "Spin °/s", "Continuous particle-shape rotation. Negative values reverse the direction.";
     rotation_variation: 0.0, 0.0, 1.0, "Particle orientation", "Rotation variation", "Give each particle a stable random orientation offset, up to a full turn.";
-    opacity: 1.0, 0.0, 1.0, "Particle appearance", "Particle opacity", "Scale particle light contribution. Zero hides particles while retaining the attractor orbs. Additive rendering does not occlude particles behind others.";
+    opacity: 0.65, 0.0, 1.0, "Particle appearance", "Particle opacity", "Scale particle light contribution. Zero hides particles while retaining the attractor orbs. Additive rendering does not occlude particles behind others.";
     brightness_variation: 0.0, 0.0, 1.0, "Particle appearance", "Brightness variation", "Stable per-particle brightness variation. Increase it to break up uniform luminous bands.";
     color_spread: 0.35, 0.0, 1.0, "Particle color", "Color spread", "How much of the palette is used by the chosen color driver. Zero makes particles a single color; one uses the full palette.";
     saturation: 1.0, 0.0, 2.0, "Particle color", "Saturation", "Zero is grayscale, one preserves the palette, and higher values intensify its colors.";
     color_cycle: 0.0, -0.5, 0.5, "Particle color", "Color cycle /s", "Animate the palette position over time without changing particle motion. Zero holds the palette still.";
     orb_brightness: 1.0, 0.0, 3.0, "Orb appearance", "Orb brightness", "Independent brightness of the attractor spheres. Zero hides the spheres while their forces remain active.";
     lighting: 1.0, 0.0, 3.0, "Orb lighting", "Orb lighting", "Directional shading on analytic sphere impostors, with a luminous rim.";
-    orb_scale: 1.0, 0.1, 5.0, "Orb size", "Visual size", "Scale the rendered orbs. The optional surface field follows this size; legacy Core repulsion still uses Orb radius.";
+    orb_scale: 1.25, 0.1, 5.0, "Orb size", "Visual size", "Scale the orbs and their surface fields. Gravity cluster also uses this size for orb collisions, with a maximum sphere radius of 2.5 world units. Geometric orbit retains the independent core-repulsion radius.";
     orb_aspect: 1.0, 0.25, 3.0, "Orb size", "Aspect ratio", "Horizontal stretch of the orb silhouette in the view plane. Appearance only; the force field stays spherical.";
-    orb_size_variation: 0.0, 0.0, 1.0, "Orb size", "Size variation", "Give the orbs different stable sizes. The optional surface field follows each orb’s size.";
+    orb_size_variation: 0.3, 0.0, 1.0, "Orb size", "Size variation", "Give the orbs different stable sizes. The optional surface field follows each orb’s size.";
     orb_pulse: 0.0, 0.0, 0.8, "Orb pulse", "Pulse depth", "Rhythmically expand and contract the visual radius. Zero disables pulsing.";
     orb_pulse_rate: 0.5, 0.0, 4.0, "Orb pulse", "Pulse rate Hz", "Cycles per second for orb size pulsing. Each orb has an offset phase.";
-    orb_audio_size: 0.4, 0.0, 2.0, "Audio orb size", "Audio size", "Expand the orb radius with smoothed main-audio energy. The optional surface field follows this expansion.";
+    orb_audio_size: 1.2, 0.0, 2.0, "Audio orb size", "Audio size", "Expand the orb radius with audio. Gravity cluster gives each ball its own bass-to-treble territory; Geometric orbit uses smoothed overall level. Collision and particle-field radii follow the visible expansion.";
     orb_opacity: 1.0, 0.0, 1.0, "Orb appearance", "Orb opacity", "Scale the orb's additive light contribution. Zero hides it without disabling attraction. These are luminous surfaces, not opaque occluding meshes.";
     orb_ambient: 0.5, 0.0, 2.0, "Orb lighting", "Ambient light", "Base surface illumination for shaded, wireframe, bands and plasma styles.";
     orb_specular: 0.0, 0.0, 4.0, "Orb lighting", "Highlight strength", "Add a directional specular highlight to shaded and patterned surfaces.";
@@ -149,18 +156,18 @@ parameters! {
     boundary_strength: 3.0, 0.0, 10.0, "Cloud boundaries", "Boundary return", "How strongly particles return when they approach the Cloud radius. Low values allow excursions; high values keep a tight enclosure. A distant safety boundary prevents numerical escape.";
     orbit_tilt: 1.0, 0.0, 2.0, "Attraction and orbit", "Orbit axis spread", "Tilt the circulation axes of the orbs in different directions. Zero aligns them vertically; larger values create crossing 3D currents.";
     simulation_speed: 1.0, 0.0, 2.0, "Simulation clock", "Simulation speed", "Scale the time used by particle motion, orb motion and animated surfaces. One is normal speed; zero holds time still. Camera navigation remains available.";
-    orb_particle_light: 0.0, 0.0, 4.0, "Orb lighting", "Field illumination", "Make particles glow as they approach an orb's surface, revealing the currents wrapping around it. Distant particles keep their base brightness. Increase for a luminous skin of moving dust; reduce Particle opacity if the rest of the cloud is too bright. Bursts also flare this nearby light.";
+    orb_particle_light: 1.2, 0.0, 4.0, "Orb lighting", "Field illumination", "Make particles glow as they approach an orb's surface, revealing the currents wrapping around it. Distant particles keep their base brightness. Increase for a luminous skin of moving dust; reduce Particle opacity if the rest of the cloud is too bright. Bursts also flare this nearby light.";
     orb_core_darkness: 0.0, 0.0, 1.0, "Lens and depth", "Core occlusion", "Hide particles and paths behind the orb surface. One gives a dark, solid silhouette with foreground particles still visible; zero keeps the translucent additive look. This changes visibility, independently of Solid surface collision.";
     orb_lens: 0.0, -1.0, 1.0, "Lens and depth", "Lens warp", "Bend the rendered light around each orb, like a stylized gravitational lens. Positive gathers light toward the rim; negative pushes it outward. This screen-space effect changes appearance, not particle trajectories.";
     orb_lens_reach: 2.5, 1.1, 6.0, "Lens and depth", "Lens reach", "Outer radius of the optical distortion, measured in orb radii. Small values make a tight glass-like edge; large values bend a wider area of the swarm.";
     orb_dispersion: 0.0, 0.0, 1.0, "Lens and depth", "Color dispersion", "Separate red and blue slightly in the lens distortion, producing fine colored fringes. Requires Lens warp. Keep it subtle to preserve fine particle detail.";
-    orb_corona: 0.0, 0.0, 4.0, "Corona and rays", "Corona brightness", "Add a luminous atmosphere outside each orb. Uses that orb’s selected color and fades into surrounding space. The core can remain dark while the edge glows.";
+    orb_corona: 0.25, 0.0, 4.0, "Corona and rays", "Corona brightness", "Add a luminous atmosphere outside each orb. Uses that orb’s selected color and fades into surrounding space. The core can remain dark while the edge glows.";
     orb_corona_width: 0.18, 0.02, 1.0, "Corona and rays", "Corona width", "Thickness of the glow outside the surface, measured in orb radii. A narrow halo makes a crisp luminous rim; a wide halo gives a diffuse solar atmosphere.";
     orb_rays: 0.0, 0.0, 4.0, "Corona and rays", "Radial rays", "Fine irregular shafts of light radiating from each orb. Increase for energetic starbursts; zero keeps a clean halo. Burst strength makes the rays flare on audio attacks.";
     orb_ray_length: 2.0, 0.1, 5.0, "Corona and rays", "Ray length", "How far rays extend beyond the orb surface, measured in orb radii. Long rays add drama but can crowd the scene; balance with Radial rays brightness.";
     orb_ray_density: 48.0, 8.0, 128.0, "Corona and rays", "Ray density", "Number of fine radial strands around each orb. Higher values make a delicate corona; lower values produce broader spokes. Fractional values blend neighboring densities smoothly.";
     orb_corona_spin: 8.0, -90.0, 90.0, "Corona and rays", "Corona drift °/s", "Slowly rotate the irregular ray pattern. Each orb has its own phase. Zero freezes the pattern; negative reverses the drift. This does not rotate the camera or change particle forces.";
-    orb_burst: 0.0, 0.0, 4.0, "Transient flares", "Burst strength", "Brighten the rim, halo and rays on sharp increases in main-audio energy. This is transient detection, not a tempo clock. Zero disables automatic bursts; use Burst drive for your own signal mapping.";
+    orb_burst: 0.65, 0.0, 4.0, "Transient flares", "Burst strength", "Brighten the rim, halo and rays on sharp increases in main-audio energy. This is transient detection, not a tempo clock. Zero disables automatic bursts; use Burst drive for your own signal mapping.";
     orb_burst_decay: 350.0, 40.0, 2000.0, "Transient flares", "Burst release ms", "How quickly a burst fades after an audio attack. Short releases feel percussive; long releases give slow breathing flares. Does not change the main audio smoothing control.";
     orb_burst_sensitivity: 1.5, 0.25, 4.0, "Transient flares", "Burst sensitivity", "How readily sharp increases in audio energy trigger a flare. Increase for quieter attacks; reduce if the corona flickers too frequently. Sustained steady sound should settle rather than repeatedly fire.";
     orb_burst_size: 0.2, 0.0, 1.0, "Transient flares", "Burst expansion", "Expand orbs during a burst, as a fraction of their resting radius. Zero changes light only. The optional surface field follows the changing radius so the swarm moves around the expanded orb.";
@@ -195,6 +202,7 @@ pub struct Orbital {
     time: f32,
     energy: f32,
     burst: BurstEnvelope,
+    cluster: dynamics::Cluster,
 }
 impl Orbital {
     pub fn settings_snapshot(&self) -> OrbitalSettings {
@@ -204,12 +212,18 @@ impl Orbital {
         self.settings = s.clone();
         self.settings.sanitize();
     }
+    pub fn clear_input_history(&mut self) {
+        self.energy = 0.0;
+        self.burst = BurstEnvelope::default();
+        self.cluster.clear_audio();
+    }
     pub fn clear(&mut self) {
         self.gpu = GpuView::default();
         self.last = None;
         self.time = 0.0;
         self.energy = 0.0;
         self.burst = BurstEnvelope::default();
+        self.cluster = dynamics::Cluster::default();
     }
     pub fn release_if_inactive(&mut self) {
         if self.last.is_some() {
@@ -236,7 +250,7 @@ impl Orbital {
         let wall_dt = self.last.map_or(1.0 / 60.0, |last| {
             now.saturating_duration_since(last)
                 .as_secs_f32()
-                .min(1.0 / 30.0)
+                .min(1.0 / 15.0)
         });
         self.last = Some(now);
         let dt = wall_dt * self.settings.simulation_speed;
@@ -246,7 +260,7 @@ impl Orbital {
                 self.settings.yaw + wall_dt * self.settings.camera_orbit_speed.to_radians(),
             );
         }
-        let target = if live {
+        let target = if live && frame.mix_rms.is_finite() {
             (frame.mix_rms * 4.0).clamp(0.0, 1.0)
         } else {
             0.0
@@ -260,6 +274,14 @@ impl Orbital {
             self.settings.orb_burst_decay,
             self.settings.orb_burst_sensitivity,
         );
+        self.cluster.update(
+            &self.settings,
+            frame,
+            live,
+            dt,
+            self.time,
+            (burst * self.settings.orb_burst).max(self.settings.orb_burst_drive),
+        );
         let s = &mut self.settings;
         let gizmo_rect = camera::gizmo_rect(rect);
         let over_gizmo = s.show_gizmo
@@ -268,7 +290,7 @@ impl Orbital {
                     .hover_pos()
                     .is_some_and(|p| gizmo_rect.contains(p))
             });
-        let response=ui.interact(rect,ui.id().with("orbital-camera"),Sense::click_and_drag()).help_text("Orbital · GPU flocking\nDrag to rotate, Shift/right-drag to pan, scroll to zoom, double-click to reset the camera. Expose inspector controls as scene macros to drive them from Signals.");
+        let response=ui.interact(rect,ui.id().with("orbital-camera"),Sense::click_and_drag()).help_text("Magnosphere · Elastic orbs and GPU particles\nDrag to rotate, Shift/right-drag to pan, scroll to zoom, double-click to reset the camera. Expose inspector controls as scene macros to drive them from Signals.");
         if response.dragged() && !over_gizmo && !super::camera::over_navigator(ui) {
             s.auto_orbit = false;
             let delta = ui.input(|i| i.pointer.delta());
@@ -315,6 +337,15 @@ impl Orbital {
                 flock: [s.cohesion, s.alignment, s.separation, s.speed],
                 forces: [s.attraction, s.orbit, s.repulsion, s.noise],
                 orbs: [s.attractors as f32, s.spacing, s.radius, s.motion],
+                orb_cluster: [
+                    (s.orb_arrangement == 0) as u8 as f32,
+                    s.particle_ejection,
+                    0.0,
+                    0.0,
+                ],
+                orb_poses: self.cluster.poses(),
+                orb_previous: self.cluster.previous,
+                orb_motion: self.cluster.motion(),
                 look: [s.size, s.streak, s.brightness, s.hue],
                 light: [s.lighting, s.bloom, s.exposure, s.trails],
                 view: [rect.aspect_ratio(), s.zoom, s.pan_x, s.pan_y],

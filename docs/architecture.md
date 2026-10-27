@@ -115,7 +115,7 @@ pinned above the tabs while only the parameter body scrolls. Flat visualizers
 omit Camera. Existing section IDs remain readable and map onto these categories;
 parameter keys and the audio-processing inspector in Signals are unchanged.
 Geometry includes structure, population and simulation/flow; Appearance includes
-materials, particle rendering, color, light and feedback. Orbital's particle and
+materials, particle rendering, color, light and feedback. Magnosphere's particle and
 orb groups retain explicit prefixes. No extra visualizer tabs are needed.
 
 Scene backgrounds are saved once in `SceneState`/`Session`, with a runtime copy
@@ -464,3 +464,23 @@ state. Normal app data uses the platform configuration directory; live reload
 data remains under `target/dev`. Session version 2 migrates the earlier four-pane
 development checkpoint. See [workspace layouts and presets](workspace-layouts.md)
 for the user-facing behavior and file locations.
+
+### Magnosphere orb dynamics
+
+Magnosphere retains the internal `Orbital` kind/settings ID but replaces its
+starting behavior with a gravity cluster. `modules/orbital/dynamics.rs` advances
+at most five spring-bound bodies at fixed 240 Hz substeps. Eight bounded contact
+iterations separate their size-dependent collision spheres and exchange normal
+momentum with adjustable restitution. Damping dissipates energy; rising audio
+adds a bounded impulse. Log-frequency territories drive independent, attack/release
+smoothed radii, and expanding spheres push neighboring bodies. Runtime positions,
+velocities, envelopes and impact history are not saved.
+
+The host uploads current/previous orb poses, radii and velocities in the shared
+GPU frame ABI. Particle simulation, surface sweeps, sphere rendering, paths,
+lensing and corona passes consume the same poses. A bounded GPU cloud recycles
+particles at moving surfaces; audio and impact envelopes add outward force.
+Particle state remains on the GPU with no interactive readback. Geometric orbit
+retains analytic placement as an explicit mode. Surface fields start enabled;
+reference grid, axes and navigator start off. Pause holds both orb dynamics and
+particles; camera navigation is independent. Source changes clear response history.

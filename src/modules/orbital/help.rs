@@ -98,7 +98,10 @@ pub(super) fn parameter(
                 "These controls use the main audio input. Set their strength to zero if you want motion driven only by manual values or Signals mapped through macros. Missing audio fades away; the simulation can continue in silence."
             }
             "Orb arrangement" => {
-                "Use the XYZ grid to judge distances. These settings arrange the force field in world space. Visual orb size and surface styles are in Orbs, while camera zoom changes only your view."
+                "Gravity cluster uses spring attraction and orb collisions. Geometric orbit uses the spacing and angular motion controls to restore prescribed paths. Camera zoom changes only framing."
+            }
+            "Cluster physics" => {
+                "Center spring pulls the balls into a knot. Orb bounce and damping control elastic impacts; Audio impulse adds outward kicks on attacks. Each ball's bass-to-treble territory controls its radius, so expansion also pushes its neighbors. Particle release sends nearby trails outward on expansion and collision surges. These controls apply to Gravity cluster; particle Attraction and Surface field are independent."
             }
             _ => {
                 "Try small adjustments while keeping the other controls steady. Appearance settings are saved with the component and can be changed without restarting the particle simulation."

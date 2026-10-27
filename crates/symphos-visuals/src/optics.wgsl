@@ -7,10 +7,12 @@ fn optical_hash(n:u32)->f32 {
 }
 fn optical_center(i:u32)->vec3f {
     let a=f32(i)*6.2831853/max(f.orbs.x,1.0)+f.clock.y*f.orbs.w;
-    let world=vec3f(cos(a),sin(a*1.3)*0.35,sin(a))*f.orbs.y;
+    var world=vec3f(cos(a),sin(a*1.3)*0.35,sin(a))*f.orbs.y;
+    if f.orb_cluster.x>0.5 {world=f.orb_poses[i].xyz;}
     return f.axis_x.xyz*world.x+f.axis_y.xyz*world.y+f.axis_z.xyz*world.z;
 }
 fn optical_radius(i:u32)->f32 {
+    if f.orb_cluster.x>0.5 {return f.orb_poses[i].w;}
     return f.orbs.z*f.orb_style.y*mix(1.0,mix(0.5,1.5,optical_hash(i+719u)),f.orb_shape.x)
         *(1.0+f.orb_shape.y*sin(f.clock.y*f.orb_shape.z*6.2831853+f32(i)*1.7))
         *(1.0+f.audio.x*f.orb_shape.w)*(1.0+f.orb_flare.z*f.orb_flare.w);

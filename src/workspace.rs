@@ -684,7 +684,7 @@ pub fn factory_presets() -> Vec<Preset> {
         view("flux", "Flux currents", Tile::Pane(0), &[ModuleKind::Flux]),
         view(
             "orbital",
-            "Orbital flocking",
+            "Magnosphere gravity cluster",
             Tile::Pane(0),
             &[ModuleKind::Orbital],
         ),

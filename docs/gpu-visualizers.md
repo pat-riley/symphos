@@ -1,7 +1,7 @@
 # Native GPU visualizers
 
 `crates/symphos-visuals` is an internal Rust/wgpu library independent of egui,
-Symphos settings, audio devices, or project files. Orbital is its first working
+Symphos settings, audio devices, or project files. Magnosphere (internally `Orbital`) is its first working
 sketch: a GPU orbital/flocking hybrid inspired by the kinds of collective motion
 in Robert Hodgin's Magnetosphere work. The shaders and implementation are original;
 this is not a port of Magnetosphere or Cinder.
@@ -36,7 +36,8 @@ Orbital’s simulation or shader structure. The wgpu library remains Rust-only.
 4. Write updated particles into the other storage buffer (no in-place read/write).
 5. Decay the previous HDR frame, then draw velocity-aligned particle quads and
    analytically shaded sphere impostors. This is an additive artistic renderer;
-   it does not provide general mesh occlusion, physical collisions or shadow maps.
+   it does not provide general mesh occlusion or shadow maps. Orb/particle surface
+   contacts and the five-body host solver are specialized to this sketch.
 6. Blur a quarter-resolution target horizontally and vertically, then composite
    bloom and tone-map into the host's viewport/scissor.
 
@@ -60,7 +61,7 @@ particle identity, speed, distance, height or nearest attractor. Spread, offset,
 saturation and cycling are continuous macro targets. The non-spectral gradients
 ping-pong at their ends when animated; Monochrome is neutral white. Attractor
 brightness is independent, including zero to hide spheres without removing forces.
-All 111 continuous parameters can be assigned to scene macros. Shapes, palette,
+All 116 continuous parameters can be assigned to scene macros. Shapes, palette,
 color driver and swatches are saved inspector choices. Existing projects default
 to the original spectral soft-glow look. Appearance edits also redraw paused views.
 
@@ -221,7 +222,7 @@ orb styles, lens/dispersion/burst pixel changes, and explicit foreground/rear-pa
 visibility in both camera projections on Metal. Set `SYMPHOS_GPU_PREVIEW_DIR` when
 running the ignored GPU test to export optional PPM proof renders.
 
-## Consolidated Orbital inspector
+## Consolidated Magnosphere inspector
 
 The inspector now has five categories:
 

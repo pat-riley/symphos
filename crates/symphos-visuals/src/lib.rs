@@ -55,6 +55,10 @@ pub struct Frame {
     pub orb_corona: [f32; 4],  // halo brightness/width, ray brightness/length
     pub orb_flare: [f32; 4],   // ray density, drift, live burst, burst size
     pub orb_colors: [[f32; 4]; 5], // individual sRGB colors
+    pub orb_cluster: [f32; 4], // physics enabled, surface emission strength, reserved
+    pub orb_poses: [[f32; 4]; 5], // world position + visible/collision radius
+    pub orb_previous: [[f32; 4]; 5], // previous rendered positions/radii for swept contacts
+    pub orb_motion: [[f32; 4]; 5], // velocity + decaying contact/expansion intensity
 }
 
 /// Bound VRAM/fill-rate at Retina resolutions. Rendering quality is per component.
@@ -174,6 +178,10 @@ mod tests {
                 paths: [0.0, 128.0, 2.0, 1.0],
                 path_style: [0.5, 1.5, 0.0, 0.0],
                 path_clock: [0.0; 4],
+                orb_cluster: [0.0; 4],
+                orb_poses: [[0.0; 4]; 5],
+                orb_previous: [[0.0; 4]; 5],
+                orb_motion: [[0.0; 4]; 5],
                 orb_colors: [
                     [1.0, 0.0, 0.0, 1.0],
                     [0.0, 1.0, 0.0, 1.0],
@@ -502,6 +510,74 @@ mod tests {
                             )
                             .unwrap();
                         }
+                    }
+                    let mut cluster = frame;
+                    cluster.orb_cluster = [1.0, 4.0, 0.0, 0.0];
+                    cluster.orb_poses = [
+                        [-0.55, 0.2, 0.0, 0.55],
+                        [0.55, 0.2, 0.0, 0.55],
+                        [0.0, -0.65, 0.1, 0.5],
+                        [0.0; 4],
+                        [0.0; 4],
+                    ];
+                    cluster.orb_previous = cluster.orb_poses;
+                    cluster.orb_field = [1.0, 0.05, 0.65, 12.0];
+                    cluster.orb_barrier = [1.4, 1.5, 1.0, 1.2];
+                    cluster.orb_corona = [0.25, 0.18, 0.0, 2.0];
+                    cluster.flock[3] = 3.2;
+                    cluster.look[0] = 0.9;
+                    cluster.particle_light[0] = 0.65;
+                    cluster.clock[0] = 0.0;
+                    let first = checksum(&render(cluster));
+                    cluster.orb_poses[0][0] -= 0.4;
+                    assert_ne!(
+                        first,
+                        checksum(&render(cluster)),
+                        "cluster positions must reach all render passes"
+                    );
+                    let moved = checksum(&render(cluster));
+                    cluster.orb_poses[0][3] *= 1.4;
+                    assert_ne!(
+                        moved,
+                        checksum(&render(cluster)),
+                        "physics radii must drive the visible orbs"
+                    );
+                    cluster.clock[0] = 1.0 / 60.0;
+                    let start = std::time::Instant::now();
+                    let mut pixels = Vec::new();
+                    for tick in 0..120 {
+                        cluster.orb_previous = cluster.orb_poses;
+                        cluster.clock[1] = tick as f32 / 60.0;
+                        for i in 0..3 {
+                            cluster.orb_poses[i][3] =
+                                0.55 + (cluster.clock[1] * 3.0 + i as f32).sin() * 0.12;
+                        }
+                        pixels = render(cluster);
+                    }
+                    eprintln!(
+                        "Magnosphere cluster, 32,768 particles at 1280×720: {:.2} ms/frame (submission + GPU + image readback, synchronized)",
+                        start.elapsed().as_secs_f64() * 1000.0 / 120.0
+                    );
+                    assert!(
+                        pixels
+                            .as_chunks::<4>()
+                            .0
+                            .iter()
+                            .filter(|p| p[0].max(p[1]).max(p[2]) > 30)
+                            .count()
+                            > 1000
+                    );
+                    if let Ok(directory) = std::env::var("SYMPHOS_GPU_PREVIEW_DIR") {
+                        std::fs::create_dir_all(&directory).unwrap();
+                        let mut ppm = b"P6\n1280 720\n255\n".to_vec();
+                        for p in pixels.as_chunks::<4>().0 {
+                            ppm.extend_from_slice(&p[..3]);
+                        }
+                        std::fs::write(
+                            std::path::Path::new(&directory).join("magnosphere-cluster.ppm"),
+                            ppm,
+                        )
+                        .unwrap();
                     }
                     style.orb_style[0] = 0.0;
                     let mut colors = std::collections::HashSet::new();

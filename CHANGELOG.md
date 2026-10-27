@@ -5,6 +5,12 @@ All notable changes to Symphos will be documented here. The project follows
 
 ## [Unreleased]
 
+- Rename Orbital to Magnosphere and default to a compact gravity cluster of
+  spring-bound, colliding orbs. Frequency-local audio expands each orb and drives
+  elastic rebounds; GPU particles launch from moving surfaces and react to audio
+  and contact surges. Keep Geometric orbit as an option, expose cluster physics
+  controls, enable surface fields and hide reference grids/axes by default.
+
 - Align the Info View header and close icon with consistent padding, a square
   borderless close control and a crisp single-pixel divider above the help text.
 
