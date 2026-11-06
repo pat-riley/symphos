@@ -30,6 +30,7 @@ pub struct SymphosApp {
     background: crate::background::Background,
     history: history::History,
     performance: crate::performance::Monitor,
+    power: crate::power::KeepAwake,
     frame_pacer: crate::performance::Pacer,
     recording: crate::recording::Recorder,
     #[cfg(feature = "development")]
@@ -117,6 +118,7 @@ impl SymphosApp {
             background: Default::default(),
             history: Default::default(),
             performance: Default::default(),
+            power: Default::default(),
             frame_pacer: Default::default(),
             recording: crate::recording::Recorder::new(context.wgpu_render_state.clone()),
             #[cfg(feature = "development")]
@@ -2246,6 +2248,7 @@ impl eframe::App for SymphosApp {
         }
     }
     fn on_exit(&mut self) {
+        self.power.update(false);
         if let Some(ctx) = self.context.clone() {
             let state = self.workspace(&ctx);
             self.storage.checkpoint(&state);
@@ -2270,11 +2273,17 @@ impl eframe::App for SymphosApp {
         }
         crate::project_menu::install();
         #[cfg(feature = "development")]
-        if let Some(dev) = &mut self.development
-            && let Some((theme, scale)) = dev.poll(ui.ctx())
-        {
-            self.automatic_theme = theme;
-            self.automatic_scale = scale;
+        if let Some(dev) = &mut self.development {
+            if let Some((theme, scale)) = dev.poll(ui.ctx()) {
+                self.automatic_theme = theme;
+                self.automatic_scale = scale;
+            }
+            if let Some(path) = dev.performance_capture.take() {
+                self.performance.start_capture(path);
+            }
+            if std::mem::take(&mut dev.stop_performance_capture) {
+                self.performance.stop_capture();
+            }
         }
         self.refresh_theme(ui.ctx());
         self.apply_appearance(ui.ctx());
@@ -2486,6 +2495,28 @@ impl eframe::App for SymphosApp {
         }
         crate::project_menu::update(|action| self.menu_item_state(ui.ctx(), action));
         // Display cadence is a local performance preference, independent of FFT cadence.
+        let open_panes = self.open_panes();
+        let paused = open_panes
+            .iter()
+            .filter(|i| self.panes[**i].is_frozen())
+            .count();
+        let playing = self.recording.active() || paused < open_panes.len();
+        self.power.update(self.appearance.keep_awake && playing);
+        self.performance.context = crate::performance::Context {
+            target: self.render_fps.max(self.recording.target_fps()),
+            capture_epoch: captured.capture_epoch,
+            dropped_samples: captured.dropped_samples,
+            panes: open_panes.len(),
+            signals: self
+                .signal_ui
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .bank
+                .channels
+                .len(),
+            paused,
+            minimized: ui.input(|i| i.viewport().minimized.unwrap_or(false)),
+        };
         self.performance.finish(now.elapsed());
         let delay = self.frame_pacer.delay(
             now,
@@ -2739,6 +2770,7 @@ mod workspace_interaction_tests {
             background: Default::default(),
             history: Default::default(),
             performance: Default::default(),
+            power: Default::default(),
             frame_pacer: Default::default(),
             recording: Default::default(),
             #[cfg(feature = "development")]

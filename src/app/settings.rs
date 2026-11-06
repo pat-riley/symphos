@@ -379,6 +379,21 @@ impl SymphosApp {
                     }).response.help_text("Global display target, saved on this computer. Does not change audio analysis or project settings. Actual FPS depends on GPU load and display refresh rate.");
                 });
 
+                section(ui, "Unattended playback");
+                ui.add_enabled_ui(crate::power::KeepAwake::supported(), |ui| {
+                    ui.checkbox(&mut self.appearance.keep_awake,"Keep display and computer awake during playback")
+                        .help_text("Prevent automatic idle sleep while any pane is playing or recording. Releases when all panes are paused, when disabled, or on quit. Saved on this computer. Closing the laptop lid and choosing Sleep still follow macOS rules.");
+                });
+                ui.small(if crate::power::KeepAwake::supported() {
+                    self.power.status()
+                } else {
+                    "Keep awake is currently available on macOS."
+                });
+                if ui.button("Open performance diagnostics").clicked() {
+                    self.performance.open = true;
+                    dismiss = true;
+                }
+
                 section(ui, "Display");
                 let mut zoom = self
                     .pending_zoom

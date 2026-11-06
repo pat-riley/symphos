@@ -5,6 +5,14 @@ All notable changes to Symphos will be documented here. The project follows
 
 ## [Unreleased]
 
+- Add Snappy/Balanced/Swell signal response shortcuts, expose final smoothing
+  and hit decay/sustain in the guided inspector, and label detected/output values
+  with a common preview scale and fresh-hit indicator.
+- Add optional macOS keep-awake during active visualization or recording, released
+  when every pane is paused, disabled, or the app exits. Save the preference locally.
+- Add session-wide frame diagnostics and opt-in bounded CSV capture of timing,
+  audio drops and process memory, plus reproducible development capture controls.
+
 - Keep Center gravity particles as a persistent fixed population, removing timed
   outer-cloud respawning so particles retain their position and momentum.
 

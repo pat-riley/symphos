@@ -13,7 +13,17 @@ integration research, but plugin implementation and framework prototypes are
 deferred while standalone audio responsiveness and usability improve.
 The [landing page brief](landing-page-brief.md) covers the separate public site.
 
-## Current priorities — 25 October 2026
+## Current priorities — 5 November 2026
+
+Current work focuses on improving the existing guided Signals workflow and
+validating unattended playback, including memory/frame timing and an optional
+keep-awake setting. Authoring-kit, Export workspace and layered composition
+implementation are on hold; their design directions below remain future work.
+
+Implemented in this pass: response-feel shortcuts and visible final smoothing,
+hit envelope controls and clearer preview values; macOS playback-scoped idle-sleep
+protection; session metrics capture. Bounded automated signal tests and finite
+live playback checks do not establish overnight or all-visualizer reliability.
 
 Projects/scenes, scene and component presets, Undo/Redo, macros, signal insert
 chains, editable color libraries, a local macOS build, and Linux/macOS CI already

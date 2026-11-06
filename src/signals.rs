@@ -1219,6 +1219,72 @@ mod tests {
         analysis::FrequencyBin,
         modulation::{Modulator, Target},
     };
+    #[test]
+    #[ignore = "accelerated one-hour signal lifecycle soak; run explicitly"]
+    fn soak_one_hour_of_guided_signal_processing() {
+        let mut bank = Bank::default();
+        for kind in [
+            guided::Kind::Loudness,
+            guided::Kind::Bass,
+            guided::Kind::Hits,
+            guided::Kind::Change,
+            guided::Kind::Balance,
+            guided::Kind::Beat,
+        ] {
+            let id = bank.add_source(Input::System).unwrap();
+            bank.channels
+                .iter_mut()
+                .find(|d| d.id == id)
+                .unwrap()
+                .set_signal_kind(kind);
+        }
+        bank.sync_audio_channels();
+        assert!(bank.valid());
+        let mut processor = Processor::default();
+        let started = Instant::now();
+        let mut frame = tone(1, 80.0, 0.2);
+        let mut observed_hit = false;
+        for tick in 1..=3600 * 120 {
+            frame.sequence = tick;
+            frame.capture_epoch = tick / (300 * 120);
+            let level = if tick % 120 < 15 { 0.4 } else { 0.002 };
+            frame.bins = vec![FrequencyBin {
+                frequency_hz: 80.0,
+                magnitude: level,
+                dbfs: 20.0 * level.log10(),
+            }]
+            .into();
+            frame.mix_rms = level;
+            frame.rms = [level, level * 0.8];
+            frame.features = Some(Arc::new(AudioFeatures::new(&frame.bins, level, frame.rms)));
+            let snapshot = processor.step(
+                &bank,
+                &frame,
+                tick as f64 / 120.0,
+                tick % (300 * 120) < 285 * 120,
+            );
+            observed_hit |= snapshot.values.values().any(|s| s.event.id > 0);
+            assert_eq!(snapshot.values.len(), 6);
+            assert!(processor.states.len() <= 6 && processor.chains.len() <= 6);
+            for sample in snapshot.values.values() {
+                assert!(sample.value.is_finite() && (-2.0..=2.0).contains(&sample.value));
+            }
+            assert!(
+                snapshot
+                    .inserts
+                    .values()
+                    .flatten()
+                    .all(|m| m.history.len() <= 121)
+            );
+        }
+        assert!(observed_hit, "pulsed bass must exercise the hit-event path");
+        processor.step(&Bank::default(), &frame, 3601.0, false);
+        assert!(processor.states.is_empty() && processor.chains.is_empty());
+        eprintln!(
+            "One simulated hour / six guided signals / 120 Hz / silence and capture reconnects: {:.2}s wall time; detector maps and histories remain bounded and clear on channel removal",
+            started.elapsed().as_secs_f64()
+        );
+    }
     fn tone(sequence: u64, hz: f32, amplitude: f32) -> AnalysisFrame {
         AnalysisFrame {
             sequence,

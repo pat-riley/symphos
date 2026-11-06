@@ -102,6 +102,47 @@ impl Kind {
         }
     }
 }
+/// Response shortcuts edit the existing envelope; no extra processor or saved state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Feel {
+    Snappy,
+    Balanced,
+    Swell,
+}
+impl Feel {
+    pub const ALL: [Self; 3] = [Self::Snappy, Self::Balanced, Self::Swell];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Snappy => "Snappy",
+            Self::Balanced => "Balanced",
+            Self::Swell => "Swell",
+        }
+    }
+    fn times(self) -> [f32; 3] {
+        match self {
+            Self::Snappy => [2.0, 65.0, 90.0],
+            Self::Balanced => [15.0, 180.0, 250.0],
+            Self::Swell => [120.0, 500.0, 900.0],
+        }
+    }
+    pub fn current(d: &Detection) -> Option<Self> {
+        Self::ALL.into_iter().find(|feel| {
+            let [attack, decay, release] = feel.times();
+            d.response.envelope.attack == attack
+                && d.response.envelope.release == release
+                && (d.response.response == crate::modulation::Response::Follow
+                    || d.response.envelope.decay == decay)
+        })
+    }
+    pub fn apply(self, d: &mut Detection) {
+        let [attack, decay, release] = self.times();
+        d.response.envelope.attack = attack;
+        d.response.envelope.release = release;
+        if d.response.response != crate::modulation::Response::Follow {
+            d.response.envelope.decay = decay;
+        }
+    }
+}
 impl Definition {
     pub fn detection_index(&self) -> Option<usize> {
         self.inserts
@@ -208,5 +249,59 @@ mod tests {
         assert_eq!(d, &before);
         assert_eq!(d.signal_kind(), Kind::Loudness);
         assert_eq!(d, &before);
+    }
+}
+
+#[cfg(test)]
+mod feel_tests {
+    use super::*;
+    #[test]
+    fn response_shortcuts_preserve_detection_calibration_and_custom_stages() {
+        let mut d = Definition::recipe(17, super::super::Method::BassHits);
+        d.inserts = Some(super::super::inserts::Chain::default());
+        d.set_signal_kind(Kind::Hits);
+        let before = d.clone();
+        let stage = &mut d.inserts.as_mut().unwrap().stages[0];
+        let Effect::Detect(config) = &mut stage.effect else {
+            panic!()
+        };
+        let saved = config.clone();
+        Feel::Snappy.apply(config);
+        assert_eq!(Feel::current(config), Some(Feel::Snappy));
+        let mut expected = saved;
+        expected.response.envelope.attack = 2.0;
+        expected.response.envelope.decay = 65.0;
+        expected.response.envelope.release = 90.0;
+        assert_eq!(config, &expected);
+        assert_eq!(d.id, before.id);
+        assert_eq!(d.normalization, before.normalization);
+        assert_eq!(
+            d.inserts.as_ref().unwrap().stages[0].id,
+            before.inserts.as_ref().unwrap().stages[0].id
+        );
+    }
+    #[test]
+    fn snappy_follows_attacks_and_releases_faster_across_update_rates() {
+        for rate in [60, 120, 240] {
+            let mut fast = Detection::new(Detector::Level);
+            let mut slow = fast.clone();
+            Feel::Snappy.apply(&mut fast);
+            Feel::Swell.apply(&mut slow);
+            let (mut a, mut b) = (
+                crate::modulation::Voice::default(),
+                crate::modulation::Voice::default(),
+            );
+            let dt = 1.0 / rate as f32;
+            for _ in 0..rate / 10 {
+                a.advance(1.0, 1.0, &fast.response, false, dt);
+                b.advance(1.0, 1.0, &slow.response, false, dt);
+            }
+            assert!(a.output > b.output + 0.15);
+            for _ in 0..rate / 4 {
+                a.advance(0.0, 1.0, &fast.response, false, dt);
+                b.advance(0.0, 1.0, &slow.response, false, dt);
+            }
+            assert!(a.output < b.output * 0.5);
+        }
     }
 }

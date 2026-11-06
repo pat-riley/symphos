@@ -20,6 +20,7 @@ mod modulation;
 mod modules;
 mod parameter;
 mod performance;
+mod power;
 mod project;
 mod project_menu;
 mod recording;

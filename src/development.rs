@@ -119,6 +119,8 @@ pub struct Development {
     last_poll: Instant,
     last_theme: Vec<u8>,
     last_control: Vec<u8>,
+    pub performance_capture: Option<PathBuf>,
+    pub stop_performance_capture: bool,
 }
 impl Development {
     pub fn new() -> Option<Self> {
@@ -135,6 +137,8 @@ impl Development {
             last_poll: Instant::now() - Duration::from_secs(1),
             last_theme: Vec::new(),
             last_control,
+            performance_capture: None,
+            stop_performance_capture: false,
         })
     }
     pub fn poll(&mut self, ctx: &egui::Context) -> Option<(AppTheme, f32)> {
@@ -146,11 +150,15 @@ impl Development {
             && bytes != self.last_control
         {
             self.last_control = bytes.clone();
-            if serde_json::from_slice::<serde_json::Value>(&bytes)
-                .ok()
-                .is_some_and(|value| value["action"] == "close")
-            {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) {
+                match value["action"].as_str() {
+                    Some("close") => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                    Some("capture-performance") => {
+                        self.performance_capture = value["path"].as_str().map(PathBuf::from)
+                    }
+                    Some("stop-performance-capture") => self.stop_performance_capture = true,
+                    _ => {}
+                }
             }
         }
         let bytes = std::fs::read(self.options.dir.join("theme.json")).ok()?;

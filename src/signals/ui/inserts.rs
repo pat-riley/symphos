@@ -669,7 +669,7 @@ fn scope(ui: &mut egui::Ui, monitor: Option<&Monitor>, color: egui::Color32) {
         });
     }
 }
-fn number(
+pub(super) fn number(
     ui: &mut egui::Ui,
     label: &str,
     value: &mut f32,
@@ -677,7 +677,7 @@ fn number(
     suffix: &str,
 ) {
     property_row(ui, label, |ui| {
-        ui.add_sized(
+        let response = ui.add_sized(
             egui::vec2(ui.available_width(), 22.0),
             egui::DragValue::new(value)
                 .range(range)
@@ -685,6 +685,9 @@ fn number(
                 .max_decimals(if suffix.is_empty() { 4 } else { 2 })
                 .suffix(suffix),
         );
+        if label == "Final smoothing" {
+            response.help_text("An extra time-based filter after the prepared control signal. Zero follows the detector and insert output directly. High values soften changes and can make a fast attack feel slow. This is the same output smoothing shown in Advanced, not another filter.");
+        }
     });
 }
 pub(super) fn effect_controls(ui: &mut egui::Ui, effect: &mut Effect, monitor: Option<&Monitor>) {
@@ -753,6 +756,22 @@ pub(super) fn effect_controls(ui: &mut egui::Ui, effect: &mut Effect, monitor: O
                 1.0..=5000.0,
                 " ms",
             );
+            if d.response.response != crate::modulation::Response::Follow {
+                number(
+                    ui,
+                    "Decay",
+                    &mut d.response.envelope.decay,
+                    1.0..=3000.0,
+                    " ms",
+                );
+                number(
+                    ui,
+                    "Sustain",
+                    &mut d.response.envelope.sustain,
+                    0.0..=1.0,
+                    "",
+                );
+            }
             property_row(ui, "Auto level", |ui| {
                 ui.checkbox(&mut d.adaptive, "").help_text("Adapts to recent signal strength so quiet and loud material remain useful. Disable for fixed sensitivity.");
             });
