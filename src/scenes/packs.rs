@@ -76,10 +76,12 @@ fn make(
         );
         crate::macros::set(&mut settings, c.field, c.a);
         pane.apply_macro_settings(&settings);
+        let mut parameter_label = c.field.replace('_', " ");
+        parameter_label[..1].make_ascii_uppercase();
         macros.slots[i] = Slot {
             parameter: Some(ParameterSpec {
                 field: c.field.into(),
-                label: c.label.into(),
+                label: parameter_label,
                 min: c.range[0],
                 max: c.range[1],
                 safe_min: c.range[0],
@@ -143,16 +145,16 @@ pub fn all() -> &'static [Pack] {
             vec![control("orb_audio_size","Breath",[0.,2.],0.45,1.25),control("orb_scale","Core size",[0.1,5.],1.05,1.7),control("field_bounce","Elasticity",[0.,1.],0.45,0.95),control("particle_spring","Center pull",[0.,30.],4.,10.)],[3,10,18]),
         make("Copper Weave","Thread sculptures","Fine copper threads over warm paper. Spectrum reach pulls individual strands outward while the folded sculpture keeps its silhouette.",[[234,99,49],[164,54,37],[59,87,87]],ModuleKind::Filament,
             json!({"palette":"Ember","fine_strands":true,"dense_weave":true,"form":"Folds","audio_response":"Blend","strands":44,"detail":96,"line_width":0.8,"opacity":0.72,"breaks":0.08,"zoom":1.15,"auto_orbit":true,"orbit_speed":0.045}),
-            vec![control("spectrum_reach","Reach",[0.,3.],0.35,1.35),control("fold","Fold",[0.,2.],0.28,0.68),control("twist","Twist",[-6.,6.],0.75,2.2),control("audio_bend","Bend",[0.,3.],0.2,0.65)],[226,215,190]),
+            vec![control("spectrum_reach","Reach",[0.,2.5],0.35,1.35),control("fold","Fold",[0.,0.75],0.28,0.68),control("twist","Twist",[-4.,4.],0.75,2.2),control("audio_bend","Bend",[0.,1.],0.2,0.65)],[226,215,190]),
         make("Centripetal Silk","Thread sculptures","Indigo silk spirals around a quiet center. Open the morph to deepen the vortex and stretch bright frequency-driven threads.",[[110,116,255],[74,215,218],[228,189,255]],ModuleKind::Filament,
             json!({"palette":"Ocean","fine_strands":true,"dense_weave":true,"form":"GravityWell","audio_response":"Blend","strands":40,"detail":112,"opacity":0.8,"line_width":0.8,"breaks":0.18,"zoom":1.15,"auto_orbit":true,"orbit_speed":0.06}),
-            vec![control("spectrum_reach","Reach",[0.,3.],0.3,1.2),control("central_pull","Gravity",[0.,2.],0.45,1.1),control("spiral_turns","Turns",[0.5,8.],2.,4.),control("circulation","Current",[0.,3.],0.3,0.9)],[6,8,21]),
+            vec![control("spectrum_reach","Reach",[0.,2.5],0.3,1.2),control("central_pull","Gravity",[0.,1.],0.45,0.95),control("spiral_turns","Turns",[0.5,5.],2.,4.),control("circulation","Current",[0.,2.],0.3,0.9)],[6,8,21]),
         make("Pearl Tide","Spectral worlds","A pale wire sphere floating in deep blue. Frequency history moves across the surface; morph from a quiet globe into a rippled shell.",[[219,238,255],[78,147,206],[159,199,221]],ModuleKind::Sphere,
             json!({"palette":"Ice","style":"Wireframe","guides":false,"show_gizmo":false,"auto_orbit":true,"orbit_speed":0.06,"opacity":0.65,"rear_opacity":0.12,"line_width":0.7,"zoom":0.9,"seconds":3.5}),
-            vec![control("displacement","Tide",[0.,3.],0.35,1.05),control("twist","Twist",[-180.,180.],12.,80.),control("brightness","Light",[0.,3.],0.75,1.2),control("stretch_y","Vertical",[0.2,3.],0.9,1.35)],[3,8,18]),
+            vec![control("displacement","Tide",[0.,3.],0.35,1.05),control("twist","Twist",[-180.,180.],12.,80.),control("brightness","Light",[0.,2.],0.75,1.2),control("stretch_y","Vertical",[0.2,3.],0.9,1.35)],[3,8,18]),
         make("Midnight Bloom","Spectral worlds","Layers of luminous spectral dust in violet and turquoise. Morph releases the surface into a loose cloud, then draws it back into focus.",[[110,87,255],[36,214,217],[249,161,226]],ModuleKind::SpectralBloom,
             json!({"palette":"Ultraviolet","bloom":{"fall":0.55,"idle_light":0.06,"cloud":0.28,"persistence":0.25,"chroma":0.15},"height":2.8,"pan_y":0.45,"quality":1,"guides":false,"show_gizmo":false,"auto_orbit":true,"orbit_speed":0.04,"layer_count":3,"color_a":[85,66,203],"color_b":[40,207,208],"color_c":[247,170,221],"zoom":1.1,"density":0.85,"opacity":0.85,"depth_of_field":false,"size":2.4}),
-            vec![control("drift","Drift",[0.,4.],0.15,0.7),control("audio_scatter","Scatter",[0.,6.],0.45,1.8),control("return_strength","Return",[0.,12.],3.,1.2),control("brightness","Glow",[0.,3.],0.75,1.15)],[7,4,18]),
+            vec![control("drift","Drift",[0.,3.],0.15,0.7),control("audio_scatter","Scatter",[0.,6.],0.45,1.8),control("return_strength","Return",[0.5,12.],3.,1.2),control("brightness","Glow",[0.,3.],0.75,1.15)],[7,4,18]),
     ])
 }
 
@@ -282,6 +284,26 @@ mod tests {
                 .collect::<Vec<_>>();
             let mut macros = pack.state.macros.clone().unwrap();
             assert_eq!(macros.snapshots.matched(), 4);
+            // Every point on a factory knob must be usable, including its ends.
+            // A wider descriptor silently saturates in settings normalization.
+            for slot in &macros.slots {
+                let Some(spec) = &slot.parameter else {
+                    continue;
+                };
+                for value in [spec.safe_min, spec.safe_max] {
+                    let mut settings = panes[0].copy_settings();
+                    crate::macros::set(&mut settings, &spec.field, value);
+                    panes[0].apply_macro_settings(&settings);
+                    let actual =
+                        crate::macros::get(&panes[0].copy_settings(), &spec.field).unwrap();
+                    assert!(
+                        (actual - value).abs() < 0.0001,
+                        "{}: {} clamps {value} to {actual}",
+                        pack.name,
+                        spec.field
+                    );
+                }
+            }
             for t in [0., 0.25, 0.5, 0.75, 1.] {
                 macros.snapshots.morph(t, &mut panes);
                 let state = SceneState {

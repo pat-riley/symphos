@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   candidate:
-    runs-on: macos-14
+    runs-on: macos-15
     environment: release-candidate
     timeout-minutes: 60
     env:

@@ -23,6 +23,28 @@ Observed through the packaged app:
 Physical external-display selection/hot-plug/mixed scaling and a clean-machine
 notarized install were not tested. Follow [the release checklist](../../releasing.md).
 
+## Native layout and interaction checks
+
+The final packaged development app was exercised at approximately 768-, 1024-
+and 1440-point editor widths on the built-in Retina display. At the compact
+width, the scene-pack gallery wraps image/text cleanly, all four mapped factory
+macro controls remain visible, and A/B capture/recall controls have their own row
+above the morph slider. Solar Drift was added without replacing the initial
+scene. Moving its morph to B visibly updated its four mapped values and the
+particle/orb motion. Factory macros retain their artistic names while the label
+below each knob identifies the underlying parameter; their ranges stay inside
+the visualizer's supported limits.
+
+Output was opened with a 3840×2160 canvas and then resized to approximately
+320×180 content points; the image remained aspect-correct and the editor stayed
+alive when output closed. This is a 4K render-target smoke check, not a measured
+4K/60 FPS guarantee or an external-display test. The output controls were then
+restored to 1920×1080.
+
+Very small scientific multi-pane layouts still have crowded axis labels. That
+existing layout limitation, physical external displays and prolonged all-hidden
+recording are remaining manual verification items, not completed coverage.
+
 ## Minimized-editor playback comparison
 
 Same four-pane default workspace, pinned Spectrum output, 1920×1080 canvas,

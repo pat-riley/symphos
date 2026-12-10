@@ -612,8 +612,8 @@ impl OrbitalSettings {
         if self.color_palette == 0 {
             g.count = 8;
             g.cyclic = true;
-            for i in 0..8 {
-                g.colors[i] = [0.05, 0.32, 0.60].map(|phase: f32| {
+            for (i, color) in g.colors.iter_mut().enumerate() {
+                *color = [0.05, 0.32, 0.60].map(|phase: f32| {
                     ((0.55 + 0.45 * ((phase + i as f32 / 8.0) * std::f32::consts::TAU).cos())
                         .powf(1.0 / 2.2)
                         * 255.0)
