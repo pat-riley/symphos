@@ -44,11 +44,7 @@ impl SceneMacros {
             .and_then(|target| panes.iter().position(|p| p.instance_id() == target.pane));
         let mut settings = pane_index.and_then(|i| {
             let target = target.as_ref()?;
-            panes[i]
-                .snapshot()
-                .settings
-                .into_iter()
-                .find(|s| s.kind() == target.kind)
+            panes[i].target_settings(target)
         });
         let original = settings.clone();
         let effective = target
@@ -108,7 +104,7 @@ impl SceneMacros {
                             &format!(
                                 "{} · {}",
                                 pane_index.map_or(0, |i| i + 1),
-                                target.kind.label()
+                                target.external_id.as_deref().unwrap_or(target.kind.label())
                             ),
                         );
                         if pane_index.is_some_and(|i| panes[i].kind != target.kind) {

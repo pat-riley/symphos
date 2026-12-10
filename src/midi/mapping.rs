@@ -158,6 +158,12 @@ impl Controller {
                 .filter(|m| {
                     m.target.pane == pane.instance_id()
                         && m.target.kind == pane.kind
+                        && m.target.external_id == pane.external.active
+                        && (pane.kind != crate::modules::ModuleKind::External
+                            || pane
+                                .external
+                                .active_record()
+                                .is_some_and(|r| r.package().is_some()))
                         && snapshot.available(&m.input)
                 })
                 .filter(|m| snapshot.changed_since(&m.input, self.serial))
@@ -216,6 +222,7 @@ mod tests {
         let panes = vec![ModulePane::new(ModuleKind::Waterfall)];
         let mapping = Mapping {
             target: ParameterContext {
+                external_id: None,
                 pane: panes[0].instance_id().into(),
                 kind: ModuleKind::Waterfall,
             },

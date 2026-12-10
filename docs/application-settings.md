@@ -15,7 +15,7 @@ itself starts closed.
 
 | Category | Controls |
 | --- | --- |
-| Display & Layout | Global display target up to 120 FPS, interface zoom (60–200%), default zoom, application fullscreen, component inspector, Info View, balance pane sizes |
+| Display & Layout | Global display target up to 120 FPS, optional macOS keep-awake during playback, performance diagnostics, interface zoom (60–200%), default zoom, application fullscreen, component inspector, Info View, balance pane sizes |
 | Theme & Colors | App skin previews and selection |
 | Audio | Capture source, connection status, format, signal level, retry capture, platform capture guidance |
 | MIDI | Hardware/virtual inputs, held-value reset, direct controller mappings for the current scene |
@@ -60,3 +60,26 @@ FFT size, update rate, and mono/stereo controls live in Settings. The right-hand
 component inspector handles each component's visual and audio mapping parameters;
 Settings handles shared application preferences. See [MIDI Learn and signal
 processing](workflow-foundations.md) and [live recording](live-recording.md).
+
+## Unattended playback
+
+Under **Display & Layout → Unattended playback**, enable **Keep display and
+computer awake during playback** on macOS. This is off by default and saved
+locally; scenes and presets do not change it. It prevents automatic idle sleep
+while a pane is running or a recording is active. Pausing every pane releases
+it unless recording is still active. Disabling the setting, quitting, or a
+process exit releases the assertions. It does not override closing a laptop
+lid, explicit Sleep, low-battery sleep, or screen-lock policy. The status below
+the checkbox reports whether protection is active or unavailable. Other platforms
+currently show the option disabled.
+
+**Open performance diagnostics** shows rolling frame percentiles plus session-wide
+slow-frame and worst-frame counts. **Capture session diagnostics** writes one CSV
+sample per second with rolling median/p95/p99, UI CPU work, cumulative slow frames,
+capture epoch and dropped samples, pane/signal counts, minimized state and process
+memory (resident and macOS physical footprint). The CSV path is shown in the window.
+Closing the window keeps capture running; **Stop diagnostic capture** flushes it.
+The writer uses a bounded queue, skips samples if storage is slow, never overwrites
+an existing file, and stops at 10 MB. No audio, images or media contents are recorded.
+Frame intervals include scheduling and UI activity; they are not audio latency or
+GPU execution measurements. Memory growth alone does not prove a leak.

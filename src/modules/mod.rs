@@ -34,6 +34,8 @@ mod camera;
 mod camera_gizmo;
 mod camera_motion;
 mod cymatics;
+mod dream;
+pub(crate) mod external;
 mod filament;
 mod flux;
 mod frequency;
@@ -45,6 +47,7 @@ mod oscilloscope;
 mod particle_waves;
 pub(crate) mod performance;
 mod plot_grid;
+pub(crate) mod registered;
 mod resonance;
 mod retro;
 mod rings;
@@ -82,7 +85,6 @@ use crate::help::HoverHelp;
 use crate::icons::Icon;
 use crate::{analysis::AnalysisFrame, theme::AppTheme};
 use cymatics::Cymatics;
-use filament::Filament;
 use flux::Flux;
 use milkdrop::Milkdrop;
 use orbital::Orbital;
@@ -127,10 +129,14 @@ pub enum ModuleKind {
     ParticleWaves,
     SpectralBloom,
     Filament,
+    Cathedral,
+    Asterion,
+    Undertow,
+    External,
 }
 
 impl ModuleKind {
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 22] = [
         Self::Waterfall,
         Self::Spectrum,
         Self::Waveform,
@@ -150,34 +156,24 @@ impl ModuleKind {
         Self::ParticleWaves,
         Self::SpectralBloom,
         Self::Filament,
+        Self::Cathedral,
+        Self::Asterion,
+        Self::Undertow,
     ];
 
     pub fn label(self) -> &'static str {
-        match self {
-            Self::Filament => "Filament",
-            Self::SpectralBloom => "Spectral Bloom",
-            Self::ParticleWaves => "Particle Waves",
-            Self::Cymatics => "Cymatics",
-            Self::Milkdrop => "MilkDrop",
-            Self::Orbital => "Orbital",
-            Self::Resonance => "Lotus Flower",
-            Self::Rings => "3D Rings",
-            Self::Cylinder => "3D Cylinder",
-            Self::Sphere => "3D Sphere",
-            Self::Waterfall => "3D Waterfall",
-            Self::Spectrum => "Frequency spectrum",
-            Self::Waveform => "Waveform",
-            Self::Spectrogram => "Spectrogram",
-            Self::Stereometer => "Stereometer",
-            Self::Oscilloscope => "Oscilloscope",
-            Self::Veroni => "Veroni",
-            Self::Strata => "Strata",
-            Self::Flux => "Flux",
+        if self == Self::External {
+            return "Project visualizer";
         }
+        &crate::visualizer_catalog::builtin().descriptor(self).name
     }
 
     pub fn icon(self) -> Icon {
         match self {
+            Self::External => Icon::Flux,
+            Self::Cathedral => Icon::Cathedral,
+            Self::Asterion => Icon::Asterion,
+            Self::Undertow => Icon::Undertow,
             Self::Filament => Icon::Strata,
             Self::SpectralBloom => Icon::Bars,
             Self::ParticleWaves => Icon::Strata,
@@ -201,31 +197,28 @@ impl ModuleKind {
     }
 
     pub fn subtitle(self) -> &'static str {
-        match self {
-            Self::Filament => "Woven 3D thread sculptures",
-            Self::SpectralBloom => "Sculptural spectrum, strands and feedback",
-            Self::ParticleWaves => "Layered spectral particle ribbons",
-            Self::Cymatics => "Audio-driven vibrating plates",
-            Self::Milkdrop => "MilkDrop-compatible presets",
-            Self::Orbital => "GPU orbital flocking",
-            Self::Resonance => "Spectrum-driven petal layers",
-            Self::Rings => "Orbital waveform rings",
-            Self::Cylinder => "Cylindrical frequency history",
-            Self::Sphere => "Spherical frequency history",
-            Self::Waterfall => "3D frequency history",
-            Self::Spectrum => "Frequency levels",
-            Self::Waveform => "Audio over time",
-            Self::Spectrogram => "Frequency over time",
-            Self::Stereometer => "Stereo image & phase",
-            Self::Oscilloscope => "Signal shape & cycle",
-            Self::Strata => "Audio-reactive layered sculpture",
-            Self::Flux => "3D particle currents",
-            Self::Veroni => "Audio-reactive cellular flow",
+        if self == Self::External {
+            return "Project visualizer";
         }
+        &crate::visualizer_catalog::builtin()
+            .descriptor(self)
+            .summary
     }
 
     pub fn description(self) -> &'static str {
         match self {
+            Self::External => {
+                "Project visualizer with settings and mappings addressed by package ID."
+            }
+            Self::Cathedral => {
+                "Repeated luminous arches and floating rose windows respond to separate spectral regions. Bass breathes through the architecture; mids and highs light individual ribs. Three forms, shared gradients and bounded ray-marched quality. Drag to rotate; Shift/right-drag pans."
+            }
+            Self::Asterion => {
+                "A branching crystalline organism unfolds through recursive space. Incoming frequency bands reshape different generations, from coral intelligence to crystalline recursion and orbital seeds. Artistic distance-field sculpture, not a biological simulation."
+            }
+            Self::Undertow => {
+                "Perforated membranes flow through a spectral aperture. Explore tidal rings, a gyroid reef and twin vortices. Audio stretches local surfaces while an independent internal current carries them through space."
+            }
             Self::Filament => {
                 "Layered threads form sculpted loops, spindles, folded ribbons and circulating spirals. Spectrum energy bends the strands and expands the sculpture. Try the Centripetal flow preset, or adjust the fine/dense finish, gaps, palette and camera in the inspector."
             }
@@ -242,7 +235,7 @@ impl ModuleKind {
                 "Import, edit and perform MilkDrop presets with native audio response, feedback, waves, shapes and shaders. Drag inspector adjustments to scene macros. Powered by projectM."
             }
             Self::Orbital => {
-                "GPU particles flock around moving attractor orbs. Shape orbital forces, collective motion, lighting, bloom and trails. Drag to rotate freely; Shift/right-drag pans. Parameters can be assigned to scene macros and driven by Signals."
+                "Audio-reactive orbs spring toward the center, collide and release GPU particle trails. Choose Gravity cluster for elastic motion or Geometric orbit for arranged paths. Shape forces, lighting, bloom and trails. Drag to rotate freely; Shift/right-drag pans. Parameters can be assigned to scene macros and driven by Signals."
             }
             Self::Resonance => {
                 "Translucent lotus petals driven by the selected audio spectrum. Map bass to treble across layers, from pole to pole, or around petals; add spectral movement, attack accents and frequency-driven light. The resting flower remains an artistic form, not a calibrated spectrum plot. Drag to rotate; Shift/right-drag to pan."
@@ -294,6 +287,8 @@ pub struct ModulePane {
     input_revision: Option<(crate::signals::audio::Connection, u64, u64)>,
     silent_input: Option<AnalysisFrame>,
     instance_id: String,
+    pub(crate) external: external::ExternalPanes,
+    external_clock: Instant,
     pub(crate) macros: crate::macros::State,
     scene_macros: Option<crate::macros::State>,
     pub kind: ModuleKind,
@@ -302,7 +297,9 @@ pub struct ModulePane {
     cylinder: SpectralSurface,
     rings: Rings,
     resonance: Resonance,
-    filament: Filament,
+    cathedral: dream::Dream,
+    asterion: dream::Dream,
+    registered: registered::Instances,
     orbital: Orbital,
     milkdrop: Milkdrop,
     cymatics: Cymatics,
@@ -316,8 +313,8 @@ pub struct ModulePane {
     veroni: Veroni,
     strata: Strata,
     flux: Flux,
-    active_sections: [usize; 19],
-    camera_runtime: [camera::Runtime; 19],
+    active_sections: [usize; 22],
+    camera_runtime: [camera::Runtime; 22],
     inspector_focus: Option<SettingsSection>,
     frozen: Option<FrozenFrame>,
     paused_duration: Duration,
@@ -326,11 +323,18 @@ pub struct ModulePane {
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum ModuleSettings {
+    External {
+        id: String,
+        settings: std::sync::Arc<serde_json::Value>,
+    },
     Waterfall(waterfall::WaterfallSettings),
     Sphere(spectral_surface::SurfaceSettings),
     Cylinder(spectral_surface::SurfaceSettings),
     Rings(rings::RingsSettings),
     Resonance(resonance::ResonanceSettings),
+    Cathedral(Box<dream::Settings>),
+    Asterion(Box<dream::Settings>),
+    Undertow(Box<dream::Settings>),
     Filament(filament::Settings),
     Orbital(Box<orbital::OrbitalSettings>),
     Milkdrop(Box<milkdrop::MilkdropSettings>),
@@ -351,6 +355,9 @@ impl ModuleSettings {
     /// Modulation edits numeric parameters, never portable binary assets. Keep
     /// large image payloads out of the per-frame JSON parameter round-trip.
     pub(crate) fn parameter_document(&self) -> Result<serde_json::Value, serde_json::Error> {
+        if let Self::External { settings, .. } = self {
+            return Ok(serde_json::json!({"External": settings}));
+        }
         if let Self::Waterfall(settings) = self {
             serde_json::to_value(Self::Waterfall(settings.without_image()))
         } else {
@@ -362,6 +369,12 @@ impl ModuleSettings {
         &self,
         document: serde_json::Value,
     ) -> Result<Self, serde_json::Error> {
+        if let Self::External { id, .. } = self {
+            return Ok(Self::External {
+                id: id.clone(),
+                settings: std::sync::Arc::new(document["External"].clone()),
+            });
+        }
         let mut updated: Self = serde_json::from_value(document)?;
         if let (Self::Waterfall(original), Self::Waterfall(settings)) = (self, &mut updated) {
             settings.restore_image(original);
@@ -380,11 +393,15 @@ impl ModuleSettings {
 
     pub fn kind(&self) -> ModuleKind {
         match self {
+            Self::External { .. } => ModuleKind::External,
             Self::Orbital(_) => ModuleKind::Orbital,
             Self::Milkdrop(_) => ModuleKind::Milkdrop,
             Self::Cymatics(_) => ModuleKind::Cymatics,
             Self::ParticleWaves(_) => ModuleKind::ParticleWaves,
             Self::SpectralBloom(_) => ModuleKind::SpectralBloom,
+            Self::Cathedral(_) => ModuleKind::Cathedral,
+            Self::Asterion(_) => ModuleKind::Asterion,
+            Self::Undertow(_) => ModuleKind::Undertow,
             Self::Filament(_) => ModuleKind::Filament,
             Self::Resonance(_) => ModuleKind::Resonance,
             Self::Rings(_) => ModuleKind::Rings,
@@ -405,6 +422,8 @@ impl ModuleSettings {
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PaneState {
+    #[serde(default, skip_serializing_if = "external::ExternalPanes::is_empty")]
+    pub(crate) external: external::ExternalPanes,
     #[serde(default)]
     pub audio_input: crate::signals::audio::Connection,
     #[serde(default)]
@@ -413,7 +432,7 @@ pub struct PaneState {
     pub instance_id: String,
     pub kind: ModuleKind,
     #[serde(deserialize_with = "decode_sections")]
-    pub sections: [usize; 19],
+    pub sections: [usize; 22],
     #[serde(default)]
     pub orbital_inspector_version: u8,
     #[serde(default)]
@@ -422,18 +441,28 @@ pub struct PaneState {
     pub settings: Vec<ModuleSettings>,
 }
 
+impl PaneState {
+    pub(crate) fn external_target(&self, target: &crate::macros::ParameterContext) -> bool {
+        target.kind == ModuleKind::External
+            && target
+                .external_id
+                .as_ref()
+                .is_some_and(|id| self.external.records.contains_key(id))
+    }
+}
+
 // Upgrade workspaces and view presets from earlier six- through thirteen-component schemas.
 // Only complete known legacy sets are upgraded; malformed sets still fail validation.
 fn decode_sections<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
-) -> Result<[usize; 19], D::Error> {
+) -> Result<[usize; 22], D::Error> {
     let values = <Vec<usize> as serde::Deserialize>::deserialize(deserializer)?;
-    if !(6..=19).contains(&values.len()) {
+    if !(6..=22).contains(&values.len()) {
         return Err(serde::de::Error::custom(
-            "expected six to nineteen module sections",
+            "expected six to twenty-two module sections",
         ));
     }
-    let mut sections = [0; 19];
+    let mut sections = [0; 22];
     sections[..values.len()].copy_from_slice(&values);
     Ok(sections)
 }
@@ -442,7 +471,7 @@ fn decode_module_settings<'de, D: serde::Deserializer<'de>>(
 ) -> Result<Vec<ModuleSettings>, D::Error> {
     let mut settings = <Vec<ModuleSettings> as serde::Deserialize>::deserialize(deserializer)?;
     let legacy_len = settings.len();
-    if (6..=18).contains(&legacy_len)
+    if (6..=21).contains(&legacy_len)
         && ModuleKind::ALL[..legacy_len].iter().all(|kind| {
             settings
                 .iter()
@@ -501,9 +530,22 @@ fn decode_module_settings<'de, D: serde::Deserializer<'de>>(
                 particle_waves::Settings::spectral_bloom(),
             )));
         }
-        settings.push(ModuleSettings::Filament(
-            Filament::default().settings_snapshot(),
-        ));
+        if legacy_len <= 18 {
+            settings.push((filament::REGISTRATION.defaults)());
+        }
+        if legacy_len <= 19 {
+            settings.push(ModuleSettings::Cathedral(Box::new(
+                dream::Dream::new(dream::Kind::Cathedral).settings_snapshot(),
+            )));
+        }
+        if legacy_len <= 20 {
+            settings.push(ModuleSettings::Asterion(Box::new(
+                dream::Dream::new(dream::Kind::Asterion).settings_snapshot(),
+            )));
+        }
+        settings.push((crate::visualizer_catalog::builtin()
+            .factory(ModuleKind::Undertow)
+            .defaults)());
     }
     Ok(settings)
 }
@@ -622,8 +664,49 @@ impl ModulePane {
         self.waterfall.use_image(image);
         true
     }
+    pub fn display_name(&self) -> std::borrow::Cow<'_, str> {
+        if self.kind == ModuleKind::External
+            && let Some(id) = self.external.active.as_deref()
+        {
+            return self
+                .external
+                .active_record()
+                .and_then(|r| r.package())
+                .map_or_else(|| id.into(), |p| p.name.clone().into());
+        }
+        self.kind.label().into()
+    }
+    pub(crate) fn target_context(&self) -> crate::macros::ParameterContext {
+        crate::macros::ParameterContext {
+            pane: self.instance_id.clone(),
+            kind: self.kind,
+            external_id: self.external.active.clone(),
+        }
+    }
+    pub(crate) fn target_settings(
+        &self,
+        target: &crate::macros::ParameterContext,
+    ) -> Option<ModuleSettings> {
+        if target.kind == ModuleKind::External {
+            self.external.editable(target.external_id.as_deref()?)
+        } else {
+            Some(self.settings_for(target.kind))
+        }
+    }
     pub fn copy_settings(&self) -> ModuleSettings {
-        match self.kind {
+        self.settings_for(self.kind)
+    }
+    pub(crate) fn settings_for(&self, kind: ModuleKind) -> ModuleSettings {
+        match kind {
+            ModuleKind::External => self
+                .external
+                .active
+                .as_ref()
+                .and_then(|id| self.external.editable(id))
+                .unwrap_or_else(|| ModuleSettings::External {
+                    id: self.external.active.clone().unwrap_or_default(),
+                    settings: Default::default(),
+                }),
             ModuleKind::Veroni => ModuleSettings::Veroni(self.veroni.settings_snapshot()),
             ModuleKind::Strata => ModuleSettings::Strata(self.strata.settings_snapshot()),
             ModuleKind::Flux => ModuleSettings::Flux(self.flux.settings_snapshot()),
@@ -642,7 +725,12 @@ impl ModulePane {
             ModuleKind::Orbital => {
                 ModuleSettings::Orbital(Box::new(self.orbital.settings_snapshot()))
             }
-            ModuleKind::Filament => ModuleSettings::Filament(self.filament.settings_snapshot()),
+            ModuleKind::Cathedral => {
+                ModuleSettings::Cathedral(Box::new(self.cathedral.settings_snapshot()))
+            }
+            ModuleKind::Asterion => {
+                ModuleSettings::Asterion(Box::new(self.asterion.settings_snapshot()))
+            }
             ModuleKind::Resonance => ModuleSettings::Resonance(self.resonance.settings_snapshot()),
             ModuleKind::Rings => ModuleSettings::Rings(self.rings.settings_snapshot()),
             ModuleKind::Cylinder => ModuleSettings::Cylinder(self.cylinder.settings_snapshot()),
@@ -659,6 +747,7 @@ impl ModulePane {
             ModuleKind::Oscilloscope => {
                 ModuleSettings::Oscilloscope(self.oscilloscope.settings_snapshot())
             }
+            registered => self.registered.snapshot(registered),
         }
     }
 
@@ -667,6 +756,10 @@ impl ModulePane {
             return false;
         }
         match settings {
+            ModuleSettings::External { id, settings } => {
+                return self.external.active.as_ref() == Some(id)
+                    && self.external.apply(id, settings);
+            }
             ModuleSettings::Veroni(settings) => self.veroni.apply_settings(settings),
             ModuleSettings::Strata(settings) => self.strata.apply_settings(settings),
             ModuleSettings::Flux(settings) => self.flux.apply_settings(settings),
@@ -675,7 +768,8 @@ impl ModulePane {
             ModuleSettings::ParticleWaves(settings) => self.particle_waves.apply_settings(settings),
             ModuleSettings::Orbital(settings) => self.orbital.apply_settings(settings),
             ModuleSettings::Milkdrop(settings) => self.milkdrop.apply_settings(settings),
-            ModuleSettings::Filament(settings) => self.filament.apply_settings(settings),
+            ModuleSettings::Cathedral(settings) => self.cathedral.apply_settings(settings),
+            ModuleSettings::Asterion(settings) => self.asterion.apply_settings(settings),
             ModuleSettings::Resonance(settings) => self.resonance.apply_settings(settings),
             ModuleSettings::Rings(settings) => self.rings.apply_settings(settings),
             ModuleSettings::Cylinder(settings) => self.cylinder.apply_settings(settings),
@@ -686,12 +780,14 @@ impl ModulePane {
             ModuleSettings::Spectrogram(settings) => self.spectrogram.apply_settings(settings),
             ModuleSettings::Stereometer(settings) => self.stereometer.apply_settings(settings),
             ModuleSettings::Oscilloscope(settings) => self.oscilloscope.apply_settings(settings),
+            registered => self.registered.apply(registered),
         }
         true
     }
 
     pub fn snapshot(&self) -> PaneState {
         PaneState {
+            external: self.external.clone(),
             audio_input: self.audio_input,
             instance_id: self.instance_id.clone(),
             macros: Some(self.macros.clone()),
@@ -699,27 +795,10 @@ impl ModulePane {
             sections: self.active_sections,
             orbital_inspector_version: 1,
             milkdrop_presets: self.milkdrop.presets.clone(),
-            settings: vec![
-                ModuleSettings::Waterfall(self.waterfall.settings_snapshot()),
-                ModuleSettings::Spectrum(self.spectrum.settings_snapshot()),
-                ModuleSettings::Waveform(self.waveform.settings_snapshot()),
-                ModuleSettings::Spectrogram(self.spectrogram.settings_snapshot()),
-                ModuleSettings::Stereometer(self.stereometer.settings_snapshot()),
-                ModuleSettings::Oscilloscope(self.oscilloscope.settings_snapshot()),
-                ModuleSettings::Veroni(self.veroni.settings_snapshot()),
-                ModuleSettings::Strata(self.strata.settings_snapshot()),
-                ModuleSettings::Flux(self.flux.settings_snapshot()),
-                ModuleSettings::Sphere(self.sphere.settings_snapshot()),
-                ModuleSettings::Cylinder(self.cylinder.settings_snapshot()),
-                ModuleSettings::Rings(self.rings.settings_snapshot()),
-                ModuleSettings::Resonance(self.resonance.settings_snapshot()),
-                ModuleSettings::Orbital(Box::new(self.orbital.settings_snapshot())),
-                ModuleSettings::Milkdrop(Box::new(self.milkdrop.settings_snapshot())),
-                ModuleSettings::Cymatics(Box::new(self.cymatics.settings_snapshot())),
-                ModuleSettings::ParticleWaves(Box::new(self.particle_waves.settings_snapshot())),
-                ModuleSettings::SpectralBloom(Box::new(self.spectral_bloom.settings_snapshot())),
-                ModuleSettings::Filament(self.filament.settings_snapshot()),
-            ],
+            settings: ModuleKind::ALL
+                .into_iter()
+                .map(|kind| self.settings_for(kind))
+                .collect(),
         }
     }
 
@@ -740,6 +819,7 @@ impl ModulePane {
             self.paste_settings(&settings);
         }
         self.kind = state.kind;
+        self.external.clone_from(&state.external);
         self.macros = state.macros.clone().unwrap_or_default();
         self.milkdrop.presets = state.milkdrop_presets.clone();
     }
@@ -773,6 +853,7 @@ impl ModulePane {
                 .min(self.sections().len() - 1);
         }
         self.kind = state.kind;
+        self.external.clone_from(&state.external);
         self.reset();
     }
 
@@ -789,7 +870,8 @@ impl ModulePane {
             ModuleKind::Cylinder => self.cylinder.set_palette(palette),
             ModuleKind::Rings => self.rings.set_palette(palette),
             ModuleKind::Resonance => self.resonance.set_palette(palette),
-            ModuleKind::Filament => self.filament.set_palette(palette),
+            ModuleKind::Cathedral => self.cathedral.set_palette(palette),
+            ModuleKind::Asterion => self.asterion.set_palette(palette),
             ModuleKind::Spectrum => self.spectrum.set_palette(palette),
             ModuleKind::Waveform => self.waveform.set_palette(palette),
             ModuleKind::Spectrogram => self.spectrogram.set_palette(palette),
@@ -798,12 +880,13 @@ impl ModulePane {
             ModuleKind::Veroni => self.veroni.set_palette(palette),
             ModuleKind::Strata => self.strata.set_palette(palette),
             ModuleKind::Flux => self.flux.set_palette(palette),
+            ModuleKind::Orbital => self.orbital.set_palette(palette),
             ModuleKind::Cymatics => self.cymatics.set_palette(palette),
             ModuleKind::ParticleWaves => self.particle_waves.set_palette(palette),
             ModuleKind::SpectralBloom => self.spectral_bloom.set_palette(palette),
-            // Preset shaders and sketches with material/particle color systems
-            // keep their own color controls and authored defaults.
-            _ => {}
+            // Preset shader engines keep their authored colors.
+            ModuleKind::Milkdrop | ModuleKind::External => {}
+            registered => self.registered.live(registered).set_palette(palette),
         }
     }
 
@@ -814,6 +897,8 @@ impl ModulePane {
             input_revision: None,
             silent_input: None,
             instance_id: new_instance_id(),
+            external: Default::default(),
+            external_clock: Instant::now(),
             macros: crate::macros::State::default(),
             scene_macros: None,
             kind,
@@ -822,7 +907,9 @@ impl ModulePane {
             cylinder: SpectralSurface::cylinder(),
             rings: Rings::default(),
             resonance: Resonance::default(),
-            filament: Filament::default(),
+            cathedral: dream::Dream::new(dream::Kind::Cathedral),
+            asterion: dream::Dream::new(dream::Kind::Asterion),
+            registered: Default::default(),
             orbital: Orbital::default(),
             milkdrop: Milkdrop::default(),
             cymatics: Cymatics::default(),
@@ -836,7 +923,7 @@ impl ModulePane {
             veroni: Veroni::default(),
             strata: Strata::default(),
             flux: Flux::default(),
-            active_sections: [0; 19],
+            active_sections: [0; 22],
             camera_runtime: std::array::from_fn(|_| Default::default()),
             inspector_focus: None,
             frozen: None,
@@ -852,7 +939,9 @@ impl ModulePane {
         self.cylinder.clear();
         self.rings.clear();
         self.resonance.clear();
-        self.filament.clear();
+        self.cathedral.clear();
+        self.asterion.clear();
+        self.registered.suspend_except(None);
         self.cymatics.clear();
         self.particle_waves.clear();
         self.spectral_bloom.clear();
@@ -871,7 +960,9 @@ impl ModulePane {
         self.cylinder.clear();
         self.rings.clear();
         self.resonance.clear();
-        self.filament.clear();
+        self.cathedral.clear();
+        self.asterion.clear();
+        self.registered.suspend_except(None);
         self.cymatics.clear();
         self.particle_waves.clear();
         self.spectral_bloom.clear();
@@ -909,13 +1000,25 @@ impl ModulePane {
 
     pub(crate) fn reset_settings(&mut self) {
         match self.kind {
+            ModuleKind::External => {
+                if let Some(record) = self
+                    .external
+                    .active
+                    .as_ref()
+                    .and_then(|id| self.external.records.get_mut(id))
+                    && let Some(package) = record.package()
+                {
+                    package.reset(std::sync::Arc::make_mut(&mut record.envelope));
+                }
+            }
             ModuleKind::Cymatics => self.cymatics.reset_settings(),
             ModuleKind::ParticleWaves => self.particle_waves.reset_settings(),
             ModuleKind::SpectralBloom => self.spectral_bloom.reset_settings(),
             ModuleKind::Orbital => self.orbital.reset_settings(),
             ModuleKind::Milkdrop => self.milkdrop.reset_settings(),
             ModuleKind::Resonance => self.resonance.reset_settings(),
-            ModuleKind::Filament => self.filament.reset_settings(),
+            ModuleKind::Cathedral => self.cathedral.reset_settings(),
+            ModuleKind::Asterion => self.asterion.reset_settings(),
             ModuleKind::Rings => self.rings.reset_settings(),
             ModuleKind::Cylinder => self.cylinder.reset_settings(),
             ModuleKind::Sphere => self.sphere.reset_settings(),
@@ -928,6 +1031,7 @@ impl ModulePane {
             ModuleKind::Veroni => self.veroni.reset_settings(),
             ModuleKind::Strata => self.strata.reset_settings(),
             ModuleKind::Flux => self.flux.reset_settings(),
+            registered => self.registered.reset_settings(registered),
         }
     }
 
@@ -1072,6 +1176,13 @@ impl ModulePane {
         &self.instance_id
     }
     pub(crate) fn set_scene_macros(&mut self, macros: &crate::macros::scene::SceneMacros) {
+        if self.kind == ModuleKind::External {
+            self.scene_macros = Some(crate::macros::scene::state_for(
+                &macros.slots,
+                &self.target_context(),
+            ));
+            return;
+        }
         let mut state = crate::macros::State::default();
         for kind in ModuleKind::ALL {
             for (index, slot) in macros.slots.iter().enumerate() {
@@ -1090,6 +1201,10 @@ impl ModulePane {
         self.scene_macros.as_ref().unwrap_or(&self.macros)
     }
     pub(crate) fn apply_macro_settings(&mut self, settings: &ModuleSettings) {
+        if let ModuleSettings::External { id, settings } = settings {
+            self.external.apply(id, settings);
+            return;
+        }
         let kind = self.kind;
         self.kind = settings.kind();
         self.apply_live_settings(settings);
@@ -1158,6 +1273,7 @@ impl ModulePane {
             d.insert_temp(
                 egui::Id::new(crate::macros::CONTEXT),
                 crate::macros::ParameterContext {
+                    external_id: None,
                     pane: self.instance_id.clone(),
                     kind: self.kind,
                 },
@@ -1171,7 +1287,8 @@ impl ModulePane {
             ModuleKind::Orbital => self.orbital.controls(ui),
             ModuleKind::Milkdrop => self.milkdrop.controls(ui),
             ModuleKind::Resonance => self.resonance.controls(ui),
-            ModuleKind::Filament => self.filament.controls(ui),
+            ModuleKind::Cathedral => self.cathedral.controls(ui),
+            ModuleKind::Asterion => self.asterion.controls(ui),
             ModuleKind::Rings => self.rings.controls(ui),
             ModuleKind::Cylinder => self.cylinder.controls(ui),
             ModuleKind::Sphere => self.sphere.controls(ui),
@@ -1184,6 +1301,7 @@ impl ModulePane {
             ModuleKind::Veroni => self.veroni.controls(ui, frame),
             ModuleKind::Strata => self.strata.controls(ui, frame),
             ModuleKind::Flux => self.flux.controls(ui, frame),
+            registered => self.registered.live(registered).controls(ui),
         }
     }
 
@@ -1194,6 +1312,37 @@ impl ModulePane {
     }
 
     pub fn inspector_controls(&mut self, ui: &mut egui::Ui, frame: &AnalysisFrame) {
+        if self.kind == ModuleKind::External {
+            let target = self.target_context();
+            if let Some(id) = &self.external.active
+                && let Some(record) = self.external.records.get_mut(id)
+            {
+                if let Some(pack) = record.package() {
+                    pack.controls(ui, record, target);
+                } else {
+                    ui.label("Visualizer unavailable");
+                    ui.label(id);
+                    if ui.button("Install visualizer…").clicked()
+                        && let Some(path) = crate::visualizer_catalog::contours::choose()
+                        && let Err(e) = crate::visualizer_catalog::contours::install(
+                            &path,
+                            &crate::workspace::directory().join("visualizer-packages"),
+                            Some((id, record.version().unwrap_or(0))),
+                        )
+                    {
+                        crate::issues::record("Install visualizer", &e);
+                    }
+                    ui.weak(format!("Install the package for settings version {} to restore this pane and its mappings.", record.version().unwrap_or(0)));
+                }
+            }
+            return;
+        }
+        if !crate::visualizer_catalog::season::available(self.kind) {
+            let package = crate::visualizer_catalog::builtin().package(self.kind);
+            ui.label(format!("{} requires {}.", self.kind.label(), package.name));
+            ui.weak("The project retains this pane’s settings and mappings.");
+            return;
+        }
         let section = self.active_inspector_section();
         ui.data_mut(|d| d.insert_temp(egui::Id::new("property-row-index"), 0_usize));
         ui.data_mut(|d| d.insert_temp(egui::Id::new(VISUAL_INSPECTOR), (self.kind, section)));
@@ -1253,19 +1402,23 @@ impl ModulePane {
             ModuleKind::Cylinder => &mut self.cylinder,
             ModuleKind::Rings => &mut self.rings,
             ModuleKind::Resonance => &mut self.resonance,
-            ModuleKind::Filament => &mut self.filament,
+            ModuleKind::Cathedral => &mut self.cathedral,
+            ModuleKind::Asterion => &mut self.asterion,
             ModuleKind::Orbital => &mut self.orbital,
             ModuleKind::Cymatics => &mut self.cymatics,
             ModuleKind::ParticleWaves => &mut self.particle_waves,
             ModuleKind::SpectralBloom => &mut self.spectral_bloom,
             ModuleKind::Flux => &mut self.flux,
             ModuleKind::Strata => &mut self.strata,
-            _ => return None,
+            other => return self.registered.camera(other),
         })
     }
 
     pub fn inspector_sections(&self) -> &'static [SettingsSection] {
         use SettingsSection::*;
+        if self.kind == ModuleKind::External {
+            return &[Geometry];
+        }
         if self.sections().contains(&Camera) {
             &[Geometry, Appearance, Camera]
         } else {
@@ -1280,6 +1433,9 @@ impl ModulePane {
     pub fn select_inspector_section(&mut self, section: SettingsSection) {
         // Keep the existing saved section indices readable; the new presentation
         // groups them without changing any parameter addresses or values.
+        if self.kind == ModuleKind::External {
+            return;
+        }
         if let Some(index) = self
             .sections()
             .iter()
@@ -1292,6 +1448,7 @@ impl ModulePane {
     pub fn sections(&self) -> &'static [SettingsSection] {
         use SettingsSection::*;
         match self.kind {
+            ModuleKind::External => &[Geometry],
             ModuleKind::Waterfall | ModuleKind::Sphere | ModuleKind::Cylinder => {
                 &[Geometry, Frequency, Response, Appearance, Camera]
             }
@@ -1303,7 +1460,8 @@ impl ModulePane {
             ModuleKind::Orbital => &[Particles, Orbs, Response, Camera, Rendering],
             ModuleKind::Milkdrop => &[Presets, Flow, Appearance, Response, Rendering],
             ModuleKind::Resonance => &[Geometry, Flow, Frequency, Response, Appearance, Camera],
-            ModuleKind::Filament => &[Geometry, Frequency, Response, Appearance, Camera],
+            ModuleKind::Cathedral => &[Geometry, Frequency, Response, Flow, Appearance, Camera],
+            ModuleKind::Asterion => &[Geometry, Frequency, Response, Flow, Appearance, Camera],
             ModuleKind::Rings => &[Geometry, Channels, TimeWindow, Response, Appearance, Camera],
             ModuleKind::Spectrum => &[Frequency, Response, Appearance],
             ModuleKind::Spectrogram => &[History, Frequency, Response, Appearance],
@@ -1314,14 +1472,25 @@ impl ModulePane {
             ModuleKind::Strata | ModuleKind::Flux => {
                 &[Modulation, Geometry, Flow, Particles, Appearance, Camera]
             }
+            registered => {
+                crate::visualizer_catalog::builtin()
+                    .factory(registered)
+                    .sections
+            }
         }
     }
 
     pub fn active_section(&self) -> SettingsSection {
+        if self.kind == ModuleKind::External {
+            return SettingsSection::Geometry;
+        }
         self.sections()[self.active_sections[self.kind as usize]]
     }
 
     pub fn select_section(&mut self, section: SettingsSection) {
+        if self.kind == ModuleKind::External {
+            return;
+        }
         if let Some(index) = self
             .sections()
             .iter()
@@ -1401,7 +1570,10 @@ impl ModulePane {
         self.spectrum.clear();
         self.particle_waves.clear_input_history();
         self.spectral_bloom.clear_input_history();
-        self.filament.clear_input_history();
+        self.cathedral.clear_input_history();
+        self.asterion.clear_input_history();
+        self.registered.clear_input();
+        self.orbital.clear_input_history();
     }
 
     pub fn routed_frame(&mut self, main: &AnalysisFrame) -> AnalysisFrame {
@@ -1430,6 +1602,9 @@ impl ModulePane {
     }
 
     pub fn input_controls(&mut self, ui: &mut egui::Ui, frame: &AnalysisFrame) {
+        if !crate::visualizer_catalog::season::available(self.kind) {
+            return;
+        }
         for section in [
             SettingsSection::Frequency,
             SettingsSection::Channels,
@@ -1461,6 +1636,64 @@ impl ModulePane {
         theme: &AppTheme,
         live: bool,
     ) {
+        if self.kind == ModuleKind::External {
+            self.registered.suspend_except(None);
+            if !crate::background::pane_painted(ui) {
+                self.background.paint(ui, rect);
+            }
+            let frame = self.routed_frame(frame);
+            if let Some(record) = self.external.active_record() {
+                if let Some(package) = record.package() {
+                    let now = self
+                        .frozen
+                        .as_ref()
+                        .map_or_else(|| Instant::now() - self.paused_duration, |f| f.time);
+                    let frame = self.frozen.as_ref().map_or(&frame, |f| &f.frame);
+                    let mut settings = self.copy_settings();
+                    if let Some(state) = &self.scene_macros {
+                        state.apply(
+                            ModuleKind::External,
+                            &mut settings,
+                            frame.signals.as_deref(),
+                        );
+                    }
+                    package.draw(
+                        ui,
+                        rect,
+                        &settings,
+                        frame,
+                        now.saturating_duration_since(self.external_clock)
+                            .as_secs_f32(),
+                    );
+                } else if !presenting(ui) {
+                    ui.painter_at(rect).text(
+                        rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        format!("Missing visualizer · {}", self.display_name()),
+                        FontId::proportional(14.),
+                        theme.foreground,
+                    );
+                }
+            }
+            return;
+        }
+        if !crate::visualizer_catalog::season::available(self.kind) {
+            self.registered.suspend_except(None);
+            if !crate::background::pane_painted(ui) {
+                self.background.paint(ui, rect);
+            }
+            if !presenting(ui) {
+                let package = crate::visualizer_catalog::builtin().package(self.kind);
+                ui.painter_at(rect).text(
+                    rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    format!("{} requires {}", self.kind.label(), package.name),
+                    FontId::proportional(14.),
+                    theme.foreground,
+                );
+            }
+            return;
+        }
         let routed = self.routed_frame(frame);
         let frame = &routed;
         let now = self.frozen.as_ref().map_or_else(
@@ -1489,6 +1722,13 @@ impl ModulePane {
         if self.kind != ModuleKind::Milkdrop {
             self.milkdrop.release_if_inactive();
         }
+        if self.kind != ModuleKind::Cathedral {
+            self.cathedral.release_if_inactive();
+        }
+        if self.kind != ModuleKind::Asterion {
+            self.asterion.release_if_inactive();
+        }
+        self.registered.suspend_except(Some(self.kind));
         if self.kind != ModuleKind::Cymatics {
             self.cymatics.release_if_inactive();
         }
@@ -1562,13 +1802,22 @@ impl ModulePane {
                 true,
                 |m, ui| m.draw(ui, rect, frame, theme, now, live),
             ),
-            ModuleKind::Filament => camera::draw(
-                &mut self.filament,
+            ModuleKind::Cathedral => camera::draw(
+                &mut self.cathedral,
                 &mut self.camera_runtime[self.kind as usize],
                 ui,
                 rect,
                 now,
-                false,
+                true,
+                |m, ui| m.draw(ui, rect, frame, theme, now, live),
+            ),
+            ModuleKind::Asterion => camera::draw(
+                &mut self.asterion,
+                &mut self.camera_runtime[self.kind as usize],
+                ui,
+                rect,
+                now,
+                true,
                 |m, ui| m.draw(ui, rect, frame, theme, now, live),
             ),
             ModuleKind::Resonance => camera::draw(
@@ -1644,6 +1893,17 @@ impl ModulePane {
                 true,
                 |m, ui| m.draw(ui, rect, frame, theme, now, live),
             ),
+            registered => self.registered.live(registered).draw(
+                registered::Draw {
+                    ui,
+                    rect,
+                    audio: frame,
+                    theme,
+                    now,
+                    live,
+                },
+                &mut self.camera_runtime[self.kind as usize],
+            ),
         }
         ui.data_mut(|d| {
             d.remove::<crate::background::Background>(egui::Id::new(crate::background::CONTEXT));
@@ -1656,7 +1916,7 @@ impl ModulePane {
             crate::macros::set_many(&mut settings, &restore);
             self.apply_live_settings(&settings);
         }
-        if self.frozen.is_some() {
+        if self.frozen.is_some() && !presenting(ui) {
             ui.painter().text(
                 rect.right_top() + egui::vec2(-6.0, 4.0),
                 egui::Align2::RIGHT_TOP,
@@ -1666,9 +1926,11 @@ impl ModulePane {
             );
         }
         if !live
+            && !presenting(ui)
             && !matches!(
                 self.kind,
-                ModuleKind::Filament
+                ModuleKind::Cathedral
+                    | ModuleKind::Filament
                     | ModuleKind::Orbital
                     | ModuleKind::Milkdrop
                     | ModuleKind::Cymatics
@@ -1963,6 +2225,7 @@ pub(crate) fn settings_group_with_default(
                 "Particles",
                 "Population & quality"
                 | "Flow & motion"
+                | "Center gravity"
                 | "Flocking"
                 | "Turbulence"
                 | "Cloud boundaries",
@@ -1972,6 +2235,7 @@ pub(crate) fn settings_group_with_default(
                 ModuleKind::Orbital,
                 "Orbs",
                 "Arrangement & motion"
+                | "Cluster physics"
                 | "Size & shape"
                 | "Attraction & orbit"
                 | "Surface field"

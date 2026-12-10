@@ -59,6 +59,11 @@ impl SymphosApp {
         let signals_open = signal_panel.show_signals && !panel_fullscreen;
         let mut checked = false;
         let available = match action {
+            Output => {
+                checked = self.output.is_open();
+                selected || checked
+            }
+            OutputSettings => true,
             Recording => {
                 checked = self.recording.active();
                 true
@@ -212,6 +217,8 @@ impl SymphosApp {
             Redo => self.undo_edit(true),
             Performance => self.performance.open = true,
             Recording => self.recording.open = true,
+            OutputSettings => self.output.settings_open = true,
+            Output => self.output.toggle(&self.panes[self.selected_pane]),
             DesignSystem => {
                 #[cfg(feature = "development")]
                 {

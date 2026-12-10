@@ -61,10 +61,12 @@ fn settings_round_trip_and_old_panes_gain_the_new_component_without_losing_data(
     let state: crate::modules::PaneState = serde_json::from_value(saved.clone()).unwrap();
     assert_eq!(state, pane.snapshot());
     saved["kind"] = serde_json::json!("Rings");
-    saved["settings"]
-        .as_array_mut()
-        .unwrap()
-        .retain(|s| s.get("Filament").is_none());
+    saved["settings"].as_array_mut().unwrap().retain(|s| {
+        s.get("Filament").is_none()
+            && s.get("Cathedral").is_none()
+            && s.get("Asterion").is_none()
+            && s.get("Undertow").is_none()
+    });
     saved["sections"].as_array_mut().unwrap().truncate(18);
     saved["macros"]["banks"]
         .as_array_mut()
@@ -145,20 +147,15 @@ fn frequency_response_is_localized_and_disconnect_or_source_changes_clear_energy
 
 #[test]
 fn source_switch_clears_the_previous_signal_without_resetting_the_form_motion() {
-    use crate::modules::{ModuleKind, ModulePane};
-    use crate::signals::audio::Connection;
-    let mut pane = ModulePane::new(ModuleKind::Filament);
-    pane.ingest_input(&[], &AnalysisFrame::default());
-    pane.filament.bands.fill(0.6);
-    pane.filament.energy = 0.6;
-    pane.filament.phase = 1.2;
-    pane.audio_input = Connection::Off;
-    pane.ingest_input(&[], &AnalysisFrame::default());
-    assert_eq!(pane.filament.energy, 0.0);
-    assert!(pane.filament.bands.iter().all(|v| *v == 0.0));
-    pane.filament
-        .update(&AnalysisFrame::default(), Instant::now(), true);
-    assert_eq!(pane.filament.phase, 1.2);
+    let mut sculpture = Filament::default();
+    sculpture.bands.fill(0.6);
+    sculpture.energy = 0.6;
+    sculpture.phase = 1.2;
+    super::super::registered::Instance::clear_input(&mut sculpture);
+    assert_eq!(sculpture.energy, 0.0);
+    assert!(sculpture.bands.iter().all(|v| *v == 0.0));
+    sculpture.update(&AnalysisFrame::default(), Instant::now(), true);
+    assert_eq!(sculpture.phase, 1.2);
 }
 
 #[test]

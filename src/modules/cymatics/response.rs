@@ -121,7 +121,10 @@ pub(super) fn field(
                     let im = 2.0 * s.damping * r;
                     let denom = (re * re + im * im).max(1e-8);
                     let coupling = sample(&mode.shape, excite.x, excite.y);
-                    let a = amplitude * s.gain * coupling * (frequencies[0] / natural).powi(2)
+                    let a = amplitude
+                        * s.gain
+                        * coupling
+                        * (frequencies[0] / natural).powf(2.0 * (1.0 - s.mode_detail))
                         / mode.mass;
                     (a * re / denom, -a * im / denom)
                 })
@@ -186,15 +189,38 @@ pub(super) fn smooth_field(
     s: &CymaticsSettings,
     dt: f32,
 ) {
+    let old_mean = current.iter().map(|v| v[0]).sum::<f32>() / current.len().max(1) as f32;
+    let new_mean = target.iter().map(|v| v[0]).sum::<f32>() / target.len().max(1) as f32;
+    let tau = if new_mean > old_mean {
+        s.attack_ms
+    } else {
+        s.release_ms
+    } * 0.001;
+    let envelope = old_mean + (new_mean - old_mean) * (-(-dt / tau).exp_m1());
+    let pattern_alpha = if s.pattern_ms <= 0.0 {
+        1.0
+    } else {
+        -(-dt * 1000.0 / s.pattern_ms).exp_m1()
+    };
     for (v, t) in current.iter_mut().zip(target) {
-        let tau = if t[0] > v[0] {
-            s.attack_ms
+        if new_mean > 1e-12 && old_mean > 1e-12 {
+            let shape = v[0] / old_mean;
+            v[0] = (shape + (t[0] / new_mean - shape) * pattern_alpha) * envelope;
+        } else if new_mean > 1e-12 {
+            v[0] = t[0] / new_mean * envelope;
+        } else {
+            v[0] *= if old_mean > 1e-12 {
+                envelope / old_mean
+            } else {
+                0.0
+            };
+        }
+        let wave_ms = if new_mean > 1e-12 {
+            20.0 + s.pattern_ms * 0.1
         } else {
             s.release_ms
-        } * 0.001;
-        let alpha = 1.0 - (-dt / tau).exp();
-        v[0] += (t[0] - v[0]) * alpha;
-        v[1] += (t[1] - v[1]) * alpha;
+        };
+        v[1] += (t[1] - v[1]) * (-(-dt * 1000.0 / wave_ms).exp_m1());
     }
     // Gradient of bounded vibration energy avoids excessive grain forces at
     // sharp resonances while preserving all zeros and relative nodal positions.
@@ -206,6 +232,10 @@ pub(super) fn smooth_field(
             };
             let dx = (sample((x + 1).min(GRID - 1), y) - sample(x.saturating_sub(1), y)) * 16.0;
             let dy = (sample(x, (y + 1).min(GRID - 1)) - sample(x, y.saturating_sub(1))) * 16.0;
+            let wide_x = (sample((x + 2).min(GRID - 1), y) - sample(x.saturating_sub(2), y)) * 8.0;
+            let wide_y = (sample(x, (y + 2).min(GRID - 1)) - sample(x, y.saturating_sub(2))) * 8.0;
+            let dx = dx + (wide_x - dx) * s.force_softness;
+            let dy = dy + (wide_y - dy) * s.force_softness;
             current[y * GRID + x][2] = dx;
             current[y * GRID + x][3] = dy;
         }
@@ -214,6 +244,26 @@ pub(super) fn smooth_field(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn spatial_patterns_melt_without_pumping_overall_vibration() {
+        let s = CymaticsSettings {
+            pattern_ms: 500.,
+            ..Default::default()
+        };
+        let mut current = vec![[1., 0., 0., 0.]; GRID * GRID];
+        let target = (0..GRID * GRID)
+            .map(|i| [if i % 2 == 0 { 0. } else { 2. }, 0., 0., 0.])
+            .collect::<Vec<_>>();
+        smooth_field(&mut current, &target, &s, 1. / 60.);
+        let mean = current.iter().map(|v| v[0]).sum::<f32>() / current.len() as f32;
+        assert!((mean - 1.).abs() < 0.001);
+        assert!(current[0][0] > 0.9 && current[1][0] < 1.1);
+        for _ in 0..180 {
+            smooth_field(&mut current, &target, &s, 1. / 60.);
+        }
+        assert!(current[0][0] < 0.01 && current[1][0] > 1.99);
+        assert!(current.iter().flatten().all(|v| v.is_finite()));
+    }
     #[test]
     fn spectral_peak_interpolation_recovers_between_bin_frequency() {
         let frame = AnalysisFrame {

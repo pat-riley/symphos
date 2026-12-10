@@ -230,8 +230,10 @@ are Cmd+N, Cmd+O, Cmd+S and Cmd+Shift+S. Save updates the current project; Save 
 a new location. Other desktops expose File in the app navbar with Ctrl shortcuts
 and the portable path dialog. The separate Project toolbar button has been removed.
 Save before opening a different creative setup if you want to keep that version.
-Projects use version 2 of the `.symphos.json` document format. Version 1 projects
-open as one initial scene without altering the original file until you save.
+New saves use version 3 of the `.symphos.json` document format, which identifies
+visualizers and modulation targets by stable ID. Version 1 projects open as one
+initial scene, and version 2 projects keep their scene book. Use Save As to
+keep a copy that an older app can open.
 
 The shared top **Scene** selector recalls Signals and Visualize together. Each
 scene stores its own logical input aliases, signal definitions/IDs/order, component
@@ -398,3 +400,24 @@ the fixed default input is the final signal. The inspector follows selection,
 and horizontal scrolling reveals offscreen channels. Navigation does not change
 values or create an undo entry. Focused controls, text editing, open menus, and
 modal dialogs retain their normal keyboard behavior.
+
+## Quick response tuning
+
+The guided **Response** group adds **Response feel** choices: **Snappy** (2 ms
+attack / 90 ms release), **Balanced** (15 / 250 ms), and **Swell** (120 / 900 ms).
+Hit envelopes also use 65 / 180 / 500 ms decay respectively. These shortcuts edit
+only the existing detector envelope and preserve detector IDs, calibration, routing,
+custom names, mappings and downstream insert processors. Manual changes show
+**Custom**; opening the inspector never applies a shortcut. Hit decay and sustain
+are now editable beside attack/release.
+
+**Final smoothing** is visible here because it can soften or delay a sharp detector
+response. It is the same saved output smoothing used by the advanced Output editor,
+not a second filter. Zero follows the prepared control directly. Advanced smoothing
+inserts can add further response time. These times describe envelope/filter settings,
+not measured end-to-end audio latency.
+
+The live preview labels both **Detected** (before final channel shaping/amount) and
+**Output** values, uses a shared scale covering both traces, and flashes **Hit** for
+fresh event IDs. Audio receivers and mapped parameter destinations remain listed
+separately. None of these controls changes sound sent to the speakers.

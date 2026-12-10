@@ -9,7 +9,7 @@ pub struct CymaticsFrame {
     pub motion: [f32; 4],    // migration, friction, agitation, artistic turbulence
     pub grains: [f32; 4],    // size px, variation, opacity, glow
     pub recycling: [f32; 4], // enabled, edge threshold, central spawn radius, renewal rate
-    pub lifecycle: [f32; 4], // maximum speed, reserved
+    pub lifecycle: [f32; 4], // maximum speed, agitation fluidity, surface grain overlay, reserved
     pub surface: [f32; 4],   // opacity, brightness, node width, contours
     pub light: [f32; 4],     // ambient, diffuse, specular, roughness
     pub direction: [f32; 4], // light xyz, grain style
@@ -422,8 +422,8 @@ impl CymaticsGpu {
             });
             pass.set_bind_group(0, &self.draw, &[]);
             pass.set_pipeline(&l.plate);
-            pass.draw(0..((GRID - 1) * (GRID - 1) * 6) as u32, 0..1);
-            if frame.geometry[2] < 0.5 {
+            pass.draw(0..(128 * 128 * 6) as u32, 0..1);
+            if frame.geometry[2] < 0.5 || frame.lifecycle[2] > 0.5 {
                 pass.set_pipeline(&l.grains);
                 pass.draw(0..6, 0..self.count);
             }

@@ -1,0 +1,62 @@
+{
+  "egui": {
+    "url": "https://github.com/emilk/egui/blob/4c1f2fae95475a40e524884ebb298bcb1714b08e/LICENSE-MIT",
+    "blob_sha": "673ea5f0505d6fa65c6a2b6a753c93b8e19d11b9",
+    "file": "egui.txt"
+  },
+  "objc-4fc083f": {
+    "url": "https://github.com/madsmtm/objc2/blob/4fc083f1c6d6784577e38b0ee8dbd344481e2fd2/LICENSE.txt",
+    "blob_sha": "e9ab3babc0d8602b83dccde8a462f8f3dc1e52ad",
+    "file": "objc-4fc083f.txt"
+  },
+  "accesskit": {
+    "url": "https://github.com/AccessKit/accesskit/blob/a55d3e1a18bb9ef0e4bccc9083fb13c3e0ad8969/LICENSE-MIT",
+    "blob_sha": "31aa79387f27e730e33d871925e152e35e428031",
+    "file": "accesskit.txt"
+  },
+  "profiling": {
+    "url": "https://github.com/aclysma/profiling/blob/8271551172eb6fa4cba47369aedd93790c623df9/LICENSE-MIT",
+    "blob_sha": "6a84e059ad8b43e03c2b06bc2af4dc1d8442808d",
+    "file": "profiling.txt"
+  },
+  "spirv": {
+    "url": "https://github.com/gfx-rs/rspirv/blob/8afc3d0ac8e158128cd1410bb2e4b4c26ab11bb4/LICENSE",
+    "blob_sha": "d645695673349e3947e8e5ae42332d0ac3164cd7",
+    "file": "spirv.txt"
+  },
+  "defmt": {
+    "url": "https://github.com/knurling-rs/defmt/blob/4a8cdb44891ed57b8ff5a023b6bec7137c48708f/LICENSE-MIT",
+    "blob_sha": "e68a7ab37c8accca023db5f1505d48e4375d4324",
+    "file": "defmt.txt"
+  },
+  "objc-e282618": {
+    "url": "https://github.com/madsmtm/objc2/blob/e282618be4c3a3b9542957e0c8540e9588472ce8/LICENSE.txt",
+    "blob_sha": "e9ab3babc0d8602b83dccde8a462f8f3dc1e52ad",
+    "file": "objc-e282618.txt"
+  },
+  "objc-b4167b5": {
+    "url": "https://github.com/madsmtm/objc2/blob/b4167b582b2f75f9a1be75495c41b765344fd03c/LICENSE.md",
+    "blob_sha": "540ae4c81adb5f64a9f61e222b688880da24300e",
+    "file": "objc-b4167b5.txt"
+  },
+  "objc-8852b42": {
+    "url": "https://github.com/madsmtm/objc2/blob/8852b424193ca41602281b3d7540d7c8ed51e49a/LICENSE.md",
+    "blob_sha": "540ae4c81adb5f64a9f61e222b688880da24300e",
+    "file": "objc-8852b42.txt"
+  },
+  "objc-7b1abfd": {
+    "url": "https://github.com/madsmtm/objc2/blob/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md",
+    "blob_sha": "540ae4c81adb5f64a9f61e222b688880da24300e",
+    "file": "objc-7b1abfd.txt"
+  },
+  "objc-8d214f5": {
+    "url": "https://github.com/madsmtm/objc2/blob/8d214f5477365ffcbcbb7de058c86ed9a518efb7/LICENSE.md",
+    "blob_sha": "540ae4c81adb5f64a9f61e222b688880da24300e",
+    "file": "objc-8d214f5.txt"
+  },
+  "SPDX-MIT": {
+    "url": "https://github.com/spdx/license-list-data/blob/main/text/MIT.txt",
+    "blob_sha": "d817195dad53ec992418c28ffca5fbd1cd86502a",
+    "file": "SPDX-MIT.txt"
+  }
+}

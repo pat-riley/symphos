@@ -104,13 +104,32 @@ impl SymphosApp {
         let mut saved_preset = None;
         let mut renamed_preset = None;
         match command {
+            Command::Factory(index) => {
+                if let Some(pack) = crate::scenes::packs::all().get(index) {
+                    let state = pack.state.clone();
+                    if self
+                        .scenes
+                        .insert(pack.name.into(), state.clone())
+                        .is_some()
+                    {
+                        self.apply_scene(state);
+                        if let Some(scene) = self.scenes.current_mut() {
+                            scene.note = pack.description.into();
+                        }
+                        self.scene_library.open = false;
+                    }
+                }
+            }
             Command::New => {
                 let active = self.scenes.active_scene;
                 let state = crate::project::SceneState {
                     background: Default::default(),
                     macros: Some(Default::default()),
                     signals: Default::default(),
-                    panes: vec![ModulePane::new(ModuleKind::Waterfall).snapshot()],
+                    panes: vec![
+                        ModulePane::new(crate::visualizer_catalog::season::initial_kind())
+                            .snapshot(),
+                    ],
                     layout: None,
                     selected_pane: 0,
                     analysis: self.capture_scene().analysis,

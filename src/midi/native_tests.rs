@@ -84,6 +84,7 @@ fn virtual_coremidi_packets_drive_absolute_parameter_mapping() {
     let mut panes = vec![ModulePane::new(ModuleKind::Waterfall)];
     let mut mappings = vec![Mapping {
         target: ParameterContext {
+            external_id: None,
             pane: panes[0].instance_id().into(),
             kind: ModuleKind::Waterfall,
         },

@@ -36,7 +36,7 @@ fn hostile_settings_are_bounded_before_shader_upload() {
         ..Default::default()
     };
     settings.sanitize();
-    assert_eq!(settings.speed, 1.8);
+    assert_eq!(settings.speed, OrbitalSettings::default().speed);
     assert_eq!(settings.boundary, 2.0);
     assert_eq!(settings.quality, 3);
     assert_eq!(settings.attractors, 1);
@@ -52,6 +52,9 @@ fn thirteen_component_projects_upgrade_without_changing_existing_settings() {
             && s.get("ParticleWaves").is_none()
             && s.get("SpectralBloom").is_none()
             && s.get("Filament").is_none()
+            && s.get("Cathedral").is_none()
+            && s.get("Asterion").is_none()
+            && s.get("Undertow").is_none()
     });
     value["sections"].as_array_mut().unwrap().truncate(13);
     value["macros"]["banks"]
@@ -146,7 +149,7 @@ fn legacy_orbs_keep_their_look_and_independent_swatches_survive_count_changes() 
         ),
         (8, 3, 7)
     );
-    assert_eq!(restored.orb_scale, 1.0);
+    assert_eq!(restored.orb_scale, OrbitalSettings::default().orb_scale);
     assert_eq!(restored.orb_roughness, 0.05);
 }
 
@@ -198,13 +201,13 @@ fn camera_guides_use_the_renderer_projection_and_preserve_saved_controls() {
 }
 
 #[test]
-fn surface_fields_are_opt_in_for_old_projects_and_save_with_the_scene() {
+fn surface_fields_default_on_and_save_with_the_scene() {
     let mut old = serde_json::to_value(OrbitalSettings::default()).unwrap();
     old.as_object_mut().unwrap().retain(|key, _| {
         !key.starts_with("field_") && key != "orb_field_enabled" && key != "orb_solid"
     });
     let mut settings: OrbitalSettings = serde_json::from_value(old).unwrap();
-    assert!(!settings.orb_field_enabled);
+    assert!(settings.orb_field_enabled);
     assert!(settings.orb_solid);
     settings.orb_field_enabled = true;
     settings.orb_solid = false;
@@ -355,4 +358,89 @@ fn consolidated_inspector_migrates_legacy_tabs_and_preserves_saved_values() {
             "new category indices must not be migrated again"
         );
     }
+}
+
+#[test]
+fn shared_particle_gradients_preserve_stops_opacity_and_legacy_rendering() {
+    use crate::colors::{Gradient, Palette};
+    let theme = AppTheme::default();
+    let mut settings = OrbitalSettings {
+        palette: None,
+        color_palette: 7,
+        color_start: [12, 34, 56],
+        color_end: [210, 180, 90],
+        color_alpha: [40, 210],
+        ..Default::default()
+    };
+    let old = serde_json::to_value(&settings).unwrap();
+    let mut missing = old.clone();
+    missing.as_object_mut().unwrap().remove("palette");
+    let restored: OrbitalSettings = serde_json::from_value(missing).unwrap();
+    assert_eq!(restored, settings);
+    let Palette::Custom(legacy) = settings.selected_palette() else {
+        panic!("legacy editor must expose its colors")
+    };
+    assert_eq!(legacy.count, 2);
+    assert_eq!(legacy.colors[0], settings.color_start);
+    assert_eq!(&legacy.alpha[..2], &settings.color_alpha);
+    assert_eq!(
+        settings.gpu_palette(&theme).0[0],
+        0.0,
+        "opening the picker must not silently replace legacy colors"
+    );
+    let gradient = Gradient {
+        colors: [
+            [5, 230, 120],
+            [10, 70, 240],
+            [180, 20, 90],
+            [250, 150, 10],
+            [80, 40, 170],
+            [30, 220, 230],
+            [170, 140, 120],
+            [250, 250, 250],
+        ],
+        alpha: [255, 230, 190, 140, 90, 60, 30, 0],
+        count: 8,
+        cyclic: true,
+    };
+    settings.palette = Some(Palette::Custom(gradient));
+    let (meta, stops) = settings.gpu_palette(&theme);
+    assert_eq!(meta[..2], [8.0, 1.0]);
+    assert_eq!(stops, gradient.gpu());
+    let saved: OrbitalSettings =
+        serde_json::from_value(serde_json::to_value(&settings).unwrap()).unwrap();
+    assert_eq!(saved, settings);
+    assert_eq!(saved.selected_palette(), Palette::Custom(gradient));
+    assert!(OrbitalSettings::default().palette.is_some());
+}
+
+#[test]
+fn particle_physics_defaults_legacy_modes_and_persistence() {
+    let settings = OrbitalSettings::default();
+    assert_eq!(settings.particle_motion, 1);
+    assert_eq!(settings.boundary_mode(), 2);
+    let mut old = serde_json::to_value(&settings).unwrap();
+    old.as_object_mut().unwrap().remove("particle_motion");
+    old.as_object_mut().unwrap().remove("field_mode");
+    for solid in [false, true] {
+        old["orb_solid"] = solid.into();
+        let restored: OrbitalSettings = serde_json::from_value(old.clone()).unwrap();
+        assert_eq!(restored.particle_motion, 0);
+        assert_eq!(restored.boundary_mode(), u32::from(solid));
+    }
+    let decoded: OrbitalSettings =
+        serde_json::from_value(serde_json::to_value(&settings).unwrap()).unwrap();
+    assert_eq!(decoded, settings);
+    let mut hostile = OrbitalSettings {
+        particle_motion: u32::MAX,
+        field_mode: Some(u32::MAX),
+        particle_spring: f32::NAN,
+        field_bounce: 3.0,
+        ..settings
+    };
+    hostile.sanitize();
+    assert_eq!(hostile.particle_motion, 1);
+    assert_eq!(hostile.boundary_mode(), 2);
+    assert_eq!(hostile.particle_spring, 6.0);
+    assert_eq!(hostile.field_bounce, 1.0);
 }

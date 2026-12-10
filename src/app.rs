@@ -30,8 +30,10 @@ pub struct SymphosApp {
     background: crate::background::Background,
     history: history::History,
     performance: crate::performance::Monitor,
+    power: crate::power::KeepAwake,
     frame_pacer: crate::performance::Pacer,
     recording: crate::recording::Recorder,
+    output: crate::output::Window,
     #[cfg(feature = "development")]
     design_system: crate::development::gallery::Gallery,
     midi_runtime: Option<crate::midi::Runtime>,
@@ -117,8 +119,10 @@ impl SymphosApp {
             background: Default::default(),
             history: Default::default(),
             performance: Default::default(),
+            power: Default::default(),
             frame_pacer: Default::default(),
             recording: crate::recording::Recorder::new(context.wgpu_render_state.clone()),
+            output: crate::output::Window::new(context.wgpu_render_state.clone()),
             #[cfg(feature = "development")]
             design_system: Default::default(),
             scene_browser: Default::default(),
@@ -152,7 +156,7 @@ impl SymphosApp {
             last_frame: Instant::now(),
             panes: vec![
                 ModulePane::new_with_palette(
-                    ModuleKind::Waterfall,
+                    crate::visualizer_catalog::season::initial_kind(),
                     AppearancePreferences::default().default_palette,
                 ),
                 ModulePane::new_with_palette(
@@ -330,6 +334,7 @@ impl SymphosApp {
     fn apply_scene(&mut self, state: crate::project::SceneState) {
         self.background = state.background;
         self.recording.stop();
+        self.output.close();
         if let Some(midi) = &self.midi_runtime {
             self.midi_controller.reset(&midi.snapshot.load());
         }
@@ -394,7 +399,7 @@ impl SymphosApp {
                     signals: Default::default(),
                     panes: vec![
                         ModulePane::new_with_palette(
-                            ModuleKind::Waterfall,
+                            crate::visualizer_catalog::season::initial_kind(),
                             self.appearance.default_palette,
                         )
                         .snapshot(),
@@ -457,7 +462,7 @@ impl SymphosApp {
             signals: Default::default(),
             panes: vec![
                 ModulePane::new_with_palette(
-                    ModuleKind::Waterfall,
+                    crate::visualizer_catalog::season::initial_kind(),
                     self.appearance.default_palette,
                 )
                 .snapshot(),
@@ -804,7 +809,14 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
                 )
             ));
         }
-        if settings_header(ui, self.panes[self.selected_pane].kind, &metadata).clicked() {
+        if settings_header(
+            ui,
+            self.panes[self.selected_pane].kind,
+            &self.panes[self.selected_pane].display_name(),
+            &metadata,
+        )
+        .clicked()
+        {
             self.sidebar_open = false;
         }
         egui::Frame::new()
@@ -1170,6 +1182,9 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
         child.data_mut(|d| d.insert_temp(egui::Id::new(("test-pane-canvas", index)), canvas));
         if canvas.width() >= 24.0
             && canvas.height() >= 24.0
+            && !self
+                .output
+                .preview(&mut child, canvas, self.panes[index].instance_id())
             && !self.recording.draw(
                 &mut child,
                 canvas,
@@ -1214,7 +1229,7 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
                 ));
         let header = header_visible.then(|| header_ui.horizontal(|ui| {
             if self.panel_fullscreen.is_none() && rect.width() >= 190.0 { workspace_ui::drag_grip(ui, index); }
-            pane_title(ui, self.panes[index].kind);
+            pane_title(ui, &self.panes[index].display_name(), self.panes[index].kind);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if icons::sized_button(ui, Icon::Close, false, 24.0, "Close pane. Its neighbor expands to fill the space.").clicked() {
                     self.pending_close = Some(index);
@@ -1316,7 +1331,11 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
     }
 
     fn add_component(&mut self, kind: ModuleKind, target: usize, edge: Edge) {
+        if !crate::visualizer_catalog::season::available(kind) {
+            return;
+        }
         if edge == Edge::Center && self.tiles.is_some() {
+            self.panes[target].external.active = None;
             self.panes[target].kind = kind;
             self.panes[target].set_initial_palette(self.appearance.default_palette);
             self.panes[target].reset();
@@ -1718,6 +1737,63 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
             } else {
                 d.remove::<usize>(key);
             }
+        });
+        // Wrap to the available dock width and measure the actual content. Fixed
+        // header heights clipped buttons at narrow sizes and large UI scales.
+        let mut controls = ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt("performance-snapshots")
+                .max_rect(rect.shrink2(Vec2::new(10.0, 12.0))),
+        );
+        controls.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
+        controls.spacing_mut().slider_width = (rect.width() - 90.0).clamp(60.0, 140.0);
+        controls.horizontal_wrapped(|ui| {
+            ui.strong("Looks");
+            let mapped = self.scene_macros.slots.iter().any(|s| s.parameter.is_some());
+            for (index,label) in ["A","B"].iter().enumerate() {
+                let saved = self.scene_macros.snapshots.looks[index].is_some();
+                if ui.add_enabled(mapped,egui::Button::new(format!("Capture {label}")))
+                    .on_hover_text("Save mapped macro base values. Re-capture replaces this look; audio modulation stays live.").clicked() {
+                    self.scene_macros.snapshots.capture(index, &self.scene_macros.slots, &self.panes);
+                }
+                if ui.add_enabled(saved,egui::Button::new(format!("Recall {label}"))).clicked() {
+                    self.scene_macros.snapshots.recall(index,&mut self.panes);
+                }
+            }
+        });
+        let matched = self.scene_macros.snapshots.matched();
+        let mut t = self.scene_macros.snapshots.position;
+        controls.horizontal(|ui| {
+            ui.label("A ↔ B");
+            ui.spacing_mut().slider_width = (ui.available_width()-8.0).clamp(40.0,260.0);
+            if ui.add_enabled(matched > 0,egui::Slider::new(&mut t,0.0..=1.0).show_value(false))
+                .on_hover_text(format!("Morph {matched} shared macro parameters. Capture A, adjust controls, then capture B.")).changed() {
+                self.scene_macros.snapshots.morph(t,&mut self.panes);
+            }
+        });
+        if self
+            .scene_macros
+            .slots
+            .iter()
+            .all(|s| s.parameter.is_none())
+        {
+            controls.add(
+                egui::Label::new(
+                    RichText::new("Map macro controls to capture looks")
+                        .small()
+                        .weak(),
+                )
+                .wrap(),
+            );
+        }
+        let top = (controls.min_rect().bottom() + 8.0).min(rect.bottom());
+        let rect = Rect::from_min_max(Pos2::new(rect.left(), top), rect.max);
+        #[cfg(test)]
+        ui.data_mut(|d| {
+            d.insert_temp(
+                egui::Id::new("test-snapshot-controls"),
+                (controls.min_rect(), rect),
+            )
         });
         self.scene_macros.bar(
             ui,
@@ -2208,6 +2284,9 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
 }
 
 impl eframe::App for SymphosApp {
+    fn requires_ui_when_hidden(&self) -> bool {
+        self.recording.active()
+    }
     fn raw_input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
         let pressed = input
             .events
@@ -2246,6 +2325,7 @@ impl eframe::App for SymphosApp {
         }
     }
     fn on_exit(&mut self) {
+        self.power.update(false);
         if let Some(ctx) = self.context.clone() {
             let state = self.workspace(&ctx);
             self.storage.checkpoint(&state);
@@ -2270,18 +2350,26 @@ impl eframe::App for SymphosApp {
         }
         crate::project_menu::install();
         #[cfg(feature = "development")]
-        if let Some(dev) = &mut self.development
-            && let Some((theme, scale)) = dev.poll(ui.ctx())
-        {
-            self.automatic_theme = theme;
-            self.automatic_scale = scale;
+        if let Some(dev) = &mut self.development {
+            if let Some((theme, scale)) = dev.poll(ui.ctx()) {
+                self.automatic_theme = theme;
+                self.automatic_scale = scale;
+            }
+            if let Some(path) = dev.performance_capture.take() {
+                self.performance.start_capture(path);
+            }
+            if std::mem::take(&mut dev.stop_performance_capture) {
+                self.performance.stop_capture();
+            }
         }
         self.refresh_theme(ui.ctx());
         self.apply_appearance(ui.ctx());
         ui.ctx().data_mut(|d| {
             d.insert_temp(
                 egui::Id::new("visual-target-fps"),
-                self.render_fps.max(self.recording.target_fps()),
+                self.render_fps
+                    .max(self.recording.target_fps())
+                    .max(self.output.target_fps()),
             );
             d.insert_temp(
                 egui::Id::new("component-color-theme"),
@@ -2403,7 +2491,39 @@ impl eframe::App for SymphosApp {
             self.panes[id].ingest_input(&captures, &snapshot);
         }
         self.receive_scene_preview(ui.ctx());
-        self.workspace_view(ui, rect, &snapshot, now);
+        // Render the pinned source before workspace layout: inspector/browser/fullscreen
+        // changes must never stop the audience output or simulate it a second time.
+        let ids = self.open_panes();
+        self.output
+            .settings(ui.ctx(), &self.panes, &ids, self.selected_pane);
+        if let Some(index) = self.output.source_index(&self.panes, &ids) {
+            self.panes[index].background = self.background;
+            self.panes[index].set_scene_macros(&self.scene_macros);
+            if self.recording.target() == Some(self.panes[index].instance_id()) {
+                self.recording.render_hidden(
+                    ui.ctx(),
+                    &mut self.panes[index],
+                    &snapshot,
+                    &self.automatic_theme,
+                    matches!(self.status, AudioStatus::Streaming),
+                );
+            }
+            let recording = self.recording.preview(self.panes[index].instance_id());
+            self.output.render(
+                &mut self.panes[index],
+                &snapshot,
+                &self.automatic_theme,
+                matches!(self.status, AudioStatus::Streaming),
+                recording,
+            );
+        }
+        // Hidden editor textures must not accumulate updates while native
+        // presentation is skipped. Capture and the selected offscreen render
+        // continue independently; the editor catches up when it becomes visible.
+        if ui.input(|i| i.viewport().visible().unwrap_or(true)) {
+            self.workspace_view(ui, rect, &snapshot, now);
+        }
+        self.output.show(ui.ctx());
         if let Some(index) = self.recording.target().and_then(|target| {
             self.open_panes()
                 .into_iter()
@@ -2471,8 +2591,12 @@ impl eframe::App for SymphosApp {
             selected,
             self.engine.analysis().snapshot.load().sample_rate,
         );
-        self.performance
-            .show(ui.ctx(), self.render_fps.max(self.recording.target_fps()));
+        self.performance.show(
+            ui.ctx(),
+            self.render_fps
+                .max(self.recording.target_fps())
+                .max(self.output.target_fps()),
+        );
         #[cfg(feature = "development")]
         self.design_system.show(ui.ctx(), &self.theme);
         self.settle_edit(ui.ctx());
@@ -2486,11 +2610,38 @@ impl eframe::App for SymphosApp {
         }
         crate::project_menu::update(|action| self.menu_item_state(ui.ctx(), action));
         // Display cadence is a local performance preference, independent of FFT cadence.
+        let open_panes = self.open_panes();
+        let paused = open_panes
+            .iter()
+            .filter(|i| self.panes[**i].is_frozen())
+            .count();
+        let playing = self.recording.active() || paused < open_panes.len();
+        self.power.update(self.appearance.keep_awake && playing);
+        self.performance.context = crate::performance::Context {
+            target: self
+                .render_fps
+                .max(self.recording.target_fps())
+                .max(self.output.target_fps()),
+            capture_epoch: captured.capture_epoch,
+            dropped_samples: captured.dropped_samples,
+            panes: open_panes.len(),
+            signals: self
+                .signal_ui
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .bank
+                .channels
+                .len(),
+            paused,
+            minimized: ui.input(|i| i.viewport().minimized.unwrap_or(false)),
+        };
         self.performance.finish(now.elapsed());
         let delay = self.frame_pacer.delay(
             now,
             Instant::now(),
-            self.render_fps.max(self.recording.target_fps()),
+            self.render_fps
+                .max(self.recording.target_fps())
+                .max(self.output.target_fps()),
         );
         // egui subtracts predicted_dt internally. Compensate so a 60 FPS
         // target does not become an immediate repaint on a 120 Hz display.
@@ -2739,8 +2890,10 @@ mod workspace_interaction_tests {
             background: Default::default(),
             history: Default::default(),
             performance: Default::default(),
+            power: Default::default(),
             frame_pacer: Default::default(),
             recording: Default::default(),
+            output: Default::default(),
             #[cfg(feature = "development")]
             design_system: Default::default(),
             scene_browser: Default::default(),
@@ -3127,6 +3280,88 @@ mod workspace_interaction_tests {
             project.scenes.scenes[1].state.panes[0].kind,
             ModuleKind::Rings
         );
+    }
+
+    #[test]
+    fn unknown_visualizer_survives_editor_save_and_install() {
+        use crate::visualizer_catalog::contours;
+        let dir =
+            std::env::temp_dir().join(format!("symphos-unknown-editor-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let example =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/visualizers/tide-lace");
+        let id = "org.example.tide-lace";
+        let source = example.join("tide-lace.symphos.json");
+        let pack = example.join("tide-lace.visualizer.json");
+        let copy = dir.join("edited.symphos.json");
+        let mut app = app();
+        app.storage.dir = dir.clone();
+        let ctx = egui::Context::default();
+        app.open_project(&source);
+        assert_eq!(app.panes[0].kind, ModuleKind::External);
+        assert_eq!(app.panes[0].display_name(), id);
+        let bindings = app.scene_macros.clone();
+        let record = app.panes[0].external.active_record().unwrap().clone();
+        assert!(record.package().is_none());
+        app.add_component(ModuleKind::Oscilloscope, 0, Edge::Right);
+        app.scene_action(crate::scenes::Action::Rename(1, "Second rehearsal".into()));
+        app.save_project(&ctx, &copy);
+        app.open_project(&copy);
+        assert_eq!(app.scenes.current().unwrap().name, "Second rehearsal");
+        assert_eq!(app.panes[1].kind, ModuleKind::Oscilloscope);
+        assert_eq!(app.scene_macros, bindings);
+        assert_eq!(app.panes[0].external.active_record().unwrap(), &record);
+        assert!(contours::install(&pack, &dir, Some((id, 2))).is_err());
+        assert!(record.package().is_none());
+        contours::install(&pack, &dir, Some((id, 1))).unwrap();
+        assert_eq!(app.panes[0].display_name(), "Tide Lace");
+        assert_eq!(
+            crate::macros::get(&app.panes[0].copy_settings(), "fold"),
+            Some(0.68)
+        );
+        let mut signals = crate::signals::Snapshot::default();
+        signals.values.insert(
+            1,
+            crate::signals::Sample {
+                value: 0.5,
+                availability: 1.,
+                ..Default::default()
+            },
+        );
+        let target = bindings.slots[0].target.as_ref().unwrap();
+        let values = crate::macros::scene::state_for(&bindings.slots, target).effective(
+            target.kind,
+            &app.panes[0].copy_settings(),
+            Some(&signals),
+        );
+        assert_eq!(values[0].0, "fold");
+        assert!((values[0].1 - 0.915).abs() < 1e-5);
+        app.scene_macros.snapshots.recall(1, &mut app.panes);
+        assert_eq!(
+            crate::macros::get(&app.panes[0].copy_settings(), "fold"),
+            Some(0.92)
+        );
+        app.save_project(&ctx, &copy);
+        let doc: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&copy).unwrap()).unwrap();
+        let pane = &doc["scenes"][0]["panes"][0];
+        assert_eq!(pane["visualizer_id"], id);
+        assert_eq!(pane["sections"][id], record.section);
+        assert_eq!(pane["macros"]["banks"][id], *record.bank.as_ref().unwrap());
+        let envelope = pane["settings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["visualizer_id"] == id)
+            .unwrap();
+        let mut expected = (*record.envelope).clone();
+        expected["settings"]["fold"] = serde_json::json!(0.92);
+        assert_eq!(*envelope, expected);
+        assert_eq!(
+            doc["scenes"][0]["macros"]["midi"][0]["target"]["visualizer_id"],
+            id
+        );
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -3864,6 +4099,7 @@ mod workspace_interaction_tests {
             .unwrap();
         app.scene_macros.slots[1].signal = Some(source);
         app.scene_macros.slots[1].target = Some(crate::macros::ParameterContext {
+            external_id: None,
             pane: app.panes[0].instance_id().into(),
             kind: ModuleKind::Waterfall,
         });
@@ -4271,6 +4507,7 @@ mod workspace_interaction_tests {
         app.panes[1].kind = ModuleKind::Waterfall;
         app.scene_macros.slots[1].parameter = Some(spec);
         app.scene_macros.slots[1].target = Some(crate::macros::ParameterContext {
+            external_id: None,
             pane: app.panes[1].instance_id().to_owned(),
             kind: ModuleKind::Waterfall,
         });
@@ -4892,6 +5129,7 @@ mod workspace_interaction_tests {
         app.panes[0].paste_settings(&settings);
         app.scene_macros.slots[0] = crate::macros::Slot {
             target: Some(crate::macros::ParameterContext {
+                external_id: None,
                 pane: source.clone(),
                 kind: ModuleKind::Waterfall,
             }),
@@ -5432,6 +5670,75 @@ mod workspace_interaction_tests {
     }
 
     #[test]
+    fn scene_morphs_are_undoable_and_survive_project_capture() {
+        let mut app = app();
+        app.apply_scene(crate::scenes::packs::all()[0].state.clone());
+        let original = app.panes[0].copy_settings();
+        app.begin_edit(true);
+        app.scene_macros.snapshots.morph(0.75, &mut app.panes);
+        let changed = app.panes[0].copy_settings();
+        assert_ne!(original, changed);
+        app.finish_edit();
+        app.undo_edit(false);
+        assert_eq!(app.panes[0].copy_settings(), original);
+        app.undo_edit(true);
+        assert_eq!(app.panes[0].copy_settings(), changed);
+        let saved = app.capture_scene();
+        assert!(saved.validate());
+        let restored: crate::project::SceneState =
+            serde_json::from_slice(&serde_json::to_vec(&saved).unwrap()).unwrap();
+        assert_eq!(
+            restored.macros.unwrap().snapshots,
+            app.scene_macros.snapshots
+        );
+    }
+
+    #[test]
+    fn performance_looks_wrap_without_overlapping_macro_controls() {
+        for width in [240.0, 320.0, 480.0, 640.0, 1280.0] {
+            let mut app = app();
+            let ctx = egui::Context::default();
+            apply_style(&ctx, &app.theme);
+            let rect = Rect::from_min_size(Pos2::new(20.0, 20.0), Vec2::new(width, 380.0));
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(
+                        Pos2::ZERO,
+                        Vec2::new(width + 40.0, 440.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| app.scene_macro_bar(ui, rect),
+            );
+            out.textures_delta.clear();
+            let (controls, knobs) = ctx
+                .data(|d| d.get_temp::<(Rect, Rect)>(egui::Id::new("test-snapshot-controls")))
+                .unwrap();
+            assert!(
+                controls.right() <= rect.right() + 0.1,
+                "controls overflow at {width}: {controls:?}; {:?}",
+                out.shapes
+                    .iter()
+                    .filter_map(|s| if let egui::Shape::Text(t) = &s.shape {
+                        (t.pos.y < knobs.top())
+                            .then(|| (t.galley.job.text.clone(), t.pos, t.galley.size()))
+                    } else {
+                        None
+                    })
+                    .collect::<Vec<_>>()
+            );
+            assert!(
+                controls.bottom() <= knobs.top(),
+                "looks overlap knobs at {width}"
+            );
+            assert!(
+                knobs.height() > 140.0,
+                "macro controls need vertical room at {width}"
+            );
+        }
+    }
+
+    #[test]
     fn hidden_panel_gaps_fill_outer_viewport_edges_with_drawers_help_and_docks() {
         for browser in [false, true] {
             for inspector in [false, true] {
@@ -5718,11 +6025,16 @@ mod workspace_interaction_tests {
     }
 }
 
-fn settings_header(ui: &mut egui::Ui, kind: ModuleKind, metadata: &str) -> egui::Response {
+fn settings_header(
+    ui: &mut egui::Ui,
+    kind: ModuleKind,
+    name: &str,
+    metadata: &str,
+) -> egui::Response {
     workspace_ui::sidebar_header(
         ui,
         kind.icon(),
-        kind.label(),
+        name,
         kind.subtitle(),
         metadata,
         "Close the component inspector. Right-click a pane and choose Inspect, or use the top navigation toggle to reopen it.",
@@ -5751,14 +6063,14 @@ fn build_details(ui: &mut egui::Ui) {
     }
 }
 
-fn pane_title(ui: &mut egui::Ui, kind: ModuleKind) -> egui::Response {
+fn pane_title(ui: &mut egui::Ui, name: &str, kind: ModuleKind) -> egui::Response {
     // Reserve space for the pane actions and truncate long component names.
     let width =
         (ui.available_width() - 72.0 - 3.0 * ui.spacing().item_spacing.x).clamp(30.0, 180.0);
     ui.allocate_ui_with_layout(
         Vec2::new(width, 24.0),
         Layout::left_to_right(Align::Center),
-        |ui| ui.add(egui::Label::new(kind.label()).truncate().selectable(false)),
+        |ui| ui.add(egui::Label::new(name).truncate().selectable(false)),
     )
     .inner
     .help_text(kind.description())
@@ -6412,7 +6724,7 @@ mod layout_tests {
                     ui.spacing_mut().item_spacing.x = 10.0;
                     ui.spacing_mut().button_padding = Vec2::new(6.0, 3.0);
                     ui.horizontal(|ui| {
-                        let title = pane_title(ui, kind);
+                        let title = pane_title(ui, kind.label(), kind);
                         assert!((title.rect.left() - ui.max_rect().left()).abs() < 0.1);
                         let pause = icons::sized_button(ui, Icon::Pause, false, 24.0, "Pause");
                         let expand =
@@ -6529,7 +6841,8 @@ mod layout_tests {
                     },
                     |ui| {
                         if *open {
-                            let close = settings_header(ui, kind, "Panel 1 · Live · 48 kHz");
+                            let close =
+                                settings_header(ui, kind, kind.label(), "Panel 1 · Live · 48 kHz");
                             close_rect = close.rect;
                             if close.clicked() {
                                 *open = false;

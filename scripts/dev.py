@@ -58,7 +58,7 @@ def atomic_json(path, value):
 
 def fingerprint(root=ROOT):
     files = [root / name for name in ("Cargo.toml", "Cargo.lock", "build.rs", "rust-toolchain.toml")]
-    for name in ("src", "crates", "vendor/projectm", "assets/milkdrop", "assets/macos", "assets/development"):
+    for name in ("src", "crates", "visualizers", "vendor/projectm", "vendor/eframe", "assets/milkdrop", "assets/macos", "assets/development", "assets/scene-packs"):
         directory = root / name
         if directory.exists():
             files.extend(path for path in directory.rglob("*") if path.is_file())
@@ -235,10 +235,10 @@ def main():
             env["MACOSX_DEPLOYMENT_TARGET"] = "14.2"
         commands = [
             ["cargo", "fmt", "--all", "--", "--check"],
-            ["cargo", "clippy", "--all-targets", "--locked", "--", "-D", "warnings"],
-            ["cargo", "clippy", "--all-targets", "--features", "development", "--locked", "--", "-D", "warnings"],
-            ["cargo", "test", "--all-targets", "--locked", "--quiet"],
-            ["cargo", "test", "--all-targets", "--features", "development", "--locked", "--quiet"],
+            ["cargo", "clippy", "--workspace", "--all-targets", "--locked", "--", "-D", "warnings"],
+            ["cargo", "clippy", "--workspace", "--all-targets", "--features", "development", "--locked", "--", "-D", "warnings"],
+            ["cargo", "test", "--workspace", "--all-targets", "--locked", "--quiet"],
+            ["cargo", "test", "--workspace", "--all-targets", "--features", "development", "--locked", "--quiet"],
             [sys.executable, "-m", "unittest", "discover", "-s", "scripts/tests"],
         ]
         for command in commands:

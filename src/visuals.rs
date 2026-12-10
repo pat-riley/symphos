@@ -10,7 +10,7 @@ pub fn install(context: &eframe::CreationContext<'_>) {
             || limits.max_storage_buffers_per_shader_stage < 4
         {
             log::warn!(
-                "Orbital unavailable: adapter does not support the required compute/storage limits"
+                "Magnosphere unavailable: adapter does not support the required compute/storage limits"
             );
             return;
         }
@@ -30,7 +30,7 @@ impl GpuView {
             ui.painter().text(
                 rect.center(),
                 egui::Align2::CENTER_CENTER,
-                "Orbital requires a compute-capable GPU",
+                "Magnosphere requires a compute-capable GPU",
                 egui::FontId::proportional(14.0),
                 ui.visuals().text_color(),
             );

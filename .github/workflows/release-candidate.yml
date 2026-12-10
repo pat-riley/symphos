@@ -1,0 +1,94 @@
+name: macOS release candidate
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Reviewed version tag (vX.Y.Z). Builds a candidate; does not publish.
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-candidate-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  candidate:
+    runs-on: macos-15
+    environment: release-candidate
+    timeout-minutes: 60
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '14.2'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Rust checks
+        run: rustup component add clippy rustfmt
+      - name: Validate source before accessing signing credentials
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --workspace --all-targets --locked -- -D warnings
+          cargo test --workspace --all-targets --locked
+          cargo clippy --workspace --all-targets --features development --locked -- -D warnings
+          cargo test --workspace --all-targets --features development --locked
+          python3 -m unittest discover -s scripts/tests
+      - name: Import release credentials into a temporary keychain
+        env:
+          CERTIFICATE_BASE64: ${{ secrets.MACOS_CERTIFICATE_BASE64 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.NOTARY_APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_PASSWORD: ${{ secrets.NOTARY_APP_PASSWORD }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import base64, os, secrets
+          from pathlib import Path
+          required = ['CERTIFICATE_BASE64','CERTIFICATE_PASSWORD','APPLE_ID','APPLE_TEAM_ID','APPLE_PASSWORD']
+          if any(not os.environ.get(k) for k in required):
+              raise SystemExit('Configure every release-candidate environment secret before running this workflow')
+          root = Path(os.environ['RUNNER_TEMP'])
+          (root/'symphos-cert.p12').write_bytes(base64.b64decode(os.environ['CERTIFICATE_BASE64'], validate=True))
+          password = secrets.token_hex(32)
+          print('::add-mask::'+password)
+          with open(os.environ['GITHUB_ENV'], 'a') as stream:
+              stream.write('SYMPHOS_KEYCHAIN_PASSWORD='+password+'\n')
+              stream.write('SYMPHOS_SIGN_KEYCHAIN='+str(root/'symphos-release.keychain-db')+'\n')
+          PY
+      - name: Sign, notarize, staple and verify candidate
+        env:
+          CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.NOTARY_APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_PASSWORD: ${{ secrets.NOTARY_APP_PASSWORD }}
+          SYMPHOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+          SYMPHOS_NOTARY_PROFILE: symphos-release
+        run: |
+          set -euo pipefail
+          security create-keychain -p "$SYMPHOS_KEYCHAIN_PASSWORD" "$SYMPHOS_SIGN_KEYCHAIN"
+          security set-keychain-settings -lut 3600 "$SYMPHOS_SIGN_KEYCHAIN"
+          security unlock-keychain -p "$SYMPHOS_KEYCHAIN_PASSWORD" "$SYMPHOS_SIGN_KEYCHAIN"
+          security import "$RUNNER_TEMP/symphos-cert.p12" -k "$SYMPHOS_SIGN_KEYCHAIN" -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$SYMPHOS_KEYCHAIN_PASSWORD" "$SYMPHOS_SIGN_KEYCHAIN" >/dev/null
+          xcrun notarytool store-credentials "$SYMPHOS_NOTARY_PROFILE" --keychain "$SYMPHOS_SIGN_KEYCHAIN" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_PASSWORD"
+          python3 scripts/release_macos.py
+      - name: Retain verified candidate artifacts for manual hardware testing
+        uses: actions/upload-artifact@v4
+        with:
+          name: symphos-macos-candidate
+          path: target/distribution/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Remove temporary credentials
+        if: always()
+        run: |
+          if [[ -n "${SYMPHOS_SIGN_KEYCHAIN:-}" && -f "$SYMPHOS_SIGN_KEYCHAIN" ]]; then security delete-keychain "$SYMPHOS_SIGN_KEYCHAIN"; fi
+          rm -f "$RUNNER_TEMP/symphos-cert.p12"

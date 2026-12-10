@@ -13,7 +13,26 @@ integration research, but plugin implementation and framework prototypes are
 deferred while standalone audio responsiveness and usability improve.
 The [landing page brief](landing-page-brief.md) covers the separate public site.
 
-## Current priorities — 25 October 2026
+## Current priorities — 9 December 2026
+
+This branch adds a dedicated clean output window, scene-level A/B performance
+looks with macro morphing, nine original starter scenes, and a maintained release
+candidate/verification workflow. See [output and performance controls](output-performance.md)
+and [release gates](releasing.md). These are implemented features, pending the
+explicit physical-display, signed/notarized clean-install and long-duration checks.
+It also adds [three imagined-world visualizers and Cymatics refinements](imagined-worlds.md),
+using the same bounded rendering, parameter, persistence and verification conventions.
+The [visualizer package foundation](visualizer-packages.md) now extracts the shared
+numeric contract into an experimental SDK crate and drives the browser through
+stable-ID core, studio and season manifests. [Contributor instructions](visualizer-authoring.md)
+and a standalone manifest checker are included. The current release work includes
+a first-party offline season pilot. Its scope and verification are tracked below.
+
+Audio responsiveness and sustained playback remain priorities. The output window
+reuses the full-resolution recording renderer; its first scope is one pinned
+component, with the editor remaining usable independently. Full-layout/layered
+output, the Export dock, installable authoring runtime, VST and community hosting remain future
+work. The pinned eframe patch addresses hidden-parent cadence for visible output.
 
 Projects/scenes, scene and component presets, Undo/Redo, macros, signal insert
 chains, editable color libraries, a local macOS build, and Linux/macOS CI already
@@ -21,10 +40,47 @@ exist. Their presence does not establish release readiness or completion of the
 full layered scene-composition model described below. The longer-term areas
 should be read against this inventory rather than as a list of unstarted work.
 
+### Visualizer packages and seasonal releases
+
+| Milestone | Status | Evidence or next acceptance check |
+| --- | --- | --- |
+| Register a GPU field | Implemented | Undertow creates a pane-local instance on demand. The pre-migration Tidal Paradox project retains its LFO, offstage edits and A/B looks after reopen. |
+| Register a CPU mesh | Implemented | Filament uses the same lifecycle. A saved Copper Weave scene at 52% morph opens with its original mappings. Two panes can have different strand counts and cameras. |
+| Address portable projects by ID | Implemented for known visualizers | Project saves write v3 IDs, versioned settings envelopes, ID-keyed section and macro banks, and addressed MIDI/A/B targets. The reader accepts v1, v2 and v3. Older app versions require a v2 copy. |
+| Install a free season offline | Implemented as a command-line pilot | Core profile starts with five sound tools. Importing Imagined Worlds adds three visualizers. The same executable accepts revised 0.1.x starting looks. Invalid updates preserve the last installed package. |
+| Recover a scene after uninstall | Implemented for known package types | The editor names the required package, output shows the scene background, and reinstall restores the saved parameters and macro targets. |
+| Open projects with unknown visualizer IDs | Implemented for portable v3 | Missing panes retain their ID, versioned JSON, embedded assets, per-pane macro bank and inspector section. Scene macro slots, signal links, MIDI bindings and A/B values survive edits and Save As. |
+| Install a matching visualizer and resume | Implemented for declarative contours | Install from the missing pane’s inspector. The same running host resolves the exact ID and settings version. [Tide Lace project and package](../examples/visualizers/tide-lace/) exercise the recovery path. |
+| Expand renderer compatibility | Next | Preserve newer versions of known native types, define migrations between package settings versions, and add installed packages to the creation browser. Then validate a bounded GPU package interface. |
+| Creator distribution | Planned | Introduce an independent renderer interface with resource limits and failure recovery, a graphical package manager, signed/versioned releases, rollback history and creator submissions. Verify a genuinely new renderer on an already-released host. |
+| Marketplace | Deferred | Free and paid packages use the same render contract. Add storefront and offline entitlement checks after independent creator packages work. |
+
+Verification on macOS used an isolated Core profile with the packaged executable.
+Its catalog went from five visualizers to eight on install. A 0.1.1 look update,
+a rejected invalid update, rollback, uninstall and offline reinstall were checked.
+A Metal test opened a legacy Undertow project without its season, verified a
+background-only frame, saved v3, reinstalled the season and rendered the recovered
+scene. A separate Metal test rendered all 22 visualizers at the requested output
+dimensions. The project reader also checks that older v3 catalogs can gain new
+built-ins without losing saved mappings.
+
+The Tide Lace regression opens an unknown pane, adds an Oscilloscope, renames
+the scene and saves and reopens it. It rejects a mismatched install, then
+activates the matching package. The saved fold is 0.68 and recalling Look B
+produces 0.92. The test compares the saved envelope, inspector section, legacy
+macro bank and scene mappings. A second test round-trips two unknown IDs with
+identical parameter names in one pane. On macOS, Metal readback verified a solid
+background before installation and visible contour geometry after installation
+on the same pane. The packaged CLI installer was checked in an isolated profile.
+
+The Core profile is opt-in during development. Desktop recovery, presets and the
+in-memory editor retain their legacy adapters. The release history and runnable
+commands live in [the package guide](visualizer-packages.md).
+
 ### 1. Audio responsiveness and understandable Signals
 
-- Improve transient, envelope, level and beat response before adding more
-  visualizers or starting plugin development.
+- Improve transient, envelope, level and beat response alongside measured
+  visualizer work. Plugin development remains deferred.
 - Share capture and reusable fast/detailed analysis between consumers. Keep
   FFT resolution and device choices in application settings; do not require
   users to tune an FFT to create a responsive signal.
@@ -249,6 +305,16 @@ it, and restore a usable layout even when the available displays have changed.
 
 ## 6. Effects and shader scenes
 
+- Complete the [package architecture milestones](visualizer-packages.md): migrate
+  fixed settings/macro banks to stable-ID runtime instances and missing-package
+  placeholders; prove the factory/update/render/reset contract with unrelated
+  built-ins; then validate/install bounded declarative GPU packages independently
+  of app releases. Core sound tools and curated seasonal collections share the
+  same host. Preserve projects across package absence, updates and rollback.
+- Follow independent installation with creator submissions, signed/versioned
+  artifacts, offline entitlements and a free/paid visualizer catalog. Marketplace
+  discovery and billing stay separate from audio/rendering. The exit gate is a
+  season that installs and restores saved scenes without rebuilding Symphos.
 - Add trails, blur, bloom, feedback, distortion, color grading, and compositing.
 - Expose a stable GPU input block containing time, resolution, audio signals,
   beat state, and selected FFT data.

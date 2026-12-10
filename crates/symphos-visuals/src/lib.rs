@@ -5,6 +5,7 @@
 mod background_tests;
 pub mod cymatics;
 pub mod cymatics_gpu;
+pub mod dream;
 mod gpu;
 pub mod particle_waves;
 pub use gpu::{Library, OrbitalGpu};
@@ -55,6 +56,14 @@ pub struct Frame {
     pub orb_corona: [f32; 4],  // halo brightness/width, ray brightness/length
     pub orb_flare: [f32; 4],   // ray density, drift, live burst, burst size
     pub orb_colors: [[f32; 4]; 5], // individual sRGB colors
+    pub orb_cluster: [f32; 4], // physics enabled, surface emission strength, reserved
+    pub orb_poses: [[f32; 4]; 5], // world position + visible/collision radius
+    pub orb_previous: [[f32; 4]; 5], // previous rendered positions/radii for swept contacts
+    pub orb_motion: [[f32; 4]; 5], // velocity + decaying contact/expansion intensity
+    pub particle_palette: [f32; 4], // stop count (zero retains legacy), cyclic, reserved
+    pub particle_stops: [[f32; 4]; 8], // shared sRGB stops with opacity
+    pub particle_physics: [f32; 4], // center-gravity mode, spring, damping, reserved
+    pub field_contact: [f32; 4], // behavior: 0 legacy/soft, 1 solid/slide, 2 hard/bounce; restitution, expansion boost
 }
 
 /// Bound VRAM/fill-rate at Retina resolutions. Rendering quality is per component.
@@ -84,6 +93,7 @@ mod tests {
     fn shaders_validate_without_a_gpu() {
         for code in [
             include_str!("cymatics.wgsl"),
+            include_str!("dream.wgsl"),
             include_str!("particle_waves.wgsl"),
             include_str!("spectral_bloom_feedback.wgsl"),
             include_str!("particle_waves_blit.wgsl"),
@@ -174,6 +184,14 @@ mod tests {
                 paths: [0.0, 128.0, 2.0, 1.0],
                 path_style: [0.5, 1.5, 0.0, 0.0],
                 path_clock: [0.0; 4],
+                particle_physics: [0.0; 4],
+                field_contact: [0.0; 4],
+                particle_palette: [0.0; 4],
+                particle_stops: [[0.0; 4]; 8],
+                orb_cluster: [0.0; 4],
+                orb_poses: [[0.0; 4]; 5],
+                orb_previous: [[0.0; 4]; 5],
+                orb_motion: [[0.0; 4]; 5],
                 orb_colors: [
                     [1.0, 0.0, 0.0, 1.0],
                     [0.0, 1.0, 0.0, 1.0],
@@ -330,6 +348,8 @@ mod tests {
                             if path_frames == 160 {
                                 gpu.verify_paths(&device, &queue);
                             }
+                        } else if style.paths[0] < 0.5 {
+                            path_frames = 0;
                         }
                         let bytes = readback.slice(..).get_mapped_range().unwrap().to_vec();
                         readback.unmap();
@@ -503,6 +523,171 @@ mod tests {
                             .unwrap();
                         }
                     }
+                    // Shared UI gradients must reach real heads, trails and
+                    // matching orb surfaces, including the eighth stop and alpha.
+                    let mut shared = frame;
+                    shared.clock[0] = 0.0;
+                    shared.light = [1.0, 0.0, 1.0, 0.0];
+                    shared.particle_light = [1.0, 0.0, 0.0, 0.0];
+                    shared.particle_color = [0.0, 0.0, 0.0, 1.0];
+                    shared.orb_barrier[3] = 0.0;
+                    let channel_sums = |pixels: &[u8]| {
+                        pixels
+                            .as_chunks::<4>()
+                            .0
+                            .iter()
+                            .fold([0u64; 3], |mut sums, p| {
+                                for i in 0..3 {
+                                    sums[i] += p[i] as u64;
+                                }
+                                sums
+                            })
+                    };
+                    for (count, t, index, cyclic) in [
+                        (2, 1.0, 1, false),
+                        (3, 0.5, 1, false),
+                        (5, 0.5, 2, false),
+                        (8, 6.0 / 7.0, 6, false),
+                        (3, 1.0, 0, true),
+                    ] {
+                        shared.particle_palette = [count as f32, f32::from(cyclic), 0.0, 0.0];
+                        shared.particle_stops = [[0.0, 0.0, 1.0, 1.0]; 8];
+                        shared.particle_stops[index] = [1.0, 0.0, 0.0, 1.0];
+                        shared.look[3] = t;
+                        let sums = channel_sums(&render(shared));
+                        assert!(
+                            sums[0] > sums[2] * 2 && sums[0] > 1000,
+                            "shared gradient {count} stops, cyclic {cyclic}: {sums:?}"
+                        );
+                    }
+                    shared.particle_palette = [3.0, 0.0, 0.0, 0.0];
+                    shared.particle_stops = [[1.0, 0.0, 0.0, 1.0]; 8];
+                    shared.particle_light[0] = 0.0;
+                    shared.particle_light[3] = 1.0;
+                    shared.orb_color[0] = 0.0;
+                    let sums = channel_sums(&render(shared));
+                    assert!(
+                        sums[0] > sums[2] * 2 && sums[0] > 1000,
+                        "matching orbs must use the shared gradient"
+                    );
+                    shared.particle_light[3] = 0.0;
+                    shared.paths[0] = 1.0;
+                    shared.clock[0] = 1.0 / 60.0;
+                    for _ in 0..64 {
+                        shared.clock[1] += 1.0 / 60.0;
+                        render(shared);
+                    }
+                    shared.clock[0] = 0.0;
+                    let sums = channel_sums(&render(shared));
+                    assert!(
+                        sums[0] > sums[2] * 2 && sums[0] > 1000,
+                        "world paths must use the shared gradient"
+                    );
+                    shared.particle_light[0] = 1.0;
+                    shared.particle_light[3] = 1.0;
+                    for stop in &mut shared.particle_stops {
+                        stop[3] = 0.0;
+                    }
+                    let sums = channel_sums(&render(shared));
+                    assert_eq!(
+                        sums, [0; 3],
+                        "transparent stops must hide heads, paths and matching orbs"
+                    );
+                    eprintln!(
+                        "Shared gradients: 2/3/5/8 stops, cyclic seam, matching orbs, world paths and stop opacity verified from GPU pixels"
+                    );
+                    let mut cluster = frame;
+                    cluster.orb_cluster = [1.0, 4.0, 0.0, 0.0];
+                    cluster.orb_poses = [
+                        [-0.55, 0.2, 0.0, 0.55],
+                        [0.55, 0.2, 0.0, 0.55],
+                        [0.0, -0.65, 0.1, 0.5],
+                        [0.0; 4],
+                        [0.0; 4],
+                    ];
+                    cluster.orb_previous = cluster.orb_poses;
+                    cluster.orb_field = [1.0, 0.05, 0.65, 12.0];
+                    cluster.orb_barrier = [1.4, 1.5, 1.0, 1.2];
+                    cluster.orb_corona = [0.25, 0.18, 0.0, 2.0];
+                    cluster.flock[3] = 3.2;
+                    cluster.look[0] = 0.9;
+                    cluster.particle_light[0] = 0.65;
+                    cluster.clock[0] = 0.0;
+                    let first = checksum(&render(cluster));
+                    cluster.orb_poses[0][0] -= 0.4;
+                    assert_ne!(
+                        first,
+                        checksum(&render(cluster)),
+                        "cluster positions must reach all render passes"
+                    );
+                    let moved = checksum(&render(cluster));
+                    cluster.orb_poses[0][3] *= 1.4;
+                    assert_ne!(
+                        moved,
+                        checksum(&render(cluster)),
+                        "physics radii must drive the visible orbs"
+                    );
+                    cluster.clock[0] = 1.0 / 60.0;
+                    let start = std::time::Instant::now();
+                    let mut pixels = Vec::new();
+                    for tick in 0..120 {
+                        cluster.orb_previous = cluster.orb_poses;
+                        cluster.clock[1] = tick as f32 / 60.0;
+                        for (i, pose) in cluster.orb_poses.iter_mut().enumerate().take(3) {
+                            pose[3] = 0.55 + (cluster.clock[1] * 3.0 + i as f32).sin() * 0.12;
+                        }
+                        pixels = render(cluster);
+                    }
+                    eprintln!(
+                        "Magnosphere cluster, 32,768 particles at 1280×720: {:.2} ms/frame (submission + GPU + image readback, synchronized)",
+                        start.elapsed().as_secs_f64() * 1000.0 / 120.0
+                    );
+                    assert!(
+                        pixels
+                            .as_chunks::<4>()
+                            .0
+                            .iter()
+                            .filter(|p| p[0].max(p[1]).max(p[2]) > 30)
+                            .count()
+                            > 1000
+                    );
+                    cluster.particle_physics = [1.0, 6.0, 0.25, 0.0];
+                    cluster.field_contact = [2.0, 0.9, 0.6, 0.0];
+                    cluster.flock[3] = 4.5;
+                    let start = std::time::Instant::now();
+                    for tick in 0..120 {
+                        cluster.orb_previous = cluster.orb_poses;
+                        cluster.clock[1] += 1.0 / 60.0;
+                        for (i, pose) in cluster.orb_poses.iter_mut().enumerate().take(3) {
+                            pose[3] = 0.55 + (tick as f32 * 0.1 + i as f32).sin() * 0.3;
+                        }
+                        pixels = render(cluster);
+                    }
+                    eprintln!(
+                        "Center gravity + hard fields, 32,768 particles at 1280×720: {:.2} ms/frame (submission + GPU + image readback, synchronized)",
+                        start.elapsed().as_secs_f64() * 1000.0 / 120.0
+                    );
+                    assert!(
+                        pixels
+                            .as_chunks::<4>()
+                            .0
+                            .iter()
+                            .filter(|p| p[0].max(p[1]).max(p[2]) > 30)
+                            .count()
+                            > 1000
+                    );
+                    if let Ok(directory) = std::env::var("SYMPHOS_GPU_PREVIEW_DIR") {
+                        std::fs::create_dir_all(&directory).unwrap();
+                        let mut ppm = b"P6\n1280 720\n255\n".to_vec();
+                        for p in pixels.as_chunks::<4>().0 {
+                            ppm.extend_from_slice(&p[..3]);
+                        }
+                        std::fs::write(
+                            std::path::Path::new(&directory).join("magnosphere-cluster.ppm"),
+                            ppm,
+                        )
+                        .unwrap();
+                    }
                     style.orb_style[0] = 0.0;
                     let mut colors = std::collections::HashSet::new();
                     for mode in 0..4 {
@@ -613,6 +798,7 @@ mod tests {
                     gpu.verify_cloud(&device, &queue);
                     eprintln!("Strong flocking forces remain finite and bounded");
                     OrbitalGpu::verify_surface_fields(&device, &queue, &lib, frame);
+                    OrbitalGpu::verify_strict_fields(&device, &queue, &lib, frame);
                     OrbitalGpu::verify_optical_depth(&device, &queue, &lib, frame);
                 }
                 let mut encoder = device.create_command_encoder(&Default::default());

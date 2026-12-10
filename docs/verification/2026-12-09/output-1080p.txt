@@ -1,0 +1,29 @@
+    Blocking waiting for file lock on build directory
+   Compiling symphos v0.1.0 (/Users/riley/dev/symphos)
+   Compiling eframe v0.36.1 (/Users/riley/dev/symphos/vendor/eframe)
+    Finished `test` profile [optimized + debuginfo] target(s) in 51.47s
+     Running unittests src/main.rs (target/debug/deps/symphos-7a3f511a06be6bb8)
+
+running 1 test
+3D Waterfall: median 1.723 ms, p95 2.843 ms, worst 4.064 ms (1080p output + GPU readback)
+Frequency spectrum: median 1.058 ms, p95 1.857 ms, worst 2.976 ms (1080p output + GPU readback)
+Waveform: median 1.586 ms, p95 3.728 ms, worst 3.865 ms (1080p output + GPU readback)
+Spectrogram: median 1.290 ms, p95 2.925 ms, worst 3.649 ms (1080p output + GPU readback)
+Stereometer: median 1.143 ms, p95 1.665 ms, worst 2.718 ms (1080p output + GPU readback)
+Oscilloscope: median 1.897 ms, p95 2.970 ms, worst 4.157 ms (1080p output + GPU readback)
+Veroni: median 2.393 ms, p95 5.092 ms, worst 6.149 ms (1080p output + GPU readback)
+Strata: median 2.793 ms, p95 4.012 ms, worst 4.723 ms (1080p output + GPU readback)
+Flux: median 4.963 ms, p95 18.006 ms, worst 33.338 ms (1080p output + GPU readback)
+3D Sphere: median 2.368 ms, p95 4.125 ms, worst 4.610 ms (1080p output + GPU readback)
+3D Cylinder: median 3.463 ms, p95 8.482 ms, worst 13.924 ms (1080p output + GPU readback)
+3D Rings: median 2.472 ms, p95 10.146 ms, worst 16.915 ms (1080p output + GPU readback)
+Lotus Flower: median 3.372 ms, p95 4.815 ms, worst 5.750 ms (1080p output + GPU readback)
+Magnosphere: median 3.158 ms, p95 4.511 ms, worst 5.239 ms (1080p output + GPU readback)
+MilkDrop: median 3.049 ms, p95 5.074 ms, worst 5.183 ms (1080p output + GPU readback)
+Cymatics: median 2.163 ms, p95 3.688 ms, worst 4.417 ms (1080p output + GPU readback)
+Particle Waves: median 2.169 ms, p95 6.689 ms, worst 14.912 ms (1080p output + GPU readback)
+Spectral Bloom: median 4.156 ms, p95 12.301 ms, worst 13.402 ms (1080p output + GPU readback)
+Filament: median 7.359 ms, p95 22.641 ms, worst 23.810 ms (1080p output + GPU readback)
+test recording::render::tests::benchmark_all_output_paths_at_120_fps ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 636 filtered out; finished in 16.58s

@@ -1,0 +1,126 @@
+{
+  "schema_version": 1,
+  "host_api": 1,
+  "id": "io.symphos.studio",
+  "name": "Studio Collection",
+  "version": "0.1.0",
+  "author": "Symphos",
+  "license": "MIT",
+  "collection": "collection",
+  "access": "free",
+  "runtime": "bundled_native",
+  "visualizers": [
+    {
+      "id": "io.symphos.studio.waterfall",
+      "name": "3D Waterfall",
+      "summary": "3D frequency history",
+      "category": "three_dimensional",
+      "settings_version": 1,
+      "entrypoint": "Waterfall"
+    },
+    {
+      "id": "io.symphos.studio.sphere",
+      "name": "3D Sphere",
+      "summary": "Spherical frequency history",
+      "category": "three_dimensional",
+      "settings_version": 1,
+      "entrypoint": "Sphere"
+    },
+    {
+      "id": "io.symphos.studio.cylinder",
+      "name": "3D Cylinder",
+      "summary": "Cylindrical frequency history",
+      "category": "three_dimensional",
+      "settings_version": 1,
+      "entrypoint": "Cylinder"
+    },
+    {
+      "id": "io.symphos.studio.rings",
+      "name": "3D Rings",
+      "summary": "Orbital waveform rings",
+      "category": "three_dimensional",
+      "settings_version": 1,
+      "entrypoint": "Rings"
+    },
+    {
+      "id": "io.symphos.studio.lotus-flower",
+      "name": "Lotus Flower",
+      "summary": "Spectrum-driven petal layers",
+      "category": "three_dimensional",
+      "settings_version": 1,
+      "entrypoint": "Resonance"
+    },
+    {
+      "id": "io.symphos.studio.filament",
+      "name": "Filament",
+      "summary": "Woven 3D thread sculptures",
+      "category": "three_dimensional",
+      "settings_version": 1,
+      "entrypoint": "Filament"
+    },
+    {
+      "id": "io.symphos.studio.strata",
+      "name": "Strata",
+      "summary": "Audio-reactive layered sculpture",
+      "category": "three_dimensional",
+      "settings_version": 1,
+      "entrypoint": "Strata"
+    },
+    {
+      "id": "io.symphos.studio.flux",
+      "name": "Flux",
+      "summary": "3D particle currents",
+      "category": "particles",
+      "settings_version": 1,
+      "entrypoint": "Flux"
+    },
+    {
+      "id": "io.symphos.studio.magnosphere",
+      "name": "Magnosphere",
+      "summary": "Elastic orbs and particle fields",
+      "category": "particles",
+      "settings_version": 1,
+      "entrypoint": "Orbital"
+    },
+    {
+      "id": "io.symphos.studio.particle-waves",
+      "name": "Particle Waves",
+      "summary": "Layered spectral particle ribbons",
+      "category": "particles",
+      "settings_version": 1,
+      "entrypoint": "ParticleWaves"
+    },
+    {
+      "id": "io.symphos.studio.spectral-bloom",
+      "name": "Spectral Bloom",
+      "summary": "Sculptural spectrum, strands and feedback",
+      "category": "particles",
+      "settings_version": 1,
+      "entrypoint": "SpectralBloom"
+    },
+    {
+      "id": "io.symphos.studio.veroni",
+      "name": "Veroni",
+      "summary": "Audio-reactive cellular flow",
+      "category": "surfaces",
+      "settings_version": 1,
+      "entrypoint": "Veroni"
+    },
+    {
+      "id": "io.symphos.studio.cymatics",
+      "name": "Cymatics",
+      "summary": "Audio-driven vibrating plates",
+      "category": "surfaces",
+      "settings_version": 1,
+      "entrypoint": "Cymatics"
+    },
+    {
+      "id": "io.symphos.studio.milkdrop",
+      "name": "MilkDrop",
+      "summary": "MilkDrop-compatible presets",
+      "category": "shaders",
+      "settings_version": 1,
+      "entrypoint": "Milkdrop"
+    }
+  ]
+}

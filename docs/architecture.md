@@ -1,5 +1,11 @@
 # Architecture
 
+The [visualizer package boundary](visualizer-packages.md) describes the current
+core/studio/season catalog, extracted numeric SDK contract and remaining runtime
+and persistence coupling. New visualizer contributors should start with
+[the authoring guide](visualizer-authoring.md). Undertow and Filament now use registered pane instances. Core mode can install
+a first-party season locally. Its renderer implementations ship in the host.
+
 ## Runtime lanes
 
 1. **Capture lane** (PipeWire on Linux, Core Audio taps on macOS) negotiates float audio and copies interleaved
@@ -115,7 +121,7 @@ pinned above the tabs while only the parameter body scrolls. Flat visualizers
 omit Camera. Existing section IDs remain readable and map onto these categories;
 parameter keys and the audio-processing inspector in Signals are unchanged.
 Geometry includes structure, population and simulation/flow; Appearance includes
-materials, particle rendering, color, light and feedback. Orbital's particle and
+materials, particle rendering, color, light and feedback. Magnosphere's particle and
 orb groups retain explicit prefixes. No extra visualizer tabs are needed.
 
 Scene backgrounds are saved once in `SceneState`/`Session`, with a runtime copy
@@ -464,3 +470,41 @@ state. Normal app data uses the platform configuration directory; live reload
 data remains under `target/dev`. Session version 2 migrates the earlier four-pane
 development checkpoint. See [workspace layouts and presets](workspace-layouts.md)
 for the user-facing behavior and file locations.
+
+### Magnosphere orb dynamics
+
+Magnosphere retains the internal `Orbital` kind/settings ID but replaces its
+starting behavior with a gravity cluster. `modules/orbital/dynamics.rs` advances
+at most five spring-bound bodies at fixed 240 Hz substeps. Eight bounded contact
+iterations separate their size-dependent collision spheres and exchange normal
+momentum with adjustable restitution. Damping dissipates energy; rising audio
+adds a bounded impulse. Log-frequency territories drive independent, attack/release
+smoothed radii, and expanding spheres push neighboring bodies. Runtime positions,
+velocities, envelopes and impact history are not saved.
+
+The host uploads current/previous orb poses, radii and velocities in the shared
+GPU frame ABI. Particle simulation, surface sweeps, sphere rendering, paths,
+lensing and corona passes consume the same poses. Orbital flow recycles a bounded
+GPU cloud at moving surfaces; audio and impact envelopes add outward force.
+New panes use a separate Center gravity particle model: spring attraction to the
+origin and independent damping replace flocking, tangential circulation and surface
+emission. The fixed particle population is seeded outside the field union once and
+returns toward the middle. Center gravity has no age-based recycling; particles
+retain their state until an explicit simulation reset or population rebuild.
+Hard fields exclude orb radius + clearance + reach, reflect velocity relative to
+moving/growing surfaces, and expose restitution and an extra expansion impulse.
+Swept growing-sphere tests plus eight projection passes and a conservative escape
+handle fast crossings and overlapping shells. Paused field edits project positions
+without advancing velocity or age. Older serialized scenes retain their original
+motion and solid/soft field modes. Particle state remains on the GPU with no
+interactive readback. Geometric orbit
+retains analytic placement as an explicit mode. Surface fields start enabled;
+reference grid, axes and navigator start off. Pause holds both orb dynamics and
+particles; camera navigation is independent. Source changes clear response history.
+
+Magnosphere particle palettes use the shared `Palette`/`Gradient` editor, saved
+color library and initial-palette preference. An optional serialized `palette`
+keeps old authored shader colors until the user edits the palette; new panes
+start with a shared palette. Eight sRGB/alpha stops plus count/cyclic metadata
+are sampled consistently by particle heads, world-space paths and orb optics in
+Match particles mode. The independent orb material/color controls are unchanged.

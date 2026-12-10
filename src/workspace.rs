@@ -374,6 +374,11 @@ pub fn valid_settings(value: &impl Serialize) -> bool {
                         _ => true,
                     }
             }),
+            // External record payloads have their own versioned schema. They are
+            // inert until a compatible installed package explicitly reads them.
+            serde_json::Value::Object(map) if name == "external" && map.contains_key("records") => {
+                true
+            }
             serde_json::Value::Object(map) => map.iter().all(|(name, value)| bounded(value, name)),
             serde_json::Value::Array(values) => values.iter().all(|value| bounded(value, name)),
             _ => true,
@@ -386,7 +391,8 @@ fn valid_pane(pane: &PaneState) -> bool {
     if pane.instance_id.is_empty() || pane.instance_id.len() > 120 {
         return false;
     }
-    pane.audio_input.valid()
+    pane.external.valid(pane.kind)
+        && pane.audio_input.valid()
         && pane.milkdrop_presets.len() <= crate::milkdrop::preset::MAX_PRESETS
         && pane.milkdrop_presets.iter().all(|p| p.validate().is_ok())
         && pane.settings.len() == ModuleKind::ALL.len()
@@ -455,7 +461,7 @@ pub fn default_signals_height() -> f32 {
     390.0
 }
 pub fn default_macros_height() -> f32 {
-    236.0
+    320.0
 }
 fn default_demo() -> bool {
     true
@@ -684,7 +690,7 @@ pub fn factory_presets() -> Vec<Preset> {
         view("flux", "Flux currents", Tile::Pane(0), &[ModuleKind::Flux]),
         view(
             "orbital",
-            "Orbital flocking",
+            "Magnosphere gravity cluster",
             Tile::Pane(0),
             &[ModuleKind::Orbital],
         ),
@@ -967,6 +973,7 @@ impl Session {
                     && current.ids().iter().zip(panes).all(|(id, saved)| {
                         let current = &self.panes[*id];
                         current.kind == saved.kind
+                            && current.external == saved.external
                             && current.sections == saved.sections
                             && current.settings == saved.settings
                     })
@@ -1141,6 +1148,9 @@ mod tests {
                     && entry.get("ParticleWaves").is_none()
                     && entry.get("SpectralBloom").is_none()
                     && entry.get("Filament").is_none()
+                    && entry.get("Cathedral").is_none()
+                    && entry.get("Asterion").is_none()
+                    && entry.get("Undertow").is_none()
             });
         }
         let decoded = Session::decode(&serde_json::to_vec(&legacy).unwrap()).unwrap();
@@ -1181,6 +1191,9 @@ mod tests {
                     && entry.get("ParticleWaves").is_none()
                     && entry.get("SpectralBloom").is_none()
                     && entry.get("Filament").is_none()
+                    && entry.get("Cathedral").is_none()
+                    && entry.get("Asterion").is_none()
+                    && entry.get("Undertow").is_none()
             });
         }
         let decoded = Session::decode(&serde_json::to_vec(&legacy).unwrap()).unwrap();
@@ -1215,6 +1228,9 @@ mod tests {
                     && entry.get("ParticleWaves").is_none()
                     && entry.get("SpectralBloom").is_none()
                     && entry.get("Filament").is_none()
+                    && entry.get("Cathedral").is_none()
+                    && entry.get("Asterion").is_none()
+                    && entry.get("Undertow").is_none()
             });
         }
         let decoded = Session::decode(&serde_json::to_vec(&legacy).unwrap()).unwrap();
@@ -1242,6 +1258,9 @@ mod tests {
                     && s.get("ParticleWaves").is_none()
                     && s.get("SpectralBloom").is_none()
                     && s.get("Filament").is_none()
+                    && s.get("Cathedral").is_none()
+                    && s.get("Asterion").is_none()
+                    && s.get("Undertow").is_none()
             });
             pane["macros"]["banks"].as_array_mut().unwrap().truncate(9);
             pane["macros"]["banks"][8][0]["depth"] = serde_json::json!(-0.75);
@@ -1282,6 +1301,9 @@ mod tests {
                     && s.get("ParticleWaves").is_none()
                     && s.get("SpectralBloom").is_none()
                     && s.get("Filament").is_none()
+                    && s.get("Cathedral").is_none()
+                    && s.get("Asterion").is_none()
+                    && s.get("Undertow").is_none()
             });
             for settings in pane["settings"].as_array_mut().unwrap() {
                 if let Some(sphere) = settings.get_mut("Sphere") {
@@ -1322,6 +1344,9 @@ mod tests {
                     && s.get("ParticleWaves").is_none()
                     && s.get("SpectralBloom").is_none()
                     && s.get("Filament").is_none()
+                    && s.get("Cathedral").is_none()
+                    && s.get("Asterion").is_none()
+                    && s.get("Undertow").is_none()
             });
             pane["macros"]["banks"].as_array_mut().unwrap().truncate(12);
             pane["macros"]["banks"][11][0]["depth"] = 0.6.into();
@@ -1364,6 +1389,9 @@ mod tests {
                     && s.get("ParticleWaves").is_none()
                     && s.get("SpectralBloom").is_none()
                     && s.get("Filament").is_none()
+                    && s.get("Cathedral").is_none()
+                    && s.get("Asterion").is_none()
+                    && s.get("Undertow").is_none()
             });
             pane["macros"]["banks"].as_array_mut().unwrap().truncate(11);
             pane["macros"]["banks"][10][0]["depth"] = 0.7.into();

@@ -590,10 +590,14 @@ impl Modulator {
                     self.inputs[r.target as usize] = self.inputs[r.target as usize]
                         .max(sample.input * r.amount.abs() * settings.amount);
                     if r.target.layered() {
-                        for i in 0..layers.min(MAX_LAYERS) {
+                        for (i, output) in self.layers
+                            [r.target as usize - Target::LayerBend as usize]
+                            .iter_mut()
+                            .enumerate()
+                            .take(layers.min(MAX_LAYERS))
+                        {
                             if r.layer == 0 || r.layer == i + 1 {
-                                self.layers[r.target as usize - Target::LayerBend as usize][i] +=
-                                    value;
+                                *output += value;
                             }
                         }
                     } else {

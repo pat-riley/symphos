@@ -78,18 +78,34 @@ impl Library {
             RichText::new("Your scenes, ready to perform.").color(page.visuals().weak_text_color()),
         );
         page.add_space(18.0);
-        page.horizontal(|ui| {
+        page.horizontal_wrapped(|ui| {
             let previous = self.preset_tab;
-            ui.selectable_value(
-                &mut self.preset_tab,
-                false,
-                format!("Project scenes  {}", book.scenes.len()),
-            );
-            ui.selectable_value(
-                &mut self.preset_tab,
-                true,
-                format!("Saved presets  {}", self.presets.entries.len()),
-            );
+            if ui
+                .selectable_label(
+                    !self.factory_tab && !self.preset_tab,
+                    format!("Project scenes  {}", book.scenes.len()),
+                )
+                .clicked()
+            {
+                self.factory_tab = false;
+                self.preset_tab = false;
+            }
+            if ui
+                .selectable_label(
+                    !self.factory_tab && self.preset_tab,
+                    format!("Saved presets  {}", self.presets.entries.len()),
+                )
+                .clicked()
+            {
+                self.factory_tab = false;
+                self.preset_tab = true;
+            }
+            if ui
+                .selectable_label(self.factory_tab, "Scene packs")
+                .clicked()
+            {
+                self.factory_tab = true;
+            }
             if previous != self.preset_tab {
                 self.query.clear();
                 selection = if self.preset_tab {
@@ -100,6 +116,9 @@ impl Library {
                 } else {
                     Some(Selection::Scene(book.active_scene))
                 };
+            }
+            if self.factory_tab {
+                return;
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let list = icons::sized_button(
@@ -135,6 +154,12 @@ impl Library {
                 );
             });
         });
+        if self.factory_tab {
+            return super::super::packs::show(
+                &mut page,
+                book.scenes.len() < super::super::MAX_SCENES,
+            );
+        }
         if self.list_view != list_before
             && let Some(path) = &self.view_path
             && let Err(error) = crate::workspace::atomic_write(

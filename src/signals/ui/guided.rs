@@ -1,6 +1,6 @@
 //! Purpose-first controls backed by the same saved detector and insert chain.
 use super::*;
-use crate::signals::guided::Kind;
+use crate::signals::guided::{Feel, Kind};
 
 pub(super) fn type_picker(ui: &mut egui::Ui, d: &mut Definition) {
     let current = d.signal_kind();
@@ -47,9 +47,39 @@ pub(super) fn response_controls(ui: &mut egui::Ui, d: &mut Definition, snapshot:
             .and_then(|m| m.iter().find(|m| m.id == stage.id));
         audio_channel::inspector_group(ui, "Response", |ui| {
             ui.checkbox(&mut stage.enabled, "Detection enabled");
+            if let crate::signals::inserts::Effect::Detect(config) = &mut stage.effect {
+                property_row(ui, "Response feel", |ui| {
+                    let current = Feel::current(config);
+                    crate::dropdown::ComboBox::from_id_salt(("response-feel",d.id))
+                        .selected_text(current.map_or("Custom",Feel::label)).show_ui(ui,|ui| {
+                            for feel in Feel::ALL {if ui.selectable_label(current==Some(feel),feel.label()).clicked() {feel.apply(config);}}
+                        }).response.help_text("Snappy follows short attacks; Balanced gives gentle motion; Swell builds and fades slowly. Changes only detector envelope timing. Final smoothing and Advanced processors still apply.");
+                });
+            }
             super::inserts::effect_controls(ui, &mut stage.effect, monitor);
+            super::inserts::number(
+                ui,
+                "Final smoothing",
+                &mut d.smoothing_ms,
+                0.0..=5000.0,
+                " ms",
+            );
         });
     }
+}
+
+fn preview_bounds(
+    kind: OutputKind,
+    output: Option<&history::History>,
+    detected: Option<&history::History>,
+) -> (f32, f32) {
+    let mut high = 1.0_f32;
+    let mut signed = kind == OutputKind::Bipolar;
+    for [_, value] in output.into_iter().chain(detected).flat_map(|h| h.points()) {
+        high = high.max(value.abs());
+        signed |= value < 0.0;
+    }
+    (if signed { -high } else { 0.0 }, high)
 }
 
 impl Panel {
@@ -98,15 +128,11 @@ impl Panel {
             ui.painter()
                 .rect_filled(rect, 4.0, ui.visuals().extreme_bg_color);
             let plot = rect.shrink(7.0);
-            let signed = d.kind() == OutputKind::Bipolar;
-            let high = self
-                .history
-                .get(&d.id)
-                .into_iter()
-                .flat_map(|h| h.points())
-                .map(|p| p[1].abs())
-                .fold(1.0_f32, f32::max);
-            let low = if signed { -high } else { 0.0 };
+            let (low, high) = preview_bounds(
+                d.kind(),
+                self.history.get(&d.id),
+                self.raw_history.get(&d.id),
+            );
             for level in [0.0, 0.5, 1.0] {
                 ui.painter().hline(
                     plot.x_range(),
@@ -139,9 +165,14 @@ impl Panel {
                 }
             }
             ui.horizontal_wrapped(|ui| {
-                ui.weak("Detected");
+                ui.weak(format!("Detected {:.0}%", output.raw * 100.0));
                 ui.colored_label(color, format!("Output {:.0}%", output.value * 100.0));
                 ui.weak(output.status.label());
+                if output.event.id > 0
+                    && (0.0..=0.12).contains(&(self.snapshot.time - output.event.time))
+                {
+                    ui.colored_label(color, "● Hit");
+                }
             });
             if let Some(stage) = d
                 .detection_index()
@@ -223,6 +254,56 @@ mod tests {
             );
         }
         render(panel, ctx, id, vec![])
+    }
+    #[test]
+    fn shared_plot_preserves_negative_detection_and_both_trace_peaks() {
+        let mut detected = history::History::default();
+        detected.push(0.0, -1.5);
+        let mut output = history::History::default();
+        output.push(0.0, 0.2);
+        assert_eq!(
+            preview_bounds(OutputKind::Unipolar, Some(&output), Some(&detected)),
+            (-1.5, 1.5)
+        );
+        output.push(1.0, 2.0);
+        assert_eq!(
+            preview_bounds(OutputKind::Unipolar, Some(&output), Some(&detected)),
+            (-2.0, 2.0)
+        );
+    }
+    #[test]
+    fn response_shortcut_ui_changes_only_the_selected_envelope() {
+        let ctx = egui::Context::default();
+        for theme in [egui::Theme::Dark, egui::Theme::Light] {
+            ctx.style_mut_of(theme, |s| s.animation_time = 0.0);
+        }
+        let mut panel = Panel::default();
+        panel.act(StripAction::AddGuided(Kind::Hits, 0));
+        let id = panel.selected.unwrap();
+        panel.bank.channels[0]
+            .inserts
+            .as_mut()
+            .unwrap()
+            .add(Input::System, 1, Effect::Invert);
+        let before = panel.bank.clone();
+        render(&mut panel, &ctx, id, vec![]);
+        let out = render(&mut panel, &ctx, id, vec![]);
+        for label in ["Response feel", "Final smoothing", "Decay", "Sustain"] {
+            position(&out, label);
+        }
+        let out = click(&mut panel, &ctx, id, position(&out, "Custom"));
+        click(&mut panel, &ctx, id, position(&out, "Snappy"));
+        let mut expected = before;
+        let Effect::Detect(config) =
+            &mut expected.channels[0].inserts.as_mut().unwrap().stages[0].effect
+        else {
+            panic!()
+        };
+        Feel::Snappy.apply(config);
+        assert_eq!(
+            panel.bank, expected,
+            "shortcut preserves IDs, downstream processors, calibration and routing"
+        );
     }
     #[test]
     fn guided_inspector_keeps_custom_processing_hidden_and_lossless_until_opened() {

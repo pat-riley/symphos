@@ -1,13 +1,18 @@
-## What changed
+## Behavior
 
-Describe the user-visible behavior and why it was needed.
+Describe the problem and the resulting user-visible change. Link the issue and
+include screenshots or a short recording for meaningful UI changes.
 
 ## Verification
 
-- [ ] `cargo fmt --all -- --check`
-- [ ] `cargo clippy --all-targets -- -D warnings`
-- [ ] `cargo test --all-targets`
-- [ ] Tested in a graphical PipeWire session when relevant
+- [ ] Formatting and Clippy pass for normal and development builds
+- [ ] Relevant Rust and Python tests pass (`CONTRIBUTING.md`)
+- [ ] Creative documents/presets retain their behavior, or migration is documented
+- [ ] Native GPU/audio checks run when relevant; hardware and limitations listed
+- [ ] Rendering changes tested at small/large windows and output resolution
+- [ ] Hot-path performance evidence includes frame-time tails and capture drops
 
-Include performance measurements for changes to audio, analysis, or rendering
-hot paths.
+## Limits / release impact
+
+State untested hardware, manual release gates, dependency/license changes, and
+any remaining risks. Distinguish automated checks from observed native behavior.

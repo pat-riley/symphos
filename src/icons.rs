@@ -11,6 +11,9 @@ pub enum Icon {
     Cylinder,
     Rings,
     Resonance,
+    Cathedral,
+    Asterion,
+    Undertow,
     Spectrogram,
     Oscilloscope,
     Veroni,
@@ -231,6 +234,44 @@ pub fn paint(ui: &egui::Ui, rect: Rect, icon: Icon, color: Color32) {
                 (14.0, 10.0),
                 (18.0, 14.0),
             ]);
+        }
+        Icon::Cathedral => {
+            for radius in [8.0, 5.0] {
+                let mut points = vec![p(10.0 - radius, 18.0), p(10.0 - radius, 10.0)];
+                points.extend((0..=24).map(|i| {
+                    let a = std::f32::consts::PI + i as f32 * std::f32::consts::PI / 24.0;
+                    p(10.0 + radius * a.cos(), 10.0 + radius * a.sin())
+                }));
+                points.push(p(10.0 + radius, 18.0));
+                painter.add(egui::Shape::line(points, stroke));
+            }
+            line(&[(1.0, 18.0), (19.0, 18.0)]);
+        }
+        Icon::Asterion => {
+            for i in 0..6 {
+                let a = i as f32 * std::f32::consts::TAU / 6.0;
+                let x = 10.0 + a.cos() * 5.0;
+                let y = 10.0 + a.sin() * 5.0;
+                line(&[(10.0, 10.0), (10.0 + a.cos() * 9.0, 10.0 + a.sin() * 9.0)]);
+                for delta in [-0.65, 0.65] {
+                    line(&[
+                        (x, y),
+                        (x + (a + delta).cos() * 3.5, y + (a + delta).sin() * 3.5),
+                    ]);
+                }
+            }
+            painter.circle_filled(p(10.0, 10.0), rect.width() * 0.075, color);
+        }
+        Icon::Undertow => {
+            let points = (0..=80)
+                .map(|i| {
+                    let t = i as f32 / 80.0;
+                    let a = t * std::f32::consts::TAU * 1.8;
+                    let r = 1.0 + t * 8.0;
+                    p(10.0 + r * a.cos(), 10.0 + r * a.sin() * 0.8)
+                })
+                .collect();
+            painter.add(egui::Shape::line(points, stroke));
         }
         Icon::Resonance => {
             for radius in [4.5, 6.5, 9.0] {

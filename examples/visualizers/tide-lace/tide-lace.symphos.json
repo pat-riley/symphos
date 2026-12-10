@@ -1,0 +1,294 @@
+{
+  "format": "symphos-project",
+  "version": 3,
+  "scenes": [
+    {
+      "id": 1,
+      "name": "Tide Lace",
+      "background": {
+        "mode": "Color",
+        "start": [
+          2,
+          9,
+          15
+        ],
+        "end": [
+          3,
+          6,
+          18
+        ],
+        "alpha": [
+          255,
+          255
+        ],
+        "angle": 90.0
+      },
+      "macros": {
+        "open": true,
+        "snapshots": {
+          "position": 0.4,
+          "looks": [
+            {
+              "values": [
+                {
+                  "target": {
+                    "pane": "pane-tide-lace",
+                    "visualizer_id": "org.example.tide-lace"
+                  },
+                  "parameter": {
+                    "field": "fold",
+                    "label": "Outer fold",
+                    "min": 0.0,
+                    "max": 1.0,
+                    "safe_min": 0.0,
+                    "safe_max": 1.0,
+                    "default": 0.2,
+                    "integer": false,
+                    "logarithmic": false,
+                    "scale": 1.0
+                  },
+                  "value": 0.12
+                }
+              ]
+            },
+            {
+              "values": [
+                {
+                  "target": {
+                    "pane": "pane-tide-lace",
+                    "visualizer_id": "org.example.tide-lace"
+                  },
+                  "parameter": {
+                    "field": "fold",
+                    "label": "Outer fold",
+                    "min": 0.0,
+                    "max": 1.0,
+                    "safe_min": 0.0,
+                    "safe_max": 1.0,
+                    "default": 0.2,
+                    "integer": false,
+                    "logarithmic": false,
+                    "scale": 1.0
+                  },
+                  "value": 0.92
+                }
+              ]
+            }
+          ]
+        },
+        "slots": [
+          {
+            "name": "Swell",
+            "target": {
+              "pane": "pane-tide-lace",
+              "visualizer_id": "org.example.tide-lace"
+            },
+            "parameter": {
+              "field": "fold",
+              "label": "Outer fold",
+              "min": 0.0,
+              "max": 1.0,
+              "safe_min": 0.0,
+              "safe_max": 1.0,
+              "default": 0.2,
+              "integer": false,
+              "logarithmic": false,
+              "scale": 1.0
+            },
+            "signal": 1,
+            "depth": 0.47
+          },
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {}
+        ],
+        "midi": [
+          {
+            "target": {
+              "pane": "pane-tide-lace",
+              "visualizer_id": "org.example.tide-lace"
+            },
+            "parameter": {
+              "field": "fold",
+              "label": "Outer fold",
+              "min": 0.0,
+              "max": 1.0,
+              "safe_min": 0.0,
+              "safe_max": 1.0,
+              "default": 0.2,
+              "integer": false,
+              "logarithmic": false,
+              "scale": 1.0
+            },
+            "input": {}
+          }
+        ]
+      },
+      "signals": {
+        "audio_inputs": [],
+        "slots": [],
+        "channels": [
+          {
+            "inserts": null,
+            "audio_input": "Main",
+            "id": 1,
+            "name": "LFO",
+            "input": "Lfo",
+            "method": "Lfo",
+            "enabled": true,
+            "solo": false,
+            "influence": 1.0,
+            "adaptive": false,
+            "normalization": {
+              "enabled": false,
+              "low": 0.0,
+              "high": 1.0
+            },
+            "smoothing_ms": 0.0,
+            "shaping": {
+              "enabled": false,
+              "exponent": 1.0,
+              "dead_zone": 0.0,
+              "steps": 0,
+              "invert": false
+            },
+            "response": {
+              "signal": null,
+              "invert": false,
+              "id": 1,
+              "enabled": true,
+              "source": "Band",
+              "target": "Expansion",
+              "low": 20.0,
+              "high": 250.0,
+              "response": "Follow",
+              "amount": 1.0,
+              "floor_db": -66.0,
+              "gain_db": 0.0,
+              "curve": 2.0,
+              "threshold": 0.25,
+              "hold_ms": 120.0,
+              "envelope": {
+                "attack": 40.0,
+                "decay": 180.0,
+                "sustain": 0.65,
+                "release": 600.0
+              },
+              "output_min": 0.0,
+              "output_max": 1.0,
+              "layer": 0
+            },
+            "lfo": {
+              "waveform": "Sine",
+              "rate": 0.25,
+              "phase": 0.0,
+              "depth": 1.0,
+              "bipolar": true
+            },
+            "midi": {
+              "port": null,
+              "channel": null,
+              "message": "ControlChange",
+              "number": 1
+            },
+            "color": null
+          }
+        ],
+        "next_id": 2
+      },
+      "panes": [
+        {
+          "audio_input": "Main",
+          "macros": {
+            "open": true,
+            "banks": {
+              "org.example.tide-lace": [
+                {
+                  "name": "Swell",
+                  "target": {
+                    "pane": "pane-tide-lace",
+                    "visualizer_id": "org.example.tide-lace"
+                  },
+                  "parameter": {
+                    "field": "fold",
+                    "label": "Outer fold",
+                    "min": 0.0,
+                    "max": 1.0,
+                    "safe_min": 0.0,
+                    "safe_max": 1.0,
+                    "default": 0.2,
+                    "integer": false,
+                    "logarithmic": false,
+                    "scale": 1.0
+                  },
+                  "signal": 1,
+                  "depth": 0.47
+                },
+                {},
+                {},
+                {},
+                {},
+                {},
+                {},
+                {},
+                {},
+                {},
+                {},
+                {}
+              ]
+            }
+          },
+          "instance_id": "pane-tide-lace",
+          "sections": {
+            "org.example.tide-lace": 2
+          },
+          "orbital_inspector_version": 1,
+          "milkdrop_presets": [],
+          "settings": [
+            {
+              "visualizer_id": "org.example.tide-lace",
+              "settings_version": 1,
+              "settings": {
+                "fold": 0.68,
+                "drift": 0.42,
+                "paper": {
+                  "asset": "linen",
+                  "seed": 9081725
+                }
+              },
+              "author_metadata": {
+                "palette": "tidal glass"
+              }
+            }
+          ],
+          "visualizer_id": "org.example.tide-lace"
+        }
+      ],
+      "layout": {
+        "Pane": 0
+      },
+      "selected_pane": 0,
+      "analysis": {
+        "fft_size": 4096,
+        "window": "Hann",
+        "channel_mode": "StereoMix",
+        "smoothing": 0.72,
+        "gain_db": 0.0,
+        "min_frequency": 20.0,
+        "max_frequency": 20000.0,
+        "decay_db_per_second": 36.0,
+        "analysis_fps": 60
+      }
+    }
+  ],
+  "active_scene": 1,
+  "next_scene_id": 2
+}

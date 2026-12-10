@@ -1,0 +1,54 @@
+{
+  "schema_version": 1,
+  "host_api": 1,
+  "id": "io.symphos.core",
+  "name": "Core Sound Suite",
+  "version": "0.1.0",
+  "author": "Symphos",
+  "license": "MIT",
+  "collection": "core",
+  "access": "free",
+  "runtime": "bundled_native",
+  "visualizers": [
+    {
+      "id": "io.symphos.core.spectrum",
+      "name": "Frequency spectrum",
+      "summary": "Frequency levels",
+      "category": "primitives",
+      "settings_version": 1,
+      "entrypoint": "Spectrum"
+    },
+    {
+      "id": "io.symphos.core.waveform",
+      "name": "Waveform",
+      "summary": "Audio over time",
+      "category": "primitives",
+      "settings_version": 1,
+      "entrypoint": "Waveform"
+    },
+    {
+      "id": "io.symphos.core.spectrogram",
+      "name": "Spectrogram",
+      "summary": "Frequency over time",
+      "category": "primitives",
+      "settings_version": 1,
+      "entrypoint": "Spectrogram"
+    },
+    {
+      "id": "io.symphos.core.stereometer",
+      "name": "Stereometer",
+      "summary": "Stereo image & phase",
+      "category": "primitives",
+      "settings_version": 1,
+      "entrypoint": "Stereometer"
+    },
+    {
+      "id": "io.symphos.core.oscilloscope",
+      "name": "Oscilloscope",
+      "summary": "Signal shape & cycle",
+      "category": "primitives",
+      "settings_version": 1,
+      "entrypoint": "Oscilloscope"
+    }
+  ]
+}

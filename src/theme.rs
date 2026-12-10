@@ -194,6 +194,7 @@ impl ThemeChoice {
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct AppearancePreferences {
+    pub keep_awake: bool,
     pub show_panel_gaps: bool,
     pub pane_headers_on_hover: bool,
     pub theme: ThemeChoice,
@@ -204,6 +205,7 @@ pub struct AppearancePreferences {
 impl Default for AppearancePreferences {
     fn default() -> Self {
         Self {
+            keep_awake: false,
             theme: ThemeChoice::default(),
             show_panel_gaps: true,
             pane_headers_on_hover: true,
@@ -464,5 +466,22 @@ mod tests {
     #[test]
     fn formats_theme_slug_for_display() {
         assert_eq!(display_theme_name("tokyo-night"), "Tokyo Night");
+    }
+}
+
+#[cfg(test)]
+mod keep_awake_tests {
+    use super::*;
+    #[test]
+    fn awake_preference_is_opt_in_and_roundtrips() {
+        let old: AppearancePreferences = serde_json::from_str("{}").unwrap();
+        assert!(!old.keep_awake);
+        let prefs = AppearancePreferences {
+            keep_awake: true,
+            ..old
+        };
+        let restored: AppearancePreferences =
+            serde_json::from_value(serde_json::to_value(prefs).unwrap()).unwrap();
+        assert!(restored.keep_awake);
     }
 }

@@ -12,7 +12,9 @@
     <key>CFBundleVersion</key><string>0.1.0</string>
     <key>LSMinimumSystemVersion</key><string>14.2</string>
     <key>NSHighResolutionCapable</key><true/>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Symphos analyzes audio from the input device you select for local visualizations.</string>
     <key>NSAudioCaptureUsageDescription</key>
-    <string>Symphos visualizes audio playing on your computer. Audio is analyzed locally and is not recorded to a file or uploaded.</string>
+    <string>Symphos visualizes audio playing on your computer. Audio is analyzed locally. Audio is saved to a file only when you start a recording; it is never uploaded.</string>
 </dict>
 </plist>

@@ -1,0 +1,24 @@
+    Blocking waiting for file lock on build directory
+   Compiling symphos v0.1.0 (/Users/riley/dev/symphos)
+    Finished `test` profile [optimized + debuginfo] target(s) in 1m 14s
+     Running unittests src/main.rs (target/debug/deps/symphos-7a3f511a06be6bb8)
+
+running 1 test
+Cathedral form 0: median 1.64, p95 3.07 ms (640×360 + readback)
+Cathedral form 1: median 1.56, p95 3.37 ms (640×360 + readback)
+Cathedral form 2: median 2.04, p95 4.03 ms (640×360 + readback)
+Asterion form 0: median 5.07, p95 6.80 ms (640×360 + readback)
+Asterion form 1: median 2.81, p95 4.53 ms (640×360 + readback)
+Asterion form 2: median 2.48, p95 3.77 ms (640×360 + readback)
+Undertow form 0: median 2.14, p95 5.40 ms (640×360 + readback)
+Undertow form 1: median 1.84, p95 3.44 ms (640×360 + readback)
+Undertow form 2: median 1.30, p95 3.47 ms (640×360 + readback)
+Cymatics form 0: median 2.14, p95 4.06 ms (640×360 + readback)
+Cymatics form 1: median 1.42, p95 3.61 ms (640×360 + readback)
+Cymatics form 2: median 1.47, p95 3.34 ms (640×360 + readback)
+Cymatics form 3: median 2.14, p95 4.98 ms (640×360 + readback)
+Cymatics form 4: median 1.48, p95 2.75 ms (640×360 + readback)
+test recording::render::tests::imagined_worlds_and_cymatics_contact_sheets ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 641 filtered out; finished in 20.59s
+

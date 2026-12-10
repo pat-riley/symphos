@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 mod fingerprint;
 pub mod library;
 mod names;
+pub mod packs;
 pub(crate) use names::suggest_from as suggest_preset_name;
 
 pub const MAX_SCENES: usize = 64;

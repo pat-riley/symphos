@@ -1,0 +1,13 @@
+    Finished `test` profile [optimized + debuginfo] target(s) in 0.28s
+     Running unittests src/main.rs (target/debug/deps/symphos-7a3f511a06be6bb8)
+
+running 1 test
+Solar Drift · 640×360 output/readback: median 2.89 ms, p95 4.96 ms, worst 5.33 ms
+Ion Garden · 640×360 output/readback: median 2.98 ms, p95 4.97 ms, worst 5.25 ms
+Copper Weave · 640×360 output/readback: median 7.41 ms, p95 8.89 ms, worst 9.30 ms
+Centripetal Silk · 640×360 output/readback: median 12.97 ms, p95 14.81 ms, worst 16.87 ms
+Pearl Tide · 640×360 output/readback: median 2.11 ms, p95 3.28 ms, worst 4.10 ms
+Midnight Bloom · 640×360 output/readback: median 2.04 ms, p95 4.93 ms, worst 5.27 ms
+test recording::render::tests::factory_scene_output_previews ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 633 filtered out; finished in 12.99s

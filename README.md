@@ -4,6 +4,11 @@
 
 # Symphos
 
+Visualizer creators: see the [authoring guide](docs/visualizer-authoring.md) and
+[core/season package architecture](docs/visualizer-packages.md). The app uses
+package-backed catalog metadata and an extracted parameter SDK; independent
+third-party installation and a marketplace remain staged architecture work.
+
 Symphos is a native, GPU-rendered audio analyzer and visualizer, developed for Omarchy
 and now available as a local macOS developer build. On Linux it captures microphones
 and system output through PipeWire; on macOS it captures system playback through
@@ -16,7 +21,24 @@ visualizers, editable audio mappings, and performance controls. Named musical
 signal sources feed visual parameters, and projects organize complete setups into
 scenes for quick recall of signals and visuals together.
 
+For contributor setup and verification, see [CONTRIBUTING.md](CONTRIBUTING.md).
+Public downloads must pass the [release process](docs/releasing.md); a local
+macOS developer bundle is not a notarized public release.
+
 ## Current features
+
+- [Dedicated Output Window](docs/output-performance.md): a clean, pinned visualizer
+  on a separate native window, independent canvas resolution/cadence, fullscreen
+  with F/Esc, and shared editor/recording preview. View → Output Window (Cmd+Shift+O).
+- [A/B performance looks](docs/output-performance.md#ab-performance-looks) capture
+  mapped macro values and morph between them while audio modulation continues.
+- [Imagined worlds](docs/imagined-worlds.md): Cathedral, Asterion and Undertow,
+  with nine distinct sculptural forms, measured audio response and bounded GPU quality.
+- Refined Cymatics with melting nodal patterns, smoother grain motion, five starting
+  looks and optional particle overlays on wave/interference surfaces.
+- [Nine original scene-pack looks](docs/output-performance.md#original-scene-packs)
+  in Library → Scene packs, with coordinated palettes and prepared performance controls.
+
 
 - Tiled workspace with resizable dividers, draggable pane headers, close-and-fill
   behavior, and a compact component library. The first launch uses the default
@@ -599,11 +621,35 @@ another starting point. Existing projects gain default Resonance settings
 without changing their components, macros, or signal channels.
 
 
-### Orbital GPU visualizer
+### Magnosphere visualizer
 
-Add **Orbital** for a GPU orbital/flocking hybrid: collective particle currents,
-moving attractor orbs, repulsive cores, turbulence, HDR trails, bloom and shaded
-orb lighting. The inspector exposes 111 continuous parameters that can be dragged
+Add **Magnosphere** for a compact cluster of elastic, colliding orbs that grow
+with incoming audio and release GPU particle trails. A center spring pulls the
+balls together while size changes and audio impulses push them apart. Each orb
+responds to its own bass-to-treble territory. Surface fields start enabled;
+reference grids, XYZ axes and the axis navigator start hidden.
+
+In **Geometry → Orbs · Arrangement & motion**, choose **Gravity cluster** or
+**Geometric orbit** to restore prescribed orbital paths. **Orbs · Cluster physics**
+controls center spring, damping, bounce, audio impulse and particle release.
+**Appearance → Particles · Color** uses the shared palette/gradient picker,
+with saved swatches, 2–8 color stops, cyclic blending and stop opacity. Particle
+heads, world-space trails and orbs set to **Match particles** share that gradient.
+
+New panes use **Particles · Flow & motion → Center gravity**: particles return
+elastically toward the middle, then bounce off the fields. The chosen particle
+count remains a persistent population, without timed respawning at the outer edge. **Particles · Center gravity**
+controls the particle spring and return damping separately from the orb bodies.
+Choose **Orbital flow** for the circulating flock; its attraction, orbital force,
+flocking and particle release controls are inactive in Center gravity mode.
+
+**Orbs · Surface field → Hard field · bounce** blocks the complete shell out to
+**Field reach**, even at zero repulsion. **Field bounce** sets restitution and
+**Expansion boost** adds launch energy when audio grows the orbs. **Solid surface · slide**
+blocks only the orb plus clearance; **Soft field** permits passage. Existing saved
+panes retain their prior particle motion and surface behavior until changed.
+
+The inspector exposes 120 continuous parameters that can be dragged
 onto scene macros and connected to Signals. Audio force/light provide optional
 main-audio response; turn those down to use only manual controls and signal mappings.
 

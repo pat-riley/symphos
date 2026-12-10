@@ -744,7 +744,7 @@ impl Rings {
             self.waves[lane].resize(count, 0.0);
             let mut power = 0.0;
             let mut samples = 0;
-            for i in 0..count {
+            for (i, out) in self.waves[lane].iter_mut().enumerate() {
                 let a = window.start + i * window.len() / count;
                 let b = (window.start + (i + 1) * window.len() / count)
                     .max(a + 1)
@@ -779,7 +779,6 @@ impl Rings {
                         }
                     }
                 }
-                let out = &mut self.waves[lane][i];
                 *out += (peak - *out) * if initial { 1.0 } else { alpha };
             }
             let rms = (power / samples.max(1) as f32).sqrt();

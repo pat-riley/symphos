@@ -16,6 +16,9 @@ enum Extra {
     OrbColor,
     OrbPalette,
     Field,
+    Physics,
+    ParticleMotion,
+    Gravity,
     CameraBasic,
     CameraAdvanced,
     Guides,
@@ -41,7 +44,13 @@ const PARTICLES: &[Group] = &[
     group("Appearance", "Particle appearance", true, Extra::None),
     group("Color", "Particle color", false, Extra::ParticleColor),
     group("Orientation", "Particle orientation", false, Extra::None),
-    group("Flow & motion", "Particle motion", false, Extra::None),
+    group(
+        "Flow & motion",
+        "Particle motion",
+        true,
+        Extra::ParticleMotion,
+    ),
+    group("Center gravity", "Center gravity", true, Extra::Gravity),
     group("Flocking", "Flocking", false, Extra::None),
     group("Turbulence", "Turbulence", false, Extra::None),
     group("Cloud boundaries", "Cloud boundaries", false, Extra::None),
@@ -54,6 +63,7 @@ const ORBS: &[Group] = &[
         true,
         Extra::Arrangement,
     ),
+    group("Cluster physics", "Cluster physics", true, Extra::Physics),
     group("Size & shape", "Orb size", true, Extra::None),
     group("Appearance", "Orb appearance", true, Extra::OrbStyle),
     group("Color", "Orb color", false, Extra::OrbColor),
@@ -150,7 +160,23 @@ pub(super) fn controls(ui: &mut egui::Ui, orbital: &mut Orbital) {
                     } else {
                         extras(ui, &mut orbital.settings, g.extra);
                     }
-                    if g.extra == Extra::Field {
+                    if g.extra == Extra::Gravity {
+                        ui.add_enabled_ui(orbital.settings.particle_motion == 1, |ui| {
+                            orbital.settings.controls(ui, g.numeric)
+                        });
+                    } else if matches!(g.numeric, "Flocking" | "Attraction and orbit") {
+                        ui.add_enabled_ui(orbital.settings.particle_motion == 0, |ui| {
+                            orbital.settings.controls(ui, g.numeric)
+                        });
+                    } else if g.extra == Extra::Physics {
+                        ui.add_enabled_ui(orbital.settings.orb_arrangement == 0, |ui| {
+                            orbital.settings.controls(ui, g.numeric)
+                        });
+                    } else if g.extra == Extra::Arrangement {
+                        ui.add_enabled_ui(orbital.settings.orb_arrangement == 1, |ui| {
+                            orbital.settings.controls(ui, g.numeric)
+                        });
+                    } else if g.extra == Extra::Field {
                         ui.add_enabled_ui(orbital.settings.orb_field_enabled, |ui| {
                             orbital.settings.controls(ui, g.numeric)
                         });
@@ -192,13 +218,12 @@ fn extras(ui: &mut egui::Ui, s: &mut OrbitalSettings, extra: Extra) {
             "Particle silhouette. Arrow follows velocity and ignores decorative rotation/spin. Paths & trails contains velocity stretching and recorded trajectories.",
         ),
         Extra::ParticleColor => {
-            choice(
-                ui,
-                "Palette",
-                &mut s.color_palette,
-                PALETTES,
-                "Particle color family. Orbs can follow this palette or use independent colors in Orbs → Color.",
-            );
+            let mut selected = s.selected_palette();
+            let previous = selected;
+            ui.push_id("particle-palette", |ui| selected.controls(ui));
+            if selected != previous {
+                s.palette = Some(selected);
+            }
             choice(
                 ui,
                 "Color by",
@@ -212,29 +237,20 @@ fn extras(ui: &mut egui::Ui, s: &mut OrbitalSettings, extra: Extra) {
                 ],
                 "Choose what samples the palette. Identity stays fixed per particle; other modes reveal live motion and structure.",
             );
-            if s.color_palette == 7 {
-                swatch(
-                    ui,
-                    "Start color",
-                    &mut s.color_start,
-                    &mut s.color_alpha[0],
-                    "Start of the particle gradient.",
-                );
-                swatch(
-                    ui,
-                    "End color",
-                    &mut s.color_end,
-                    &mut s.color_alpha[1],
-                    "End of the particle gradient.",
-                );
-            }
         }
         Extra::Paths => {
             ui.checkbox(&mut s.show_paths,"Show particle paths").help_text("Record recent 3D trajectories for a sampled set of particles. Paths reproject when the camera moves and pause with the simulation. Motion streak stretches particle heads; Trail half-life is screen-space light persistence, a separate effect.");
         }
         Extra::Arrangement => {
+            choice(
+                ui,
+                "Orb motion model",
+                &mut s.orb_arrangement,
+                &["Gravity cluster", "Geometric orbit"],
+                "Gravity cluster pulls elastic, colliding balls toward the origin. Each ball grows with its own frequency territory and launches particle trails. Geometric orbit restores the evenly arranged prescribed paths using Geometric spacing and motion.",
+            );
             property_row(ui, "Attractors", |ui| {
-                ui.add(egui::DragValue::new(&mut s.attractors).range(1..=5)).help_text("One to five attractor orbs. Orb spacing and motion place their centers; Attraction & orbit sets how they steer particles.");
+                ui.add(egui::DragValue::new(&mut s.attractors).range(1..=5)).help_text("One to five orbs. Gravity cluster packs them around the center; Geometric orbit uses the spacing and motion controls. Their fields steer the particle cloud.");
             });
         }
         Extra::OrbStyle => choice(
@@ -306,9 +322,23 @@ fn extras(ui: &mut egui::Ui, s: &mut OrbitalSettings, extra: Extra) {
                 }
             }
         }
+        Extra::Physics => {}
+        Extra::ParticleMotion => choice(
+            ui,
+            "Particle motion model",
+            &mut s.particle_motion,
+            &["Orbital flow", "Center gravity"],
+            "Center gravity pulls particles elastically toward the origin without tangential circulation or flock alignment. Hard fields bounce them away and audio expansion launches them outward. Orbital flow restores the circulating flock.",
+        ),
+        Extra::Gravity => {}
         Extra::Field => {
-            ui.checkbox(&mut s.orb_field_enabled,"Enable surface field").help_text("Bend particles around each orb with an adjustable repulsive and circulating field. Off preserves the original center attraction and repulsion.");
-            ui.add_enabled_ui(s.orb_field_enabled,|ui| {ui.checkbox(&mut s.orb_solid,"Solid surface").help_text("Keep particle centers outside the orb plus clearance, sliding along its moving surface. Off leaves a permeable soft field. Visibility is independently controlled by Core occlusion in Lens & depth. Avoid deeply overlapping large orbs for clean flow.");});
+            ui.checkbox(&mut s.orb_field_enabled,"Enable surface field").help_text("Keep particles outside each orb or its outer shell, or use a permeable soft field. Disable to allow passage while retaining the selected particle motion model.");
+            ui.add_enabled_ui(s.orb_field_enabled,|ui| {
+                let mut mode=s.boundary_mode(); let previous=mode;
+                choice(ui,"Field behavior",&mut mode,&["Soft field","Solid surface · slide","Hard field · bounce"],
+                    "Soft field can be entered. Solid surface prevents entry into the orb plus clearance and lets particles slide. Hard field excludes the entire volume out to Field reach, reflects incoming particles and transfers momentum from expanding or moving orbs.");
+                if mode!=previous {s.field_mode=Some(mode);s.orb_solid=mode>0;}
+            });
         }
         Extra::CameraBasic => camera::basic_controls(ui, s),
         Extra::CameraAdvanced => camera::advanced_controls(ui, s),
@@ -344,7 +374,7 @@ mod tests {
             }
         }
         let fields = OrbitalSettings::inspector_fields();
-        assert_eq!(fields.len(), 111);
+        assert_eq!(fields.len(), 120);
         let mut seen = std::collections::HashSet::new();
         for &(field, group) in &fields {
             assert!(seen.insert(field), "duplicate field {field}");

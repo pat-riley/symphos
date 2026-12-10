@@ -5,6 +5,66 @@ All notable changes to Symphos will be documented here. The project follows
 
 ## [Unreleased]
 
+- Open, edit and resave v3 projects containing unknown visualizers. Installing
+  a matching declarative contour package from the inspector activates the
+  saved pane, macro and MIDI assignments, and A/B looks.
+
+- Extract the numeric parameter contract and versioned manifest validator into a
+  separate experimental SDK crate. Drive the browser from stable-ID core/studio/
+  season manifests; add a checker, creator example and authoring/architecture docs.
+- Migrate Undertow and Filament to registered per-pane instances and write
+  version 3 project files with stable visualizer IDs for settings and mappings.
+  Version 1 and 2 projects remain readable.
+- Add an opt-in Core profile with five sound tools and an offline Season 1
+  package. Install, update or roll back its three starting looks from the CLI.
+  Reinstalling the season restores the visualizers in saved projects.
+
+- Add a dedicated clean Output Window with a pinned component, configurable
+  canvas resolution/cadence, native fullscreen, and shared editor/recording preview.
+- Add scene-level A/B performance looks and continuous morphing across mapped
+  numeric macro controls, saved with projects and scene presets.
+- Add nine original factory scenes across Gravity studies, Thread sculptures,
+  Spectral worlds and Imagined worlds, each with four controls and two looks.
+- Add Cathedral, Asterion and Undertow: three independent audio-reactive
+  distance-field visualizers, nine forms, shared gradients/camera controls and
+  bounded internal GPU resolution/step budgets.
+- Refine Cymatics with independent spatial-pattern transitions, smoother grain
+  agitation/forces, denser antialiased surfaces, five starting looks, optional
+  grain overlays, speed color and explicit higher-mode emphasis. Group color,
+  surface and lighting controls.
+- Improve macro dock spacing and output configuration layout.
+- Fix hidden-parent window throttling while a visible output depends on it.
+- Add macOS release-candidate verification/notarization tooling, dependency
+  license collection, contribution/security guidance, and release checklists.
+
+- Add Snappy/Balanced/Swell signal response shortcuts, expose final smoothing
+  and hit decay/sustain in the guided inspector, and label detected/output values
+  with a common preview scale and fresh-hit indicator.
+- Add optional macOS keep-awake during active visualization or recording, released
+  when every pane is paused, disabled, or the app exits. Save the preference locally.
+- Add session-wide frame diagnostics and opt-in bounded CSV capture of timing,
+  audio drops and process memory, plus reproducible development capture controls.
+
+- Keep Center gravity particles as a persistent fixed population, removing timed
+  outer-cloud respawning so particles retain their position and momentum.
+
+- Add Magnosphere Center gravity particle motion with an elastic return spring
+  and independent damping. Default new panes to hard outer surface fields with
+  adjustable bounce and audio expansion boost. Prevent entry with swept moving/
+  growing collisions and overlap correction; retain Orbital flow, solid sliding
+  and soft permeable fields as options and preserve saved legacy choices.
+
+- Use the shared gradient and swatch picker for Magnosphere particles, including
+  saved palettes, 2–8 editable stops, cyclic gradients and per-stop opacity.
+  Apply the same gradient to trails and orbs set to Match particles, and inherit
+  the app's starting palette for new panes.
+
+- Rename Orbital to Magnosphere and default to a compact gravity cluster of
+  spring-bound, colliding orbs. Frequency-local audio expands each orb and drives
+  elastic rebounds; GPU particles launch from moving surfaces and react to audio
+  and contact surges. Keep Geometric orbit as an option, expose cluster physics
+  controls, enable surface fields and hide reference grids/axes by default.
+
 - Align the Info View header and close icon with consistent padding, a square
   borderless close control and a crisp single-pixel divider above the help text.
 

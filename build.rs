@@ -15,6 +15,8 @@ fn build_macos_capture() {
         .file("src/audio/macos_capture.m")
         .file("src/project_menu.m")
         .file("src/window_chrome.m")
+        .file("src/power.m")
+        .file("src/performance.m")
         .file("src/color_picker.m")
         .file("src/midi/macos.m")
         .file("src/recording/encoder.m")
@@ -30,6 +32,7 @@ fn build_macos_capture() {
     println!("cargo:rustc-link-lib=framework=CoreMIDI");
     println!("cargo:rustc-link-lib=framework=Foundation");
     println!("cargo:rustc-link-lib=framework=AppKit");
+    println!("cargo:rustc-link-lib=framework=IOKit");
     println!("cargo:rustc-link-lib=framework=UniformTypeIdentifiers");
 }
 
@@ -92,6 +95,10 @@ fn main() {
     // SHA alone, this distinguishes installed local edits and works in archives.
     let mut files = Vec::new();
     sources(Path::new("src"), &mut files);
+    sources(Path::new("crates"), &mut files);
+    sources(Path::new("visualizers"), &mut files);
+    sources(Path::new("vendor/eframe"), &mut files);
+    sources(Path::new("assets/scene-packs"), &mut files);
     sources(Path::new("assets/milkdrop"), &mut files);
     sources(Path::new("vendor/projectm"), &mut files);
     files.extend(["Cargo.toml", "Cargo.lock", "build.rs"].map(Into::into));

@@ -88,6 +88,7 @@ impl Output {
         ctx.data_mut(|d| {
             d.insert_temp(egui::Id::new("visual-output-format"), format);
             d.insert_temp(egui::Id::new("recording-output"), true);
+            d.insert_temp(egui::Id::new(crate::modules::PRESENTATION), true);
             d.insert_temp(egui::Id::new("visual-target-fps"), fps);
         });
         Self {
@@ -161,8 +162,19 @@ impl Output {
             self.events.push(egui::Event::PointerGone);
         }
     }
+    pub fn draw_preview(
+        &mut self,
+        pane: &mut crate::modules::ModulePane,
+        frame: &crate::analysis::AnalysisFrame,
+        theme: &crate::theme::AppTheme,
+        live: bool,
+        time: f64,
+    ) {
+        // No readback means no video queue, mapping, or per-frame pixel allocation.
+        self.draw(pane, frame, theme, live, time, None, &Arc::default());
+    }
     #[allow(clippy::too_many_arguments)]
-    pub fn draw(
+    pub(super) fn draw(
         &mut self,
         pane: &mut crate::modules::ModulePane,
         frame: &crate::analysis::AnalysisFrame,
@@ -369,6 +381,420 @@ mod tests {
                 }
             }
         }
+    }
+    #[test]
+    #[ignore = "requires native GPU readback"]
+    fn unknown_visualizer_renders_after_live_install() {
+        use crate::{modules::ModulePane, project::Project, visualizer_catalog::contours};
+        let example =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/visualizers/tide-lace");
+        let root = std::env::temp_dir().join(format!("symphos-contour-gpu-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        // Independent from any installed library and other tests in this process.
+        let id = "org.example.gpu-lace";
+        let fixture = std::fs::read_to_string(example.join("tide-lace.symphos.json"))
+            .unwrap()
+            .replace("org.example.tide-lace", id);
+        let project = Project::decode(fixture.as_bytes()).unwrap();
+        let file = root.join("resaved.json");
+        project.save(&file).unwrap();
+        let project = Project::open(&file).unwrap();
+        let scene = &project.scenes.current().unwrap().state;
+        let mut pane = ModulePane::new(scene.panes[0].kind);
+        pane.restore(&scene.panes[0]);
+        pane.background = scene.background;
+        pane.set_scene_macros(scene.macros.as_ref().unwrap());
+        let device = block_on(egui_wgpu::RenderState::create(
+            &Default::default(),
+            &wgpu::Instance::default(),
+            None,
+            Default::default(),
+        ))
+        .unwrap();
+        let scope = device
+            .device
+            .push_error_scope(wgpu::ErrorFilter::Validation);
+        let mut output = Output::new(device.clone(), [322, 182], 60);
+        let (send, recv) = std::sync::mpsc::sync_channel(3);
+        for installed in [false, true] {
+            if installed {
+                let pack = root.join("contour.json");
+                std::fs::write(
+                    &pack,
+                    std::fs::read_to_string(example.join("tide-lace.visualizer.json"))
+                        .unwrap()
+                        .replace("org.example.tide-lace", id),
+                )
+                .unwrap();
+                contours::install(&pack, &root, Some((id, 1))).unwrap();
+            }
+            output.draw(
+                &mut pane,
+                &crate::analysis::test_audio_frame(&[(120., 0.4)]),
+                &crate::theme::AppTheme::default(),
+                true,
+                0.,
+                Some(&send),
+                &Arc::default(),
+            );
+            device
+                .device
+                .poll(wgpu::PollType::wait_indefinitely())
+                .unwrap();
+            let frame = recv
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap();
+            let colors = frame
+                .bytes
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .collect::<std::collections::HashSet<_>>();
+            if installed {
+                assert!(colors.len() > 40, "missing contour geometry")
+            } else {
+                assert_eq!(colors.len(), 1, "missing pane has audience overlays")
+            }
+        }
+        assert!(block_on(scope.pop()).is_none());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    #[ignore = "native GPU and dedicated test process for the Core package profile"]
+    fn season_reopens_on_gpu_after_missing_package_save() {
+        // Startup availability is fixed for a running show. Use fresh processes,
+        // like an actual quit/reopen, rather than mutating global state in tests.
+        const ROOT: &str = "SYMPHOS_TEST_SEASON_PROJECT";
+        let Some(root) = std::env::var_os(ROOT).map(std::path::PathBuf::from) else {
+            let dir =
+                std::env::temp_dir().join(format!("symphos-gpu-season-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            for mode in ["missing", "installed"] {
+                let status = std::process::Command::new(std::env::current_exe().unwrap())
+                    .args(["--exact","recording::render::tests::season_reopens_on_gpu_after_missing_package_save","--ignored","--nocapture"])
+                    .env(ROOT,&dir).env("SYMPHOS_TEST_SEASON_MODE",mode).status().unwrap();
+                assert!(status.success(), "{mode} season render");
+            }
+            std::fs::remove_dir_all(dir).unwrap();
+            return;
+        };
+        use crate::visualizer_catalog::season;
+        let installed = std::env::var("SYMPHOS_TEST_SEASON_MODE").unwrap() == "installed";
+        let saved = root.join("performance.json");
+        let dir = root.join("packages");
+        if installed {
+            let file = root
+                .join("season.symphos-pack")
+                .to_str()
+                .unwrap()
+                .to_owned();
+            for action in ["--export-season", "--install-season"] {
+                season::command(&[action.into(), file.clone()], &dir)
+                    .unwrap()
+                    .unwrap();
+            }
+        }
+        season::initialize(&dir, true);
+        let project = if installed {
+            crate::project::Project::open(&saved).unwrap()
+        } else {
+            crate::project::Project::decode(include_bytes!(
+                "../../tests/fixtures/undertow-v2.symphos.json"
+            ))
+            .unwrap()
+        };
+        let scene = &project.scenes.current().unwrap().state;
+        let kind = scene.panes[0].kind;
+        assert_eq!(season::available(kind), installed);
+        let mut pane = crate::modules::ModulePane::new(kind);
+        if installed {
+            assert!(
+                (crate::macros::get(&pane.copy_settings(), "flow").unwrap() - 0.82).abs() < 1e-6
+            );
+        }
+        pane.restore(&scene.panes[0]);
+        pane.background = scene.background;
+        pane.set_scene_macros(scene.macros.as_ref().unwrap());
+        assert!((crate::macros::get(&pane.copy_settings(), "flow").unwrap() - 0.25).abs() < 1e-6);
+        let state = block_on(egui_wgpu::RenderState::create(
+            &Default::default(),
+            &wgpu::Instance::default(),
+            None,
+            Default::default(),
+        ))
+        .unwrap();
+        let scope = state.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let mut output = Output::new(state.clone(), [322, 182], 60);
+        let (send, recv) = std::sync::mpsc::sync_channel(3);
+        output.draw(
+            &mut pane,
+            &crate::analysis::test_audio_frame(&[(100., 0.25)]),
+            &crate::theme::AppTheme::default(),
+            true,
+            0.,
+            Some(&send),
+            &Arc::default(),
+        );
+        state
+            .device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .unwrap();
+        let frame = recv
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+        let colors = frame
+            .bytes
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .collect::<std::collections::HashSet<_>>();
+        if installed {
+            assert!(colors.len() > 40, "blank installed shader");
+        } else {
+            assert_eq!(colors.len(), 1, "missing renderer leaked into output");
+            project.save(&saved).unwrap();
+        }
+        assert!(block_on(scope.pop()).is_none());
+    }
+    #[test]
+    #[ignore = "native GPU art/response/quality verification"]
+    fn imagined_worlds_and_cymatics_contact_sheets() {
+        use crate::modules::{ModuleKind, ModulePane, ModuleSettings};
+        let instance = wgpu::Instance::default();
+        let state = block_on(egui_wgpu::RenderState::create(
+            &Default::default(),
+            &instance,
+            None,
+            Default::default(),
+        ))
+        .unwrap();
+        let scope = state.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let audio = crate::analysis::test_audio_frame(&[
+            (85., 0.2),
+            (240., 0.18),
+            (900., 0.14),
+            (3200., 0.08),
+        ]);
+        let theme = crate::theme::AppTheme::default();
+        for kind in [
+            ModuleKind::Cathedral,
+            ModuleKind::Asterion,
+            ModuleKind::Undertow,
+            ModuleKind::Cymatics,
+        ] {
+            let count = if kind == ModuleKind::Cymatics { 5 } else { 3 };
+            let mut hashes = std::collections::HashSet::new();
+            for form in 0..count {
+                let mut pane = ModulePane::new(kind);
+                let mut settings = pane.copy_settings();
+                if let ModuleSettings::Cymatics(s) = &mut settings {
+                    s.apply_look(form);
+                } else {
+                    let sculpture = match &mut settings {
+                        ModuleSettings::Cathedral(s)
+                        | ModuleSettings::Asterion(s)
+                        | ModuleSettings::Undertow(s) => s,
+                        _ => unreachable!("sculpture in this contact sheet"),
+                    };
+                    sculpture.form = form;
+                    sculpture.auto_orbit = false;
+                }
+                pane.apply_macro_settings(&settings);
+                let mut output = Output::new(state.clone(), [640, 360], 60);
+                let (send, receive) = std::sync::mpsc::sync_channel(3);
+                let stats = Arc::new(Stats::default());
+                let frames = if kind == ModuleKind::Cymatics {
+                    150
+                } else {
+                    24
+                };
+                let mut timings = Vec::new();
+                let mut initial = Vec::new();
+                for tick in 0..frames {
+                    let began = std::time::Instant::now();
+                    output.draw(
+                        &mut pane,
+                        &audio,
+                        &theme,
+                        kind != ModuleKind::Undertow,
+                        tick as f64 / 60.,
+                        Some(&send),
+                        &stats,
+                    );
+                    state
+                        .device
+                        .poll(wgpu::PollType::wait_indefinitely())
+                        .unwrap();
+                    let mut video = receive
+                        .recv_timeout(std::time::Duration::from_secs(10))
+                        .unwrap();
+                    if tick > 10 {
+                        timings.push(began.elapsed().as_secs_f64() * 1000.);
+                    }
+                    // Isolate the internal current from camera motion and audio.
+                    if kind == ModuleKind::Undertow {
+                        if tick == 0 {
+                            initial = video.bytes.clone();
+                        } else if tick + 1 == frames {
+                            let changed = initial
+                                .as_chunks::<4>()
+                                .0
+                                .iter()
+                                .zip(video.bytes.as_chunks::<4>().0)
+                                .filter(|(a, b)| (0..3).any(|i| a[i].abs_diff(b[i]) > 16))
+                                .count();
+                            assert!(
+                                changed > 640 * 360 / 100,
+                                "stationary Undertow form {form}: {changed} pixels moved"
+                            );
+                        }
+                    }
+                    if tick + 1 == frames {
+                        for pixel in video.bytes.as_chunks_mut::<4>().0 {
+                            pixel.swap(0, 2);
+                        }
+                        let colors = video
+                            .bytes
+                            .as_chunks::<4>()
+                            .0
+                            .iter()
+                            .map(|p| [p[0], p[1], p[2]])
+                            .collect::<std::collections::HashSet<_>>();
+                        assert!(colors.len() > 40, "{} form {form} is blank", kind.label());
+                        let hash = video
+                            .bytes
+                            .iter()
+                            .fold(0u64, |h, b| h.wrapping_mul(31).wrapping_add(*b as u64));
+                        hashes.insert(hash);
+                        if let Some(dir) = std::env::var_os("SYMPHOS_IMAGINED_PREVIEWS") {
+                            std::fs::create_dir_all(&dir).unwrap();
+                            image::save_buffer(
+                                std::path::Path::new(&dir)
+                                    .join(format!("{}-{form}.png", kind.label())),
+                                &video.bytes,
+                                640,
+                                360,
+                                image::ColorType::Rgba8,
+                            )
+                            .unwrap();
+                        }
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(16));
+                }
+                timings.sort_by(f64::total_cmp);
+                eprintln!(
+                    "{} form {form}: median {:.2}, p95 {:.2} ms (640×360 + readback)",
+                    kind.label(),
+                    timings[timings.len() / 2],
+                    timings[timings.len() * 95 / 100]
+                );
+            }
+            assert_eq!(hashes.len(), count, "{} forms are distinct", kind.label());
+        }
+        assert!(block_on(scope.pop()).is_none());
+    }
+    #[test]
+    #[ignore = "requires GPU; renders factory scene previews and measures steady frames"]
+    fn factory_scene_output_previews() {
+        let instance = wgpu::Instance::default();
+        let state = block_on(egui_wgpu::RenderState::create(
+            &Default::default(),
+            &instance,
+            None,
+            Default::default(),
+        ))
+        .unwrap();
+        let scope = state.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let frame = crate::analysis::test_audio_frame(&[
+            (60.0, 0.15),
+            (120.0, 0.2),
+            (440.0, 0.15),
+            (2400.0, 0.08),
+        ]);
+        let theme = crate::theme::AppTheme::default();
+        for (i, pack) in crate::scenes::packs::all().iter().enumerate() {
+            let mut pane = crate::modules::ModulePane::new(pack.state.panes[0].kind);
+            pane.restore(&pack.state.panes[0]);
+            pane.background = pack.state.background;
+            pane.set_scene_macros(pack.state.macros.as_ref().unwrap());
+            // Feed measured, timestamped FFT history as the normal capture lane does.
+            // Reusing one analysis sequence alone would leave spectral scenes empty.
+            let mut history = crate::capture_history::CaptureHistory::default();
+            history.reset(frame.capture_epoch);
+            let began = std::time::Instant::now() - std::time::Duration::from_secs(4);
+            for tick in 0..120 {
+                let mut row = frame.clone();
+                row.sequence = tick + 1;
+                history.push(
+                    &row,
+                    began + std::time::Duration::from_secs_f64(tick as f64 / 30.0),
+                );
+            }
+            pane.ingest_input(&history.since(0), &frame);
+            let size = [640, 360];
+            let mut output = Output::new(state.clone(), size, 60);
+            let stats = Arc::new(Stats::default());
+            let (send, receive) = std::sync::mpsc::sync_channel(3);
+            let mut timings = Vec::new();
+            for tick in 0..90 {
+                let started = std::time::Instant::now();
+                output.draw(
+                    &mut pane,
+                    &frame,
+                    &theme,
+                    true,
+                    tick as f64 / 60.0,
+                    Some(&send),
+                    &stats,
+                );
+                state
+                    .device
+                    .poll(wgpu::PollType::Wait {
+                        submission_index: None,
+                        timeout: Some(std::time::Duration::from_secs(10)),
+                    })
+                    .unwrap();
+                let video = receive
+                    .recv_timeout(std::time::Duration::from_secs(10))
+                    .unwrap();
+                assert_eq!(video.bytes.len(), 640 * 360 * 4);
+                if tick >= 30 {
+                    timings.push(started.elapsed().as_secs_f64() * 1000.0);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(16));
+                if tick == 89 {
+                    let mut bytes = video.bytes;
+                    for pixel in bytes.as_chunks_mut::<4>().0 {
+                        pixel.swap(0, 2);
+                    }
+                    let distinct = bytes
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .map(|p| [p[0], p[1], p[2]])
+                        .collect::<std::collections::HashSet<_>>();
+                    assert!(distinct.len() > 40, "{} rendered too few colors", pack.name);
+                    if let Some(dir) = std::env::var_os("SYMPHOS_PACK_PREVIEWS") {
+                        std::fs::create_dir_all(&dir).unwrap();
+                        image::save_buffer(
+                            std::path::Path::new(&dir).join(format!("scene-{i}.png")),
+                            &bytes,
+                            640,
+                            360,
+                            image::ColorType::Rgba8,
+                        )
+                        .unwrap();
+                    }
+                }
+            }
+            timings.sort_by(f64::total_cmp);
+            eprintln!(
+                "{} · 640×360 output/readback: median {:.2} ms, p95 {:.2} ms, worst {:.2} ms",
+                pack.name, timings[30], timings[57], timings[59]
+            );
+            assert_eq!(stats.missed.load(Ordering::Relaxed), 0);
+        }
+        assert!(block_on(scope.pop()).is_none());
     }
     #[test]
     #[ignore = "requires a GPU; exercises the live recording scheduler"]

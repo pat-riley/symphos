@@ -174,3 +174,25 @@ not capture callbacks, and exclude the FFT itself.
 CI includes the development feature and supervisor tests on Mac and Linux.
 A real Omarchy session is still required for desktop-device and graphics
 regression evidence; container checks cannot provide that hardware coverage.
+
+### Reproducible session metrics
+
+In supervised development builds, the same CSV capture available in Help →
+Performance can be controlled through `target/dev/control.json`. Write a fresh
+request value for each command, after the app reports Ready:
+
+```json
+{"action":"capture-performance","path":"/tmp/symphos-playback.csv","request":1}
+```
+
+The destination must not already exist. Stop/flush without closing the app with
+`{"action":"stop-performance-capture","request":2}`. Commands are handled on
+the UI lane and the bounded writer runs separately. Existing command contents
+are ignored on app launch, so a rebuild does not silently restart a recording.
+Always record the build, pane configuration, display target, capture source,
+window visibility and competing CPU/GPU workloads when interpreting results.
+An accelerated signal-only lifecycle soak is available as
+`cargo test --features development soak_one_hour_of_guided_signal_processing -- --ignored --nocapture`.
+It is not a real-time renderer/memory soak. On macOS, the ignored
+`native_assertions_are_idempotent_and_release_on_stop_and_drop` test verifies
+process-owned power assertions with `pmset`.

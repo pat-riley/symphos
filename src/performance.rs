@@ -1,4 +1,6 @@
 //! Opt-in diagnostics window; fixed-size sampling adds no permanent UI chrome.
+mod capture;
+use crate::help::HoverHelp;
 use egui::{self, Color32};
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -34,12 +36,43 @@ impl Pacer {
     }
 }
 
+#[derive(Clone, Copy)]
+pub struct Context {
+    pub target: u32,
+    pub capture_epoch: u64,
+    pub dropped_samples: u64,
+    pub panes: usize,
+    pub signals: usize,
+    pub paused: usize,
+    pub minimized: bool,
+}
+impl Default for Context {
+    fn default() -> Self {
+        Self {
+            target: 60,
+            capture_epoch: 0,
+            dropped_samples: 0,
+            panes: 0,
+            signals: 0,
+            paused: 0,
+            minimized: false,
+        }
+    }
+}
 #[derive(Default)]
 pub struct Monitor {
     pub open: bool,
     intervals: VecDeque<f32>,
     cpu: VecDeque<f32>,
     panes: BTreeMap<String, f32>,
+    pub context: Context,
+    started: Option<Instant>,
+    frames: u64,
+    slow_frames: u64,
+    worst: f32,
+    capture: Option<capture::Capture>,
+    last_capture: Option<Instant>,
+    capture_notice: Option<String>,
 }
 fn push(samples: &mut VecDeque<f32>, value: f32) {
     if samples.len() == 600 {
@@ -57,7 +90,14 @@ fn percentile(samples: &VecDeque<f32>, percentile: f32) -> f32 {
 }
 impl Monitor {
     pub fn begin(&mut self, interval: Duration) {
-        push(&mut self.intervals, interval.as_secs_f32() * 1000.0);
+        self.started.get_or_insert_with(Instant::now);
+        let ms = interval.as_secs_f32() * 1000.0;
+        self.frames += 1;
+        self.worst = self.worst.max(ms);
+        if ms > 1500.0 / self.context.target.max(1) as f32 {
+            self.slow_frames += 1;
+        }
+        push(&mut self.intervals, ms);
         self.panes.clear();
     }
     pub fn pane(&mut self, label: String, elapsed: Duration) {
@@ -65,6 +105,59 @@ impl Monitor {
     }
     pub fn finish(&mut self, elapsed: Duration) {
         push(&mut self.cpu, elapsed.as_secs_f32() * 1000.0);
+        if self.capture.is_some()
+            && self
+                .last_capture
+                .is_none_or(|t| t.elapsed() >= Duration::from_secs(1))
+        {
+            self.last_capture = Some(Instant::now());
+            let c = self.context;
+            let line = format!(
+                "{:.3},{},{},{:.3},{:.3},{:.3},{:.3},{},{:.3},{},{},{},{},{},{}",
+                self.started.map_or(0.0, |t| t.elapsed().as_secs_f64()),
+                self.frames,
+                c.target,
+                percentile(&self.intervals, 0.5),
+                percentile(&self.intervals, 0.95),
+                percentile(&self.intervals, 0.99),
+                self.worst,
+                self.slow_frames,
+                percentile(&self.cpu, 0.95),
+                c.capture_epoch,
+                c.dropped_samples,
+                c.panes,
+                c.signals,
+                c.paused,
+                c.minimized
+            );
+            if !self.capture.as_ref().unwrap().sample(line) {
+                self.capture = None;
+                self.capture_notice = Some("Capture ended; see Issue log for details.".into());
+            }
+        }
+    }
+    pub fn start_capture(&mut self, path: std::path::PathBuf) {
+        match capture::Capture::start(path) {
+            Ok(capture) => {
+                self.capture = Some(capture);
+                self.last_capture = None;
+                self.capture_notice = None;
+            }
+            Err(error) => self.capture_notice = Some(error.to_string()),
+        }
+    }
+    pub fn stop_capture(&mut self) {
+        if let Some(capture) = self.capture.take() {
+            self.capture_notice = Some(format!("Saved: {}", capture.path.display()));
+        }
+    }
+    fn reset(&mut self) {
+        self.intervals.clear();
+        self.cpu.clear();
+        self.frames = 0;
+        self.slow_frames = 0;
+        self.worst = 0.0;
+        self.started = Some(Instant::now());
     }
     pub fn show(&mut self, ctx: &egui::Context, target: u32) {
         if !self.open {
@@ -80,12 +173,15 @@ impl Monitor {
                 for (name, value) in [
                     ("Frame interval · median", percentile(&self.intervals,0.5)),
                     ("Frame interval · 95th percentile", percentile(&self.intervals,0.95)),
+                    ("Frame interval · 99th percentile", percentile(&self.intervals,0.99)),
                     ("Frame interval · worst", percentile(&self.intervals,1.0)),
                     ("UI CPU work · 95th percentile", percentile(&self.cpu,0.95)),
                 ] { ui.label(name); ui.monospace(format!("{value:.2} ms")); ui.end_row(); }
                 ui.label("Frames over 1.5× budget");
                 ui.monospace(self.intervals.iter().filter(|t| **t > budget*1.5).count().to_string()); ui.end_row();
             });
+            ui.label(format!("Session: {:.0} min · {} frames · {} slow frames · worst {:.2} ms",self.started.map_or(0.0,|t|t.elapsed().as_secs_f64()/60.0),self.frames,self.slow_frames,self.worst));
+            ui.small("Session slow frames exceed 1.5× the selected frame budget. Pause, minimizing and frame-target changes also affect these counts.");
             let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(),110.0), egui::Sense::hover());
             let ceiling = (budget*3.0).max(percentile(&self.intervals,0.99)).max(1.0);
             let y = |ms:f32| rect.bottom() - (ms/ceiling).clamp(0.0,1.0)*rect.height();
@@ -96,7 +192,16 @@ impl Monitor {
             for (label, ms) in &self.panes { ui.horizontal(|ui| {ui.label(label);ui.monospace(format!("{ms:.2} ms"));}); }
             ui.weak("GPU execution is asynchronous and is not included in these CPU timings. Display scheduling, recording, window occlusion and other apps can affect frame intervals. 120 FPS requires a compatible display and a scene that fits its 8.33 ms budget.");
             ui.weak("Fidelity stays unchanged: diagnostics never reduce quality automatically.");
-            if ui.button("Reset measurements").clicked(){ self.intervals.clear(); self.cpu.clear(); }
+            if ui.button("Reset measurements").clicked(){ self.reset(); }
+            if let Some(capture)=&self.capture {
+                ui.small(format!("Capturing diagnostics: {}",capture.path.display()));
+                if ui.button("Stop diagnostic capture").clicked() {self.stop_capture();}
+            } else if ui.button("Capture session diagnostics").help_text("Save frame timing, capture drops and process memory once a second. Uses a bounded background writer and stops at 10 MB. No audio or images are recorded.").clicked() {
+                let stamp=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis();
+                let path=crate::workspace::directory().join(format!("performance-{stamp}-{}.csv",std::process::id()));
+                self.start_capture(path);
+            }
+            if let Some(notice)=&self.capture_notice {ui.small(notice);}
         });
         self.open = open;
     }
@@ -104,6 +209,25 @@ impl Monitor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn session_hitches_survive_rolling_window_and_reset_clears_them() {
+        let mut m = Monitor::default();
+        m.begin(Duration::from_millis(80));
+        for _ in 0..1200 {
+            m.begin(Duration::from_millis(16));
+            m.finish(Duration::from_millis(2));
+        }
+        assert_eq!(m.frames, 1201);
+        assert_eq!(m.slow_frames, 1);
+        assert_eq!(m.worst, 80.0);
+        assert!(percentile(&m.intervals, 1.0) < 17.0);
+        assert_eq!(m.intervals.len(), 600);
+        assert_eq!(m.cpu.len(), 600);
+        m.reset();
+        assert_eq!(m.frames, 0);
+        assert_eq!(m.slow_frames, 0);
+        assert_eq!(m.worst, 0.0);
+    }
     #[test]
     fn pacing_compensates_wakeup_delay_without_bursts_or_timer_drift() {
         let mut pacer = Pacer::default();

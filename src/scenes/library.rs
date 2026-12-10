@@ -159,6 +159,7 @@ pub struct Capture {
     pub started: std::time::Instant,
 }
 pub enum Command {
+    Factory(usize),
     New,
     Load(Selection),
     Duplicate(Selection),
@@ -185,6 +186,7 @@ pub struct Library {
     pub load_failed: bool,
     loaded: bool,
     preset_tab: bool,
+    factory_tab: bool,
     list_view: bool,
     view_path: Option<std::path::PathBuf>,
     query: String,

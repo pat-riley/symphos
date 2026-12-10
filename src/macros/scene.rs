@@ -12,6 +12,7 @@ pub enum InspectAction {
 #[serde(default)]
 pub struct SceneMacros {
     pub open: bool,
+    pub snapshots: super::snapshots::Snapshots,
     pub slots: [Slot; 12],
     pub midi: Vec<crate::midi::mapping::Mapping>,
 }
@@ -19,6 +20,7 @@ impl Default for SceneMacros {
     fn default() -> Self {
         Self {
             open: true,
+            snapshots: Default::default(),
             slots: std::array::from_fn(|_| Slot::default()),
             midi: Vec::new(),
         }
@@ -38,7 +40,9 @@ impl SceneMacros {
             .collect();
         let panes = normalized.as_slice();
         let mut result = Self::default();
-        if let Some(pane) = panes.get(selected)
+        if let Some(pane) = panes
+            .get(selected)
+            .filter(|p| p.kind != ModuleKind::External)
             && let Some(macros) = &pane.macros
         {
             result.open = macros.open;
@@ -46,9 +50,46 @@ impl SceneMacros {
             for slot in &mut result.slots {
                 if slot.parameter.is_some() {
                     slot.target = Some(ParameterContext {
+                        external_id: None,
                         pane: pane.instance_id.clone(),
                         kind: pane.kind,
                     });
+                }
+            }
+        }
+        // Some portable projects have only a per-pane bank. Import its saved
+        // assignments without needing the renderer to be installed.
+        for (index, pane) in panes.iter().enumerate() {
+            for (id, record) in &pane.external.records {
+                let Some(slots) = record.bank.as_ref().and_then(|b| b.as_array()) else {
+                    continue;
+                };
+                for (column, value) in slots.iter().enumerate() {
+                    let mut value = value.clone();
+                    if let Some(fields) = value.as_object_mut() {
+                        fields.remove("target");
+                    }
+                    let Ok(mut slot) = serde_json::from_value::<Slot>(value) else {
+                        continue;
+                    };
+                    if slot.parameter.is_none() {
+                        continue;
+                    }
+                    let position = if index == selected
+                        && pane.external.active.as_ref() == Some(id)
+                        && result.slots[column].parameter.is_none()
+                    {
+                        Some(column)
+                    } else {
+                        result.slots.iter().position(|s| s.parameter.is_none())
+                    };
+                    let Some(position) = position else { break };
+                    slot.target = Some(ParameterContext {
+                        pane: pane.instance_id.clone(),
+                        kind: ModuleKind::External,
+                        external_id: Some(id.clone()),
+                    });
+                    result.slots[position] = slot;
                 }
             }
         }
@@ -64,6 +105,7 @@ impl SceneMacros {
                     };
                     let mut slot = slot.clone();
                     slot.target = Some(ParameterContext {
+                        external_id: None,
                         pane: pane.instance_id.clone(),
                         kind,
                     });
@@ -72,7 +114,7 @@ impl SceneMacros {
             }
         };
         for (index, pane) in panes.iter().enumerate() {
-            if index != selected {
+            if index != selected && pane.kind != ModuleKind::External {
                 append(pane, pane.kind);
             }
         }
@@ -87,17 +129,23 @@ impl SceneMacros {
     }
     pub fn valid(&self, panes: &[PaneState]) -> bool {
         let mut targets = std::collections::HashSet::new();
-        self.midi.len() <= 256
+        self.snapshots.valid(panes)
+            && self.midi.len() <= 256
             && self.midi.iter().all(|m| {
-                targets.insert((&m.target.pane, m.target.kind as usize, &m.parameter.field))
-                    && m.input.valid()
+                targets.insert((
+                    &m.target.pane,
+                    m.target.kind as usize,
+                    &m.target.external_id,
+                    &m.parameter.field,
+                )) && m.input.valid()
                     && m.parameter.valid()
                     && panes.iter().any(|p| {
                         p.instance_id == m.target.pane
-                            && p.settings.iter().any(|s| {
-                                s.kind() == m.target.kind
-                                    && crate::macros::get(s, &m.parameter.field).is_some()
-                            })
+                            && (p.external_target(&m.target)
+                                || p.settings.iter().any(|s| {
+                                    s.kind() == m.target.kind
+                                        && crate::macros::get(s, &m.parameter.field).is_some()
+                                }))
                     })
             })
             && self.slots.iter().all(|slot| {
@@ -113,11 +161,24 @@ impl SceneMacros {
                     return false;
                 };
                 let mut state = State::default();
+                if target.kind == ModuleKind::External {
+                    if !pane.external_target(target)
+                        || !slot.parameter.as_ref().is_some_and(|s| s.valid())
+                    {
+                        return false;
+                    }
+                    let mut checked = slot.clone();
+                    checked.parameter = None;
+                    state.banks[0][0] = checked;
+                    return state.valid(&[]);
+                }
                 state.banks[target.kind as usize][0] = slot.clone();
                 state.valid(&pane.settings)
             })
     }
     pub fn reconcile(&mut self, panes: &[ModulePane], bank: &signals::Bank) {
+        self.snapshots
+            .retain(&panes.iter().map(|p| p.instance_id()).collect::<Vec<_>>());
         self.midi
             .retain(|m| panes.iter().any(|p| p.instance_id() == m.target.pane));
         for slot in &mut self.slots {
@@ -139,6 +200,12 @@ impl SceneMacros {
     }
     pub fn for_panes(&self, panes: &[PaneState]) -> Self {
         let mut macros = self.clone();
+        macros.snapshots.retain(
+            &panes
+                .iter()
+                .map(|p| p.instance_id.as_str())
+                .collect::<Vec<_>>(),
+        );
         macros
             .midi
             .retain(|m| panes.iter().any(|p| p.instance_id == m.target.pane));
@@ -155,6 +222,14 @@ impl SceneMacros {
         macros
     }
     pub fn remove_component(&mut self, id: &str) {
+        for look in &mut self.snapshots.looks {
+            if let Some(saved) = look {
+                saved.values.retain(|v| v.target.pane != id);
+                if saved.values.is_empty() {
+                    *look = None;
+                }
+            }
+        }
         self.midi.retain(|m| m.target.pane != id);
         for slot in &mut self.slots {
             if slot.target.as_ref().is_some_and(|target| target.pane == id) {
@@ -174,16 +249,15 @@ impl SceneMacros {
         let mut components: Vec<Component> = panes
             .iter()
             .enumerate()
-            .map(|(i, p)| {
-                Component::new(
+            .filter_map(|(i, p)| {
+                let context = p.target_context();
+                let settings = p.target_settings(&context)?;
+                Some(Component::new(
                     i,
-                    ParameterContext {
-                        pane: p.instance_id().to_owned(),
-                        kind: p.kind,
-                    },
-                    p.copy_settings(),
-                    format!("{} · {}", i + 1, p.kind.label()),
-                )
+                    context,
+                    settings,
+                    format!("{} · {}", i + 1, p.display_name()),
+                ))
             })
             .collect();
         for slot in &self.slots {
@@ -193,11 +267,7 @@ impl SceneMacros {
                     .iter()
                     .enumerate()
                     .find(|(_, p)| p.instance_id() == target.pane)
-                && let Some(settings) = pane
-                    .snapshot()
-                    .settings
-                    .into_iter()
-                    .find(|s| s.kind() == target.kind)
+                && let Some(settings) = pane.target_settings(target)
             {
                 components.push(Component::new(
                     index,
@@ -207,12 +277,12 @@ impl SceneMacros {
                 ));
             }
         }
-        if components.is_empty() {
+        if panes.is_empty() {
             return;
         }
         let mut adapter = State::default();
         adapter.banks[0] = std::mem::take(&mut self.slots);
-        let mut placeholder = components[0].settings.clone();
+        let mut placeholder = panes[0].copy_settings();
         super::bar_impl(
             ui,
             rect,
@@ -258,11 +328,11 @@ impl Component {
         }
     }
 }
-pub(super) fn state_for(slots: &[Slot; 12], target: &ParameterContext) -> State {
+pub(crate) fn state_for(slots: &[Slot; 12], target: &ParameterContext) -> State {
     let mut state = State::default();
     for (index, slot) in slots.iter().enumerate() {
         if slot.target.as_ref() == Some(target) {
-            state.banks[target.kind as usize][index] = slot.clone();
+            state.banks[super::bank_index(target.kind)][index] = slot.clone();
         }
     }
     state
