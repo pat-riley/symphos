@@ -450,6 +450,43 @@ impl SymphosApp {
             }
             Category::Audio => {
                 section(ui, "Audio source");
+                #[cfg(feature = "development")]
+                if let Some(dev) = &self.development {
+                    let demo = dev.demo;
+                    let action = if demo {
+                        "Use system audio"
+                    } else {
+                        "Use demo audio"
+                    };
+                    if ui
+                        .add_enabled(!self.recording.active(), egui::Button::new(action))
+                        .clicked()
+                    {
+                        let analysis = self
+                            .engine
+                            .analysis()
+                            .settings
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .clone();
+                        self.engine = AudioEngine::development_mode(!demo);
+                        *self
+                            .engine
+                            .analysis()
+                            .settings
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner()) = analysis;
+                        if let Some(dev) = &mut self.development {
+                            dev.demo = !demo;
+                        }
+                        self.sources.clear();
+                        self.selected_node = None;
+                        self.source_manually_selected = false;
+                        self.status = AudioStatus::Connecting;
+                        self.reset_capture();
+                        self.engine.refresh_sources();
+                    }
+                }
                 row(ui, "Capture source", |ui| {
                     self.source_selector(ui);
                 });

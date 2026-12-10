@@ -61,7 +61,9 @@ Useful command options:
 ```
 
 Generated audio does not play sound or open an audio device. It drives the real
-analysis pipeline with pulsing bass and independent stereo tones. Run
+analysis pipeline with pulsing bass and independent stereo tones. Choose
+**Settings → Audio → Use system audio** to switch to computer playback while
+running in demo mode. The workspace remembers the choice. Run
 `./scripts/dev.sh --system-audio` for real capture, or `--demo-audio` for generated
 audio. Rebuilding an ad-hoc signed Mac app may require
 renewed system-audio permission; generated audio avoids that dependency while

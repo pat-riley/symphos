@@ -4,6 +4,7 @@
 <dict>
     <key>CFBundleDevelopmentRegion</key><string>en</string>
     <key>CFBundleExecutable</key><string>symphos</string>
+    <key>CFBundleIconFile</key><string>Symphos.icns</string>
     <key>CFBundleIdentifier</key><string>io.github.riley.Symphos</string>
     <key>CFBundleName</key><string>Symphos</string>
     <key>CFBundleDisplayName</key><string>Symphos</string>
