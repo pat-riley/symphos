@@ -972,8 +972,8 @@ impl OrbitalGpu {
         // Paused parameter edits enforce exclusion without advancing age or velocity.
         f.clock[0] = 0.0;
         f.orbs[0] = 5.0;
-        for j in 0..5 {
-            f.orb_poses[j] = [(j as f32 - 2.0) * 0.08, 0.0, 0.0, 0.7];
+        for (j, pose) in f.orb_poses.iter_mut().enumerate() {
+            *pose = [(j as f32 - 2.0) * 0.08, 0.0, 0.0, 0.7];
         }
         f.orb_previous = f.orb_poses;
         let paused = step(f, Some([0.0, 0.0, 0.0, 0.5, 0.1, 0.2, 0.3, 0.25]));
@@ -1052,8 +1052,8 @@ impl OrbitalGpu {
             f.clock[0] = [1.0 / 30.0, 1.0 / 60.0, 1.0 / 120.0][tick % 3];
             f.clock[1] += f.clock[0];
             f.orb_previous = f.orb_poses;
-            for j in 0..5 {
-                f.orb_poses[j][3] = 0.2 + ((tick as f32 * 0.2 + j as f32).sin() * 0.5 + 0.5) * 1.8;
+            for (j, pose) in f.orb_poses.iter_mut().enumerate() {
+                pose[3] = 0.2 + ((tick as f32 * 0.2 + j as f32).sin() * 0.5 + 0.5) * 1.8;
             }
             let particles = step(f, None);
             outside(&particles, f);

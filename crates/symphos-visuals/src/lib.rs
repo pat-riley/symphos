@@ -631,9 +631,8 @@ mod tests {
                     for tick in 0..120 {
                         cluster.orb_previous = cluster.orb_poses;
                         cluster.clock[1] = tick as f32 / 60.0;
-                        for i in 0..3 {
-                            cluster.orb_poses[i][3] =
-                                0.55 + (cluster.clock[1] * 3.0 + i as f32).sin() * 0.12;
+                        for (i, pose) in cluster.orb_poses.iter_mut().enumerate().take(3) {
+                            pose[3] = 0.55 + (cluster.clock[1] * 3.0 + i as f32).sin() * 0.12;
                         }
                         pixels = render(cluster);
                     }
@@ -657,9 +656,8 @@ mod tests {
                     for tick in 0..120 {
                         cluster.orb_previous = cluster.orb_poses;
                         cluster.clock[1] += 1.0 / 60.0;
-                        for i in 0..3 {
-                            cluster.orb_poses[i][3] =
-                                0.55 + (tick as f32 * 0.1 + i as f32).sin() * 0.3;
+                        for (i, pose) in cluster.orb_poses.iter_mut().enumerate().take(3) {
+                            pose[3] = 0.55 + (tick as f32 * 0.1 + i as f32).sin() * 0.3;
                         }
                         pixels = render(cluster);
                     }
