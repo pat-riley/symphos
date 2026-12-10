@@ -130,6 +130,7 @@ class Supervisor:
             executable.parent.mkdir(parents=True)
             resources = staging / "Contents" / "Resources"
             resources.mkdir()
+            shutil.copy2(ROOT / "assets/macos/SymphosDev.icns", resources)
             shutil.copy2(ROOT / "THIRD_PARTY_NOTICES.md", resources)
             licenses = resources / "Licenses"
             licenses.mkdir()
@@ -141,7 +142,7 @@ class Supervisor:
             with (ROOT / "assets/macos/Info.plist").open("rb") as source:
                 info = plistlib.load(source)
             info.update(CFBundleIdentifier="io.github.riley.Symphos.Dev", CFBundleName="Symphos Dev",
-                        CFBundleDisplayName="Symphos Dev")
+                        CFBundleDisplayName="Symphos Dev", CFBundleIconFile="SymphosDev.icns")
             with (staging / "Contents" / "Info.plist").open("wb") as target:
                 plistlib.dump(info, target)
             identity = os.environ.get("SYMPHOS_SIGN_IDENTITY", "-")

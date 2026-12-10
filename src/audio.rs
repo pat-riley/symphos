@@ -76,12 +76,12 @@ pub enum AudioEngine {
 impl AudioEngine {
     pub fn start() -> Self {
         #[cfg(feature = "development")]
-        if crate::development::options().is_some_and(|options| options.demo) {
-            return Self::Demo(demo::DemoEngine::start());
+        if let Some(options) = crate::development::options() {
+            return Self::development_mode(options.demo);
         }
         Self::Native(NativeAudioEngine::start())
     }
-    #[cfg(all(feature = "development", test))]
+    #[cfg(feature = "development")]
     pub fn development_mode(demo: bool) -> Self {
         if demo {
             Self::Demo(self::demo::DemoEngine::start())

@@ -22,8 +22,8 @@ Close the running app before rebuilding/relaunching; an existing process does
 not update when the file changes. No `/Applications` installation is required.
 
 This local signature is not Developer ID release signing or notarization. Do
-not present this artifact as a ready-to-distribute public download. The native
-app icon and installer/release automation remain follow-up packaging work.
+not present this artifact as a ready-to-distribute public download. The standard
+bundle uses the charcoal Symphos icon. Symphos Dev has diagonal orange construction stripes.
 
 ## Audio behavior
 
