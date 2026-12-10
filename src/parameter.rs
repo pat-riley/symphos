@@ -339,6 +339,8 @@ impl<T: Numeric + Display> Parameter<'_, T> {
                 }
                 crate::dropdown::menu_separator(ui);
                 crate::midi::mapping::menu(ui, target, spec);
+                #[cfg(target_os = "macos")]
+                crate::controller::menu(ui, target, spec);
             });
         }
         if self.value.to_f64() != before {

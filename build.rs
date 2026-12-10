@@ -19,6 +19,7 @@ fn build_macos_capture() {
         .file("src/performance.m")
         .file("src/color_picker.m")
         .file("src/midi/macos.m")
+        .file("src/controller/macos.m")
         .file("src/recording/encoder.m")
         .flag("-fobjc-arc")
         .flag("-std=c11")
@@ -30,6 +31,7 @@ fn build_macos_capture() {
     println!("cargo:rustc-link-lib=framework=CoreMedia");
     println!("cargo:rustc-link-lib=framework=CoreVideo");
     println!("cargo:rustc-link-lib=framework=CoreMIDI");
+    println!("cargo:rustc-link-lib=framework=GameController");
     println!("cargo:rustc-link-lib=framework=Foundation");
     println!("cargo:rustc-link-lib=framework=AppKit");
     println!("cargo:rustc-link-lib=framework=IOKit");

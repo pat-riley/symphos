@@ -43,6 +43,25 @@ pub(super) struct Camera<'a> {
     pub gizmo: &'a mut bool,
 }
 impl Camera<'_> {
+    pub(super) fn navigate_gamepad(
+        &mut self,
+        orbit: Vec2,
+        pan: Vec2,
+        motion: Option<((f32, f32), Vec2)>,
+    ) {
+        let mut pose = self.pose();
+        if let Some(((yaw, elevation), offset)) = motion {
+            pose.yaw = yaw;
+            pose.elevation = elevation;
+            pose.pan += offset;
+        }
+        pose.yaw = super::camera_motion::wrap_angle(pose.yaw + orbit.x);
+        pose.elevation = super::camera_motion::wrap_angle(pose.elevation + orbit.y);
+        pose.pan = (pose.pan + pan).clamp(Vec2::splat(-2.), Vec2::splat(2.));
+        self.stop_motion();
+        self.apply(pose);
+    }
+
     pub(super) fn stop_motion(&mut self) {
         *self.enabled = false;
         self.motion.wobble = false;
@@ -103,6 +122,13 @@ pub(super) struct Runtime {
     motion: camera_motion::Runtime,
     time: Option<Instant>,
     base: Option<Pose>,
+}
+
+impl Runtime {
+    pub(super) fn take_visible_motion(&mut self) -> Option<((f32, f32), Vec2)> {
+        let motion = std::mem::take(&mut self.motion);
+        motion.active.then_some((motion.angles, motion.pan))
+    }
 }
 
 pub(super) fn views(module: &mut (impl Controlled + ?Sized), ui: &mut Ui) {

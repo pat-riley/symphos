@@ -37,6 +37,8 @@ pub struct SymphosApp {
     #[cfg(feature = "development")]
     design_system: crate::development::gallery::Gallery,
     midi_runtime: Option<crate::midi::Runtime>,
+    controller: crate::controller::Controller,
+    controller_height: f32,
     midi_controller: crate::midi::mapping::Controller,
     signal_runtime: Option<crate::signals::Runtime>,
     signal_ui: crate::signals::ui::Shared,
@@ -110,6 +112,8 @@ impl SymphosApp {
         let mut app = Self {
             midi_runtime: Some(midi_runtime),
             signal_runtime,
+            controller: Default::default(),
+            controller_height: 272.0,
             midi_controller: Default::default(),
             signal_ui: Default::default(),
             scene_macros: Default::default(),
@@ -1946,6 +1950,9 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
                 );
             });
         });
+        if signals_open || macros_open {
+            self.controller.open = false;
+        }
         self.scene_macros.open = macros_open;
         {
             let mut panel = self.signal_ui.lock().unwrap_or_else(|e| e.into_inner());
@@ -2110,7 +2117,7 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
                 signals_open,
                 "Signals",
                 "Show / hide Signals · Ctrl + Shift + B",
-                dock_rect.width() * 0.5,
+                dock_rect.width() / 3.0,
             )
             .clicked()
             {
@@ -2121,11 +2128,29 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
                 macros_open,
                 "Macros",
                 "Show / hide Macros · Ctrl + B",
-                dock_rect.width() * 0.5,
+                dock_rect.width() / 3.0,
             )
             .clicked()
             {
                 self.toggle_macros();
+            }
+            if dock_toggle(
+                ui,
+                self.controller.open,
+                "Controller",
+                "Show or hide controller inputs",
+                dock_rect.width() / 3.0,
+            )
+            .clicked()
+            {
+                self.controller.open = !self.controller.open;
+                self.signal_ui
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .show_signals = false;
+                self.scene_macros.open = false;
+                self.inspecting_signal = false;
+                self.inspecting_macro = None;
             }
         });
         signals_open = self
@@ -2161,6 +2186,34 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
                 show_gaps,
             );
             self.scene_macro_bar(ui, dock);
+        } else if self.controller.open {
+            let dock = resize_performance_dock(
+                ui,
+                &mut layout,
+                &mut self.controller_height,
+                DockKind::Controller,
+                &self.theme,
+                show_gaps,
+            );
+            let bounds = dock.shrink(10.);
+            let mut panel = ui.new_child(
+                egui::UiBuilder::new()
+                    .id_salt("controller-dock")
+                    .max_rect(bounds),
+            );
+            panel.set_clip_rect(bounds.intersect(ui.clip_rect()));
+            let pane = self
+                .tiles
+                .is_some()
+                .then(|| &mut self.panes[self.selected_pane]);
+            let remove = self
+                .controller
+                .show(&mut panel, pane, self.midi_runtime.as_mut());
+            if let Some(index) = remove {
+                self.begin_edit(true);
+                self.panes[self.selected_pane].gamepad.remove(index);
+                self.finish_edit();
+            }
         }
         if let Some(sidebar_rect) = layout.sidebar {
             ui.painter()
@@ -2384,6 +2437,16 @@ impl eframe::App for SymphosApp {
             .as_secs_f32()
             .max(1.0e-4);
         self.last_frame = now;
+        self.controller.poll();
+        let active = self.tiles.is_some()
+            && ui.input(|i| i.focused)
+            && !self.workspace_menu_blocked(ui.ctx())
+            && !self.scene_library.open
+            && !crate::shortcuts::editing_text(ui.ctx())
+            && !egui::Popup::is_any_open(ui.ctx());
+        let target = self.panel_fullscreen.unwrap_or(self.selected_pane);
+        self.controller
+            .apply(active.then(|| &mut self.panes[target]), elapsed);
         self.performance.begin(Duration::from_secs_f32(elapsed));
         self.display_fps += (elapsed.recip() - self.display_fps) * 0.08;
         let captured = self.engine.analysis().snapshot.load_full();
@@ -2558,6 +2621,29 @@ impl eframe::App for SymphosApp {
             self.scene_action(action);
         }
 
+        if let Some((target, parameter, control)) = crate::controller::take_assignment(ui.ctx())
+            && let Some(index) = self.panes.iter().position(|p| {
+                p.instance_id() == target.pane
+                    && p.kind == target.kind
+                    && (p.kind != ModuleKind::External || p.external.active == target.external_id)
+            })
+        {
+            self.begin_edit(true);
+            let visualizer_id = self.panes[index].gamepad_visualizer_id().to_owned();
+            let bindings = &mut self.panes[index].gamepad;
+            bindings.retain(|b| {
+                b.visualizer_id != visualizer_id
+                    || (b.control != control && b.parameter.field != parameter.field)
+            });
+            if bindings.len() < 256 {
+                bindings.push(crate::controller::Binding {
+                    visualizer_id,
+                    parameter,
+                    control,
+                });
+            }
+            self.finish_edit();
+        }
         if let Some(snapshot) = self.midi_runtime.as_ref().map(|m| m.snapshot.load_full()) {
             let binding_edit = self.midi_controller.pending_change(ui.ctx(), &snapshot);
             if binding_edit {
@@ -2880,6 +2966,8 @@ mod workspace_interaction_tests {
     fn app() -> SymphosApp {
         SymphosApp {
             midi_runtime: None,
+            controller: Default::default(),
+            controller_height: 272.0,
             midi_controller: Default::default(),
             signal_runtime: None,
             signal_ui: Default::default(),
@@ -4235,6 +4323,20 @@ mod workspace_interaction_tests {
         assert!(app.capture_scene() == scene);
         assert_eq!(app.recording.target_fps(), recording_fps);
         assert_eq!(app.selected_node, capture);
+
+        let controller = nav("Controller");
+        assert!(controller.left() >= macros.right() && controller.right() < fps.left());
+        click(&mut app, controller.center());
+        assert!(app.controller.open);
+        let out = workspace_frame(&mut app, &ctx, now, vec![]);
+        assert!(
+            out.shapes
+                .iter()
+                .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.job.text == "MIDI"))
+        );
+        click(&mut app, signals.center());
+        workspace_frame(&mut app, &ctx, now, vec![]);
+        assert!(!app.controller.open && app.signal_ui.lock().unwrap().show_signals);
     }
 
     #[test]
@@ -4990,13 +5092,12 @@ mod workspace_interaction_tests {
         click(&mut app, appearance);
         assert!(app.pane_highlighted);
         // Empty footer space also deselects, without closing the inspector.
-        // The dock controls now occupy the old hard-coded x=400 position.
-        let macros = ctx
-            .data(|d| d.get_temp::<Rect>(egui::Id::new(("test-dock-toggle", "Macros"))))
+        let last_tab = ctx
+            .data(|d| d.get_temp::<Rect>(egui::Id::new(("test-dock-toggle", "Controller"))))
             .unwrap();
         click(
             &mut app,
-            Pos2::new(macros.right() + 12.0, macros.center().y),
+            Pos2::new(last_tab.right() + 5.0, last_tab.center().y),
         );
         assert!(!app.pane_highlighted);
         assert!(app.sidebar_open);
@@ -5788,6 +5889,7 @@ mod workspace_interaction_tests {
                         );
                         if let Some(kind) = dock {
                             let height = match kind {
+                                DockKind::Controller => app.controller_height,
                                 DockKind::Signals => app.signals_height,
                                 DockKind::Macros => app.macros_height,
                             };
@@ -6117,10 +6219,10 @@ fn dock_toggle(
         .visuals()
         .text_color()
         .gamma_multiply(if open { 1.0 } else { 0.8 });
-    let icon = if label == "Signals" {
-        icons::Icon::Levels
-    } else {
-        icons::Icon::Knob
+    let icon = match label {
+        "Signals" => icons::Icon::Levels,
+        "Controller" => icons::Icon::Controller,
+        _ => icons::Icon::Knob,
     };
     let compact = width < 50.0;
     let galley = ui
@@ -6403,30 +6505,35 @@ fn workspace_layout_animated(
 
 #[derive(Clone, Copy)]
 enum DockKind {
+    Controller,
     Signals,
     Macros,
 }
 impl DockKind {
     fn id(self) -> &'static str {
         match self {
+            Self::Controller => "controller-resize",
             Self::Signals => "signals-resize",
             Self::Macros => "macros-resize",
         }
     }
     fn label(self) -> &'static str {
         match self {
+            Self::Controller => "Controller",
             Self::Signals => "Signals",
             Self::Macros => "Macros",
         }
     }
     fn default_height(self) -> f32 {
         match self {
+            Self::Controller => 272.0,
             Self::Signals => workspace::default_signals_height(),
             Self::Macros => workspace::default_macros_height(),
         }
     }
     fn minimum(self) -> f32 {
         match self {
+            Self::Controller => 180.0,
             Self::Signals => crate::signals::ui::MIN_DOCK_HEIGHT,
             Self::Macros => workspace::default_macros_height(),
         }

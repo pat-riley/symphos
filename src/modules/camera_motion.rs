@@ -1,6 +1,6 @@
 //! Camera animation is presentation state; only its recipe and starting view are saved.
 use super::property_row;
-fn wrap_angle(v: f32) -> f32 {
+pub(super) fn wrap_angle(v: f32) -> f32 {
     (v + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI
 }
 use crate::{help::HoverHelp, parameter::Parameter};

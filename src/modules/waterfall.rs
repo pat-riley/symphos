@@ -380,6 +380,13 @@ impl Waterfall {
         self.pan = Vec2::ZERO;
     }
 
+    pub(super) fn navigate_gamepad(&mut self, orbit: Vec2, pan: Vec2) {
+        self.stop_camera_motion();
+        self.yaw = wrap_angle(self.yaw + orbit.x);
+        self.elevation = wrap_angle(self.elevation + orbit.y);
+        self.pan = (self.pan + pan).clamp(Vec2::splat(-2.), Vec2::splat(2.));
+    }
+
     fn orbit(&mut self, delta: Vec2) {
         self.stop_camera_motion();
         self.yaw = wrap_angle(self.yaw + delta.x * 0.008);
