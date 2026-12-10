@@ -15,6 +15,12 @@ for staged review and compatibility. Keep PipeWire/audio callbacks free of
 allocation, locks, logging and analysis work. Discuss broad public APIs before
 building multiple implementations around them.
 
+## Help maintain the project
+
+To get involved, introduce yourself in [Discussions](https://github.com/pat-riley/symphos/discussions) with the platforms you can test or the subsystem you know. Useful first tasks include reproducing a capture issue, checking a visualizer against a saved project, or running the hardware checks in the [release guide](docs/releasing.md).
+
+For bug triage, ask for **Settings → Help & About → Copy build info**, the platform, and the smallest project or steps that reproduce the problem. For pull requests, check the user-visible behavior, project compatibility, and test evidence. Changes to `main` go through a pull request with passing Linux and macOS CI and resolved review conversations.
+
 ## Build and run
 
 Install stable Rust with rustfmt and Clippy, Python 3.11+, CMake 3.21+, and a C++ compiler.

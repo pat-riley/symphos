@@ -3,11 +3,7 @@
 Symphos is pre-release software. Security fixes target the current maintained
 source branch; no older binary-release support schedule is promised yet.
 
-For a suspected vulnerability, use the repository's **Security → Report a
-vulnerability** private channel if available. If it is unavailable, open an issue
-requesting a private reporting route without exploit details, credentials,
-personal files, or private project content. Do not post a working exploit publicly
-before maintainers have had an opportunity to assess it.
+Send suspected vulnerabilities directly to the maintainers using GitHub’s [private vulnerability reporting form](https://github.com/pat-riley/symphos/security/advisories/new).
 
 Useful reports include the affected commit/version, platform, minimal reproduction,
 impact, and a small non-sensitive fixture. Project/preset/media parsing, native
