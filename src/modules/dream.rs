@@ -103,6 +103,66 @@ impl Settings {
         }
     }
 }
+pub(super) const UNDERTOW: super::registered::Registration = super::registered::Registration {
+    id: "io.symphos.season-one.undertow",
+    kind: super::ModuleKind::Undertow,
+    sections: {
+        use super::SettingsSection::*;
+        &[Geometry, Frequency, Response, Flow, Appearance, Camera]
+    },
+    defaults: || super::ModuleSettings::Undertow(Box::new(Settings::for_kind(Kind::Undertow))),
+    normalize: |settings| undertow_settings_mut(settings).sanitize(),
+    create: |settings| {
+        let mut dream = Undertow(Dream::new(Kind::Undertow));
+        super::registered::Instance::apply(&mut dream, settings);
+        Box::new(dream)
+    },
+};
+
+fn undertow_settings_mut(settings: &mut super::ModuleSettings) -> &mut Settings {
+    let super::ModuleSettings::Undertow(s) = settings else {
+        unreachable!("Undertow registration")
+    };
+    s
+}
+
+struct Undertow(Dream);
+
+impl super::registered::Instance for Undertow {
+    fn snapshot(&self) -> super::ModuleSettings {
+        super::ModuleSettings::Undertow(Box::new(self.0.settings_snapshot()))
+    }
+    fn apply(&mut self, settings: &super::ModuleSettings) {
+        let super::ModuleSettings::Undertow(s) = settings else {
+            unreachable!("Undertow registration")
+        };
+        self.0.apply_settings(s);
+    }
+    fn controls(&mut self, ui: &mut egui::Ui) {
+        self.0.controls(ui);
+    }
+    fn set_palette(&mut self, palette: Palette) {
+        self.0.set_palette(palette);
+    }
+    fn camera(&mut self) -> Option<&mut dyn camera::Controlled> {
+        Some(&mut self.0)
+    }
+    fn clear_input(&mut self) {
+        self.0.clear_input_history();
+    }
+    fn draw(&mut self, ctx: super::registered::Draw<'_>, runtime: &mut camera::Runtime) {
+        camera::draw(
+            &mut self.0,
+            runtime,
+            ctx.ui,
+            ctx.rect,
+            ctx.now,
+            true,
+            |m, ui| m.draw(ui, ctx.rect, ctx.audio, ctx.theme, ctx.now, ctx.live),
+        );
+    }
+}
+
 pub(super) struct Dream {
     kind: Kind,
     settings: Settings,
@@ -264,7 +324,14 @@ impl Dream {
             now.saturating_duration_since(t).as_secs_f32().min(0.1)
         });
         self.last = Some(now);
-        self.time += f64::from(dt);
+        // Integrate the current speed so a live flow knob changes velocity
+        // continuously, even after hours of playback.
+        let speed = if self.kind == Kind::Undertow {
+            self.settings.flow
+        } else {
+            1.
+        };
+        self.time += f64::from(dt) * f64::from(speed);
         self.data.settings = self.settings.frequency.clone();
         if live {
             self.data.update(audio, now);
@@ -405,6 +472,25 @@ impl camera::Controlled for Dream {
 mod tests {
     use super::*;
     use crate::modules::{ModuleKind, ModulePane, PaneState};
+    #[test]
+    fn undertow_flow_changes_velocity_without_jumping_or_drifting_at_zero() {
+        use std::time::Duration;
+        let mut m = Dream::new(Kind::Undertow);
+        let audio = crate::analysis::test_audio_frame(&[]);
+        let t = Instant::now();
+        m.time = 7200.;
+        m.settings.flow = 2.;
+        m.update(&audio, t, false);
+        m.update(&audio, t + Duration::from_millis(50), false);
+        assert!((m.time - 7200.10).abs() < 1e-6);
+        m.settings.flow = 0.;
+        let stopped = m.time;
+        m.update(&audio, t + Duration::from_millis(100), false);
+        assert_eq!(m.time, stopped);
+        m.settings.flow = 0.5;
+        m.update(&audio, t + Duration::from_millis(150), false);
+        assert!((m.time - stopped - 0.025).abs() < 1e-6);
+    }
     #[test]
     fn nineteen_component_projects_upgrade_and_roundtrip_without_replacing_saved_types() {
         let original = ModulePane::new(ModuleKind::Filament).snapshot();

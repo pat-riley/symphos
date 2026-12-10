@@ -35,11 +35,20 @@ cargo run -p symphos-visualizer-sdk --bin symphos-visualizer-check -- crates/sym
 cargo test -p symphos-visualizer-sdk
 ```
 
+For the native instance pilot, follow `UNDERTOW` in `src/modules/dream.rs`
+and the host contract in `src/modules/registered.rs`. Supply the manifest ID,
+legacy kind, inspector sections, default settings, dormant settings validation
+and constructor. Add the registration to `FACTORIES`. Each pane can create its
+own live instance; the host calls its render, inspector, camera and audio-reset
+hooks. Saving reads creative settings from either a live or a dormant slot.
+The v2 adapter keeps the existing enum tag, pane ID and macro field paths.
+The regression fixture in `tests/fixtures/undertow-v2.symphos.json` exercises
+restoration, live modulation, offstage morphing and re-open.
+
 Successful metadata validation does not install the example. The current desktop
-rejects unknown native factories and unimplemented runtimes. New reviewed native
-code still needs `ModuleKind`/`ModuleSettings`, per-pane runtime, camera and draw
-dispatch integration, macro/section banks and migrations, an icon, and a bundled
-manifest entry. Keep existing ordering/serialized enum names unchanged; append
+rejects unknown native factories and unimplemented runtimes. New registered native types still need the legacy
+`ModuleKind`/`ModuleSettings` adapters, macro/section banks and migrations,
+an icon and a bundled manifest entry. Keep existing ordering/serialized enum names unchanged; append
 new native types and add complete legacy fixtures. This integration cost is
 precisely what the next instance-registry milestone is intended to remove.
 

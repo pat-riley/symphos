@@ -1,12 +1,16 @@
 //! The install/catalog boundary. The current host only resolves reviewed,
 //! compiled factories. Parsing metadata never makes downloaded code executable.
-use crate::modules::ModuleKind;
+use crate::modules::{
+    ModuleKind,
+    registered::{FACTORIES, Registration},
+};
 use std::sync::OnceLock;
 use symphos_visualizer_sdk::{Category, PackageManifest, Runtime, VisualizerDescriptor};
 
 pub struct Registry {
     pub packages: Vec<PackageManifest>,
     pub groups: Vec<(String, Vec<ModuleKind>)>,
+    pub(crate) factories: Vec<&'static Registration>,
     entries: Vec<(ModuleKind, usize, usize)>,
 }
 impl Registry {
@@ -34,6 +38,22 @@ impl Registry {
         if entries.len() != ModuleKind::ALL.len() {
             return Err("Bundled catalog must account for every compiled factory".into());
         }
+        // Bind the published ID and the legacy enum address together at startup.
+        // A rename or accidental rebind must never load a different renderer.
+        let mut factories = Vec::new();
+        for &factory in FACTORIES {
+            let matches = entries.iter().any(|(kind, p, v)| {
+                *kind == factory.kind && packages[*p].visualizers[*v].id == factory.id
+            });
+            if !matches
+                || factories
+                    .iter()
+                    .any(|f: &&Registration| f.kind == factory.kind)
+            {
+                return Err(format!("Invalid instance registration for {}", factory.id));
+            }
+            factories.push(factory);
+        }
         let groups = Category::ALL
             .into_iter()
             .filter_map(|category| {
@@ -48,8 +68,16 @@ impl Registry {
         Ok(Self {
             packages,
             groups,
+            factories,
             entries,
         })
+    }
+    pub(crate) fn factory(&self, kind: ModuleKind) -> &'static Registration {
+        self.factories
+            .iter()
+            .copied()
+            .find(|f| f.kind == kind)
+            .expect("registered native factory")
     }
     pub fn descriptor(&self, kind: ModuleKind) -> &VisualizerDescriptor {
         let (_, p, v) = self

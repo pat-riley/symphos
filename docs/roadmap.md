@@ -25,8 +25,9 @@ using the same bounded rendering, parameter, persistence and verification conven
 The [visualizer package foundation](visualizer-packages.md) now extracts the shared
 numeric contract into an experimental SDK crate and drives the browser through
 stable-ID core, studio and season manifests. [Contributor instructions](visualizer-authoring.md)
-and a standalone manifest checker are included. Runtime instances and project
-storage still use the legacy compiled catalog; independent installation is not shipped.
+and a standalone manifest checker are included. Undertow is the first visualizer
+with a registered, on-demand runtime instance. Projects and macros retain their
+v2 addresses. Independent installation and a second renderer type are upcoming.
 
 Audio responsiveness and sustained playback remain priorities. The output window
 reuses the full-resolution recording renderer; its first scope is one pinned

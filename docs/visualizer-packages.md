@@ -43,8 +43,12 @@ separate; bundled dependencies retain their own upstream licenses.
 
 ## What is still coupled
 
-Runtime construction/render dispatch still uses `ModuleKind`, `ModuleSettings`
-and pane-owned concrete Rust renderers. Legacy projects store component settings,
+Undertow is the first registered native instance. The catalog binds
+`io.symphos.season-one.undertow` to its compiled factory. A pane holds Undertow's
+creative settings until the renderer or its controls are needed. Switching away
+releases the live instance on the next draw. Macro edits, snapshot recall and
+project saves can all address dormant settings. The other visualizers still
+use pane-owned concrete renderers. Legacy projects store component settings,
 inspector selections and macro banks in fixed enum/array schemas. A new native
 visualizer therefore still requires an app rebuild and compatibility tests.
 The new stable catalog IDs are not a claim that existing project files have
@@ -69,9 +73,10 @@ library loader or remote-code execution path in this milestone.
    per-pane instance IDs and parameter keys. Migrate legacy enums/arrays through
    an explicit compatibility adapter, with old-project fixtures and missing
    package placeholders that retain opaque settings, mappings and media refs.
-2. **Prove the host contract with a vertical slice.** Move one new field renderer
-   behind a registered factory, settings/parameter schema and update/render/reset
-   lifecycle. Feed immutable, host-owned audio and virtual clock; own pause,
+2. **Prove the host contract across renderer types.** Undertow exercises a
+   registered native factory, lazy instance lifetime, inspector and camera,
+   settings snapshots and the common render path. Move a second, unrelated
+   renderer onto this interface and extract its parameter schema. Feed immutable, host-owned audio and virtual clock; own pause,
    source changes, backgrounds, media resolution, palettes, camera, output and
    recording in the harness. Render to a host target without app chrome. Compare
    it to the existing implementation and convert a second unrelated type before

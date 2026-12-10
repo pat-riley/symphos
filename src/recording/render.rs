@@ -416,8 +416,14 @@ mod tests {
                 if let ModuleSettings::Cymatics(s) = &mut settings {
                     s.apply_look(form);
                 } else {
-                    crate::macros::set(&mut settings, "form", form as f64);
-                    crate::macros::set(&mut settings, "auto_orbit", 0.);
+                    let sculpture = match &mut settings {
+                        ModuleSettings::Cathedral(s)
+                        | ModuleSettings::Asterion(s)
+                        | ModuleSettings::Undertow(s) => s,
+                        _ => unreachable!("sculpture in this contact sheet"),
+                    };
+                    sculpture.form = form;
+                    sculpture.auto_orbit = false;
                 }
                 pane.apply_macro_settings(&settings);
                 let mut output = Output::new(state.clone(), [640, 360], 60);
@@ -429,13 +435,14 @@ mod tests {
                     24
                 };
                 let mut timings = Vec::new();
+                let mut initial = Vec::new();
                 for tick in 0..frames {
                     let began = std::time::Instant::now();
                     output.draw(
                         &mut pane,
                         &audio,
                         &theme,
-                        true,
+                        kind != ModuleKind::Undertow,
                         tick as f64 / 60.,
                         Some(&send),
                         &stats,
@@ -449,6 +456,24 @@ mod tests {
                         .unwrap();
                     if tick > 10 {
                         timings.push(began.elapsed().as_secs_f64() * 1000.);
+                    }
+                    // Isolate the internal current from camera motion and audio.
+                    if kind == ModuleKind::Undertow {
+                        if tick == 0 {
+                            initial = video.bytes.clone();
+                        } else if tick + 1 == frames {
+                            let changed = initial
+                                .as_chunks::<4>()
+                                .0
+                                .iter()
+                                .zip(video.bytes.as_chunks::<4>().0)
+                                .filter(|(a, b)| (0..3).any(|i| a[i].abs_diff(b[i]) > 16))
+                                .count();
+                            assert!(
+                                changed > 640 * 360 / 100,
+                                "stationary Undertow form {form}: {changed} pixels moved"
+                            );
+                        }
                     }
                     if tick + 1 == frames {
                         for pixel in video.bytes.as_chunks_mut::<4>().0 {

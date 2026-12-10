@@ -60,12 +60,19 @@ fn asterion(p:vec3f)->vec2f {
  return vec2f(max(d,length(p)-2.15),material);
 }
 fn undertow(p:vec3f)->vec2f {
- var q=p;let phase=f.clock.x*f.motion.x;
- let xz=rot(q.xz,q.y*f.shape.w*0.6+phase*0.12);q=vec3f(xz.x,q.y,xz.y);
+ // The host integrates Internal flow into phase. Long swells cross the
+ // whole membrane, including the reef's outer shell and both vortex rings.
+ let phase = f.clock.x;
+ let swell = sin(1.7*p.x + 0.85*p.z - 1.9*phase);
+ let cross_sea = sin(1.6*p.z - 0.55*p.x + 1.27*phase);
+ let lift = (0.32 + 0.10*f.audio.x*f.motion.y)*swell + 0.16*cross_sea;
+ var q = vec3f(p.x + 0.14*cos(1.45*p.y - 1.2*phase), p.y - lift, p.z);
+ let xz = rot(q.xz, q.y*f.shape.w*0.45 + 0.28*sin(0.93*phase + q.y));
+ q = vec3f(xz.x, q.y, xz.y);
  let a=atan2(q.z,q.x);let spectrum=band(fract(a/TAU+0.5));
  let ripple=sin(a*clamp(f.shape.x,3.0,9.0)+phase+q.y*2.0)*0.11;
  let radius=0.95+ripple+spectrum*f.motion.y*0.3;
- let wave=sin(a*3.0-phase*0.35)*0.26;
+ let wave=sin(a*3.0-phase*1.22)*0.26;
  var d=torus(vec3f(q.x,q.y+wave,q.z),radius,f.shape.z*1.2);
  let g=q*(2.7+f.shape.x*0.15);
  let gyroid=(sin(g.x)*cos(g.y)+sin(g.y)*cos(g.z)+sin(g.z)*cos(g.x))/4.5;
