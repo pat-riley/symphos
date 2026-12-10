@@ -22,11 +22,16 @@ and [release gates](releasing.md). These are implemented features, pending the
 explicit physical-display, signed/notarized clean-install and long-duration checks.
 It also adds [three imagined-world visualizers and Cymatics refinements](imagined-worlds.md),
 using the same bounded rendering, parameter, persistence and verification conventions.
+The [visualizer package foundation](visualizer-packages.md) now extracts the shared
+numeric contract into an experimental SDK crate and drives the browser through
+stable-ID core, studio and season manifests. [Contributor instructions](visualizer-authoring.md)
+and a standalone manifest checker are included. Runtime instances and project
+storage still use the legacy compiled catalog; independent installation is not shipped.
 
 Audio responsiveness and sustained playback remain priorities. The output window
 reuses the full-resolution recording renderer; its first scope is one pinned
 component, with the editor remaining usable independently. Full-layout/layered
-output, the Export dock, authoring SDK, VST and community hosting remain future
+output, the Export dock, installable authoring runtime, VST and community hosting remain future
 work. The pinned eframe patch addresses hidden-parent cadence for visible output.
 
 Projects/scenes, scene and component presets, Undo/Redo, macros, signal insert
@@ -263,6 +268,16 @@ it, and restore a usable layout even when the available displays have changed.
 
 ## 6. Effects and shader scenes
 
+- Complete the [package architecture milestones](visualizer-packages.md): migrate
+  fixed settings/macro banks to stable-ID runtime instances and missing-package
+  placeholders; prove the factory/update/render/reset contract with unrelated
+  built-ins; then validate/install bounded declarative GPU packages independently
+  of app releases. Core sound tools and curated seasonal collections share the
+  same host. Preserve projects across package absence, updates and rollback.
+- Follow independent installation with creator submissions, signed/versioned
+  artifacts, offline entitlements and a free/paid visualizer catalog. Marketplace
+  discovery and billing stay separate from audio/rendering. The exit gate is a
+  season that installs and restores saved scenes without rebuilding Symphos.
 - Add trails, blur, bloom, feedback, distortion, color grading, and compositing.
 - Expose a stable GPU input block containing time, resolution, audio signals,
   beat state, and selected FFT data.

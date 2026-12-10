@@ -160,30 +160,7 @@ impl ModuleKind {
     ];
 
     pub fn label(self) -> &'static str {
-        match self {
-            Self::Cathedral => "Cathedral",
-            Self::Asterion => "Asterion",
-            Self::Undertow => "Undertow",
-            Self::Filament => "Filament",
-            Self::SpectralBloom => "Spectral Bloom",
-            Self::ParticleWaves => "Particle Waves",
-            Self::Cymatics => "Cymatics",
-            Self::Milkdrop => "MilkDrop",
-            Self::Orbital => "Magnosphere",
-            Self::Resonance => "Lotus Flower",
-            Self::Rings => "3D Rings",
-            Self::Cylinder => "3D Cylinder",
-            Self::Sphere => "3D Sphere",
-            Self::Waterfall => "3D Waterfall",
-            Self::Spectrum => "Frequency spectrum",
-            Self::Waveform => "Waveform",
-            Self::Spectrogram => "Spectrogram",
-            Self::Stereometer => "Stereometer",
-            Self::Oscilloscope => "Oscilloscope",
-            Self::Veroni => "Veroni",
-            Self::Strata => "Strata",
-            Self::Flux => "Flux",
-        }
+        &crate::visualizer_catalog::builtin().descriptor(self).name
     }
 
     pub fn icon(self) -> Icon {
@@ -214,30 +191,9 @@ impl ModuleKind {
     }
 
     pub fn subtitle(self) -> &'static str {
-        match self {
-            Self::Cathedral => "Resonant architecture of light",
-            Self::Asterion => "Recursive crystalline growth",
-            Self::Undertow => "Spectral vortices and tidal membranes",
-            Self::Filament => "Woven 3D thread sculptures",
-            Self::SpectralBloom => "Sculptural spectrum, strands and feedback",
-            Self::ParticleWaves => "Layered spectral particle ribbons",
-            Self::Cymatics => "Audio-driven vibrating plates",
-            Self::Milkdrop => "MilkDrop-compatible presets",
-            Self::Orbital => "Elastic orbs and particle fields",
-            Self::Resonance => "Spectrum-driven petal layers",
-            Self::Rings => "Orbital waveform rings",
-            Self::Cylinder => "Cylindrical frequency history",
-            Self::Sphere => "Spherical frequency history",
-            Self::Waterfall => "3D frequency history",
-            Self::Spectrum => "Frequency levels",
-            Self::Waveform => "Audio over time",
-            Self::Spectrogram => "Frequency over time",
-            Self::Stereometer => "Stereo image & phase",
-            Self::Oscilloscope => "Signal shape & cycle",
-            Self::Strata => "Audio-reactive layered sculpture",
-            Self::Flux => "3D particle currents",
-            Self::Veroni => "Audio-reactive cellular flow",
-        }
+        &crate::visualizer_catalog::builtin()
+            .descriptor(self)
+            .summary
     }
 
     pub fn description(self) -> &'static str {

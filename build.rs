@@ -96,6 +96,7 @@ fn main() {
     let mut files = Vec::new();
     sources(Path::new("src"), &mut files);
     sources(Path::new("crates"), &mut files);
+    sources(Path::new("visualizers"), &mut files);
     sources(Path::new("vendor/eframe"), &mut files);
     sources(Path::new("assets/scene-packs"), &mut files);
     sources(Path::new("assets/milkdrop"), &mut files);

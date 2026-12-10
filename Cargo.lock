@@ -2710,7 +2710,16 @@ dependencies = [
  "rtrb",
  "serde",
  "serde_json",
+ "symphos-visualizer-sdk",
  "symphos-visuals",
+]
+
+[[package]]
+name = "symphos-visualizer-sdk"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

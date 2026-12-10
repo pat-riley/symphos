@@ -5,6 +5,12 @@ All notable changes to Symphos will be documented here. The project follows
 
 ## [Unreleased]
 
+- Extract the numeric parameter contract and versioned manifest validator into a
+  separate experimental SDK crate. Drive the browser from stable-ID core/studio/
+  season manifests; add a checker, creator example and authoring/architecture docs.
+  Native runtime/project storage still require an app rebuild; independent
+  downloads, paid entitlements and shader loading remain staged work.
+
 - Add a dedicated clean Output Window with a pinned component, configurable
   canvas resolution/cadence, native fullscreen, and shared editor/recording preview.
 - Add scene-level A/B performance looks and continuous morphing across mapped

@@ -15,53 +15,10 @@ pub const NAV_HEIGHT: f32 = NAV_CONTROL_HEIGHT + 2.0 * NAV_PADDING;
 pub const TOOL_RAIL_WIDTH: f32 = 44.0;
 const TOOL_SIZE: f32 = 32.0;
 
-// Presentation-only groups: serialized component identities and order are unchanged.
-const COMPONENT_GROUPS: &[(&str, &[ModuleKind])] = &[
-    (
-        "Primitives",
-        &[
-            ModuleKind::Spectrum,
-            ModuleKind::Waveform,
-            ModuleKind::Spectrogram,
-            ModuleKind::Stereometer,
-            ModuleKind::Oscilloscope,
-        ],
-    ),
-    (
-        "3D Visualizations",
-        &[
-            ModuleKind::Waterfall,
-            ModuleKind::Sphere,
-            ModuleKind::Cylinder,
-            ModuleKind::Rings,
-            ModuleKind::Resonance,
-            ModuleKind::Filament,
-            ModuleKind::Strata,
-        ],
-    ),
-    (
-        "Particles & Flow",
-        &[
-            ModuleKind::Flux,
-            ModuleKind::Orbital,
-            ModuleKind::ParticleWaves,
-            ModuleKind::SpectralBloom,
-        ],
-    ),
-    (
-        "Surfaces & Patterns",
-        &[ModuleKind::Veroni, ModuleKind::Cymatics],
-    ),
-    (
-        "Imagined Worlds",
-        &[
-            ModuleKind::Cathedral,
-            ModuleKind::Asterion,
-            ModuleKind::Undertow,
-        ],
-    ),
-    ("Shader Visuals", &[ModuleKind::Milkdrop]),
-];
+// Package-backed metadata is independent of legacy enum/macro-bank ordering.
+fn component_groups() -> &'static [(String, Vec<ModuleKind>)] {
+    &crate::visualizer_catalog::builtin().groups
+}
 
 pub const LIBRARY_WIDTH: f32 = workspace::default_library_width();
 
@@ -771,7 +728,8 @@ impl Manager {
         }
         egui::ScrollArea::vertical().id_salt("component-results").auto_shrink([false, false]).show(&mut child, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
-            for (index, &(category, kinds)) in COMPONENT_GROUPS.iter().enumerate() {
+            for (index, (category, kinds)) in component_groups().iter().enumerate() {
+                let category = category.as_str();
                 if index > 0 {
                     sidebar_rule(ui, rect);
                 }
@@ -789,7 +747,7 @@ impl Manager {
                         .default_open(true)
                         .show_unindented(ui, |ui| {
                             for &kind in kinds {
-                                ui.push_id(kind.label(), |ui| {
+                                ui.push_id(crate::visualizer_catalog::builtin().descriptor(kind).id.as_str(), |ui| {
                                     let (row, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 34.0), Sense::click_and_drag());
                                     let response = drag_cursor(response);
                                     if response.hovered() || response.dragged() { ui.painter().rect_filled(row, 0.0, ui.visuals().widgets.noninteractive.bg_fill); }
@@ -1112,11 +1070,12 @@ mod tests {
 
     #[test]
     fn browser_categories_keep_the_five_analyzers_as_primitives_and_cover_all_modules() {
-        let primitives = COMPONENT_GROUPS
+        let primitives = component_groups()
             .iter()
-            .find(|(name, _)| *name == "Primitives")
+            .find(|(name, _)| name == "Primitives")
             .unwrap()
-            .1;
+            .1
+            .as_slice();
         assert_eq!(primitives.len(), 5);
         for kind in [
             ModuleKind::Spectrum,
@@ -1127,7 +1086,7 @@ mod tests {
         ] {
             assert!(primitives.contains(&kind));
         }
-        let all: Vec<_> = COMPONENT_GROUPS
+        let all: Vec<_> = component_groups()
             .iter()
             .flat_map(|(_, kinds)| kinds.iter().copied())
             .collect();

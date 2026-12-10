@@ -4,6 +4,11 @@ Symphos is a native standalone audio visualizer. Small, reviewable contributions
 that improve creative workflows, responsiveness, and sustained playback are welcome.
 See [the roadmap](docs/roadmap.md) before starting a larger feature.
 
+For new visualizers, begin with [the authoring guide](docs/visualizer-authoring.md)
+and [package architecture](docs/visualizer-packages.md). The separate experimental
+SDK provides the app's numeric parameter contract and a manifest validator;
+native submissions still require review and compilation into the app.
+
 Read [the architecture](docs/architecture.md) before changing capture/analysis.
 The existing [development process](docs/development-process.md) remains the guide
 for staged review and compatibility. Keep PipeWire/audio callbacks free of

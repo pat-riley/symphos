@@ -1,0 +1,90 @@
+# Building a Symphos visualizer
+
+Status: source contributions work today; independently installable third-party
+visualizers do not yet. The SDK and JSON manifest format are experimental 0.1.
+Follow [the package architecture](visualizer-packages.md) for the explicit
+remaining runtime/persistence work. Do not ship a native dynamic library and
+expect the app to discover it.
+
+## Begin with an existing implementation
+
+- `src/modules/dream.rs` adapts Cathedral, Asterion and Undertow to shared audio,
+  parameter, camera and inspector conventions. `src/modules/dream/gpu.rs` is the
+  desktop callback adapter. Their GPU implementation lives independently in
+  `crates/symphos-visuals/src/dream.rs` and `dream.wgsl`.
+- `src/modules/filament.rs` is a CPU geometry example. Cymatics is a stateful
+  GPU simulation example. Use an implementation suited to the work rather than
+  treating one shader interface as the finished extension API.
+- `src/visualizer_catalog.rs` resolves bundled package descriptors to reviewed
+  factories. The core/studio/season manifests live under `visualizers/`.
+- The shared numeric contract is
+  `crates/symphos-visualizer-sdk/src/parameter.rs`; host context/instance addressing
+  stays in `src/parameter/schema.rs` pending the persistence migration.
+
+Copy the small descriptor template at
+`crates/symphos-visualizer-sdk/examples/manifest.json`. Choose a permanent lowercase
+reverse-domain package ID and a visualizer ID below that namespace. Display names
+may change; identities and parameter keys must not. Version is currently a numeric
+`major.minor.patch` triplet. `schema_version` and `host_api` are both 1;
+`settings_version` starts at 1 and changes only with an explicit settings migration.
+Entrypoints are logical factory names, never file paths, shell commands or URLs.
+Each package contains 1–128 descriptors and the manifest is capped at 1 MiB.
+
+```sh
+cargo run -p symphos-visualizer-sdk --bin symphos-visualizer-check -- crates/symphos-visualizer-sdk/examples/manifest.json
+cargo test -p symphos-visualizer-sdk
+```
+
+Successful metadata validation does not install the example. The current desktop
+rejects unknown native factories and unimplemented runtimes. New reviewed native
+code still needs `ModuleKind`/`ModuleSettings`, per-pane runtime, camera and draw
+dispatch integration, macro/section banks and migrations, an icon, and a bundled
+manifest entry. Keep existing ordering/serialized enum names unchanged; append
+new native types and add complete legacy fixtures. This integration cost is
+precisely what the next instance-registry milestone is intended to remove.
+
+## Creative and runtime contract
+
+Settings contain only creative recipes: finite parameters, palette/gradient,
+camera and media references. Never save GPU handles, textures, frame history,
+FFT/sample buffers, elapsed wall time or the state of the audio device. Preserve
+unknown/future settings at the host boundary; reject unsupported settings versions
+without silently substituting another visualizer.
+
+Use host-routed immutable `AnalysisFrame` data and the pane's virtual clock;
+do not capture audio, change playback or start a background device inside a
+renderer. Sound remains independent of UI FPS. Implement frame-rate-independent
+attack/release and bounded history; silence must settle, pause must hold and input
+epoch changes must clear stale response. Multiple panes must have independent
+simulation/camera state. The shared camera adapter keeps automatic motion out of
+saved settings and supports pause and manual navigation consistently.
+
+Numeric controls need a stable field path, name, range, safe range, default,
+integer/log behavior and raw scale. Use `Parameter` in the current host; it uses
+the SDK `ParameterSpec` for inspectors, macros, snapshots and MIDI. Keep help,
+units and semantics consistent. Inspector controls use shared dropdowns, grouped
+Geometry/Appearance/Camera tabs, gradient/color picker and scene background.
+
+Render into the host-provided rectangle/format, respect premultiplied alpha and
+the shared background, and omit editor UI from audience/recording output. Cache
+pipelines and targets; resize only on configuration changes. Bound texture sizes,
+particle/geometry counts, histories and ray work. Release inactive resources.
+Do not read files, access the network or run commands from a render/update path.
+Imported assets go through the project's generic media library. Package content
+and media resolution will be formalized in the installable host contract.
+
+## Submission evidence
+
+Run the normal/development workspace formatting, Clippy and tests in
+[CONTRIBUTING](../CONTRIBUTING.md). Include observable tests for serialization,
+legacy/default migration, bounds, silence/source resets, pause, two independent
+instances, macros and missing/future settings. Exercise every starting look and
+minimum/maximum controls through native GPU validation, audience output and
+recording; add native tests to the existing exact-size output suite.
+
+Show actual app renders, with source and asset licenses. Record OS, GPU, build,
+audio source, resolution, quality, frame-time tails, CPU/GPU/readback boundaries,
+capture drops and sustained memory observations. A short sample does not establish
+overnight stability or 4K/60 FPS. New package APIs stay experimental until at least
+two substantially different renderers pass the same lifecycle tests and the
+independent-installation exit gate.

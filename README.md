@@ -4,6 +4,11 @@
 
 # Symphos
 
+Visualizer creators: see the [authoring guide](docs/visualizer-authoring.md) and
+[core/season package architecture](docs/visualizer-packages.md). The app uses
+package-backed catalog metadata and an extracted parameter SDK; independent
+third-party installation and a marketplace remain staged architecture work.
+
 Symphos is a native, GPU-rendered audio analyzer and visualizer, developed for Omarchy
 and now available as a local macOS developer build. On Linux it captures microphones
 and system output through PipeWire; on macOS it captures system playback through

@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "host_api": 1,
+  "id": "org.example.first-season",
+  "name": "My First Season",
+  "version": "0.1.0",
+  "author": "Example creator",
+  "license": "MIT",
+  "collection": "season",
+  "access": "free",
+  "runtime": "bundled_native",
+  "visualizers": [
+    {
+      "id": "org.example.first-season.my-sculpture",
+      "name": "My Sculpture",
+      "summary": "A source contribution template; not installed or executable.",
+      "category": "three_dimensional",
+      "settings_version": 1,
+      "entrypoint": "MySculpture"
+    }
+  ]
+}

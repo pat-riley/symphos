@@ -29,6 +29,7 @@ mod scenes;
 mod shortcuts;
 mod signals;
 mod theme;
+mod visualizer_catalog;
 mod visuals;
 mod window_chrome;
 mod workspace;
@@ -50,6 +51,14 @@ fn main() -> eframe::Result {
             } else {
                 ""
             }
+        );
+        return Ok(());
+    }
+    if std::env::args().any(|arg| arg == "--list-visualizers") {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&visualizer_catalog::builtin().packages)
+                .expect("serialize bundled catalog")
         );
         return Ok(());
     }

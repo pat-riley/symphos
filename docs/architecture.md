@@ -1,5 +1,11 @@
 # Architecture
 
+The [visualizer package boundary](visualizer-packages.md) describes the current
+core/studio/season catalog, extracted numeric SDK contract and remaining runtime
+and persistence coupling. New visualizer contributors should start with
+[the authoring guide](visualizer-authoring.md). Catalog manifests are compiled
+metadata today; they do not enable downloaded code or independent installation.
+
 ## Runtime lanes
 
 1. **Capture lane** (PipeWire on Linux, Core Audio taps on macOS) negotiates float audio and copies interleaved
