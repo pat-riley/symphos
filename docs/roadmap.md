@@ -49,7 +49,9 @@ should be read against this inventory rather than as a list of unstarted work.
 | Address portable projects by ID | Implemented for known visualizers | Project saves write v3 IDs, versioned settings envelopes, ID-keyed section and macro banks, and addressed MIDI/A/B targets. The reader accepts v1, v2 and v3. Older app versions require a v2 copy. |
 | Install a free season offline | Implemented as a command-line pilot | Core profile starts with five sound tools. Importing Imagined Worlds adds three visualizers. The same executable accepts revised 0.1.x starting looks. Invalid updates preserve the last installed package. |
 | Recover a scene after uninstall | Implemented for known package types | The editor names the required package, output shows the scene background, and reinstall restores the saved parameters and macro targets. |
-| Handle arbitrary future packages | Next | Preserve unknown IDs, future payload versions, media, MIDI bindings and A/B values through open, edit and save. Today the reader rejects unsupported IDs/versions before applying the project. |
+| Open projects with unknown visualizer IDs | Implemented for portable v3 | Missing panes retain their ID, versioned JSON, embedded assets, per-pane macro bank and inspector section. Scene macro slots, signal links, MIDI bindings and A/B values survive edits and Save As. |
+| Install a matching visualizer and resume | Implemented for declarative contours | Install from the missing pane’s inspector. The same running host resolves the exact ID and settings version. [Tide Lace project and package](../examples/visualizers/tide-lace/) exercise the recovery path. |
+| Expand renderer compatibility | Next | Preserve newer versions of known native types, define migrations between package settings versions, and add installed packages to the creation browser. Then validate a bounded GPU package interface. |
 | Creator distribution | Planned | Introduce an independent renderer interface with resource limits and failure recovery, a graphical package manager, signed/versioned releases, rollback history and creator submissions. Verify a genuinely new renderer on an already-released host. |
 | Marketplace | Deferred | Free and paid packages use the same render contract. Add storefront and offline entitlement checks after independent creator packages work. |
 
@@ -61,6 +63,15 @@ background-only frame, saved v3, reinstalled the season and rendered the recover
 scene. A separate Metal test rendered all 22 visualizers at the requested output
 dimensions. The project reader also checks that older v3 catalogs can gain new
 built-ins without losing saved mappings.
+
+The Tide Lace regression opens an unknown pane, adds an Oscilloscope, renames
+the scene and saves and reopens it. It rejects a mismatched install, then
+activates the matching package. The saved fold is 0.68 and recalling Look B
+produces 0.92. The test compares the saved envelope, inspector section, legacy
+macro bank and scene mappings. A second test round-trips two unknown IDs with
+identical parameter names in one pane. On macOS, Metal readback verified a solid
+background before installation and visible contour geometry after installation
+on the same pane. The packaged CLI installer was checked in an isolated profile.
 
 The Core profile is opt-in during development. Desktop recovery, presets and the
 in-memory editor retain their legacy adapters. The release history and runnable

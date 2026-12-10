@@ -367,6 +367,7 @@ mod tests {
             d.insert_temp(
                 egui::Id::new(crate::macros::CONTEXT),
                 schema::ParameterContext {
+                    external_id: None,
                     pane: "test-component".into(),
                     kind: crate::modules::ModuleKind::Waterfall,
                 },

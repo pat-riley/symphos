@@ -219,6 +219,17 @@ impl SymphosApp {
                 }
             }
         }
+        for record in state.external.records.values_mut() {
+            if let Some(slots) = record.bank.as_mut().and_then(|b| b.as_array_mut()) {
+                for slot in slots {
+                    if let Some(pane) = slot.pointer_mut("/target/pane")
+                        && pane.as_str() == Some(&original_id)
+                    {
+                        *pane = serde_json::json!(destination_id);
+                    }
+                }
+            }
+        }
         let mut replacement = ModulePane::new(state.kind);
         replacement.restore(&state);
         self.panes[id] = replacement;

@@ -374,6 +374,11 @@ pub fn valid_settings(value: &impl Serialize) -> bool {
                         _ => true,
                     }
             }),
+            // External record payloads have their own versioned schema. They are
+            // inert until a compatible installed package explicitly reads them.
+            serde_json::Value::Object(map) if name == "external" && map.contains_key("records") => {
+                true
+            }
             serde_json::Value::Object(map) => map.iter().all(|(name, value)| bounded(value, name)),
             serde_json::Value::Array(values) => values.iter().all(|value| bounded(value, name)),
             _ => true,
@@ -386,7 +391,8 @@ fn valid_pane(pane: &PaneState) -> bool {
     if pane.instance_id.is_empty() || pane.instance_id.len() > 120 {
         return false;
     }
-    pane.audio_input.valid()
+    pane.external.valid(pane.kind)
+        && pane.audio_input.valid()
         && pane.milkdrop_presets.len() <= crate::milkdrop::preset::MAX_PRESETS
         && pane.milkdrop_presets.iter().all(|p| p.validate().is_ok())
         && pane.settings.len() == ModuleKind::ALL.len()
@@ -967,6 +973,7 @@ impl Session {
                     && current.ids().iter().zip(panes).all(|(id, saved)| {
                         let current = &self.panes[*id];
                         current.kind == saved.kind
+                            && current.external == saved.external
                             && current.sections == saved.sections
                             && current.settings == saved.settings
                     })

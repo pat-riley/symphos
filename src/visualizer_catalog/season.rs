@@ -149,6 +149,9 @@ impl Profile {
 }
 
 pub fn available(kind: ModuleKind) -> bool {
+    if kind == ModuleKind::External {
+        return false;
+    }
     PROFILE.get().is_none_or(|p| p.available(kind))
 }
 pub fn starting_look(kind: ModuleKind) -> Option<StartingLook> {

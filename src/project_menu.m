@@ -137,6 +137,16 @@ char *symphos_project_choose(int save, const char *initial) {
 }
 void symphos_project_path_free(char *path) { free(path); }
 
+char *symphos_contour_choose(void) {
+    NSOpenPanel *panel = [NSOpenPanel openPanel];
+    panel.title = @"Install visualizer package";
+    panel.allowedContentTypes = @[UTTypeJSON];
+    panel.canChooseDirectories = NO;
+    panel.allowsMultipleSelection = NO;
+    if ([panel runModal] != NSModalResponseOK || !panel.URL) return NULL;
+    return strdup(panel.URL.path.UTF8String);
+}
+
 char *symphos_image_choose(void) {
     NSOpenPanel *panel = [NSOpenPanel openPanel];
     panel.title = @"Import Image";

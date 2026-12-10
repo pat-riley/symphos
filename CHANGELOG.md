@@ -5,6 +5,10 @@ All notable changes to Symphos will be documented here. The project follows
 
 ## [Unreleased]
 
+- Open, edit and resave v3 projects containing unknown visualizers. Installing
+  a matching declarative contour package from the inspector activates the
+  saved pane, macro and MIDI assignments, and A/B looks.
+
 - Extract the numeric parameter contract and versioned manifest validator into a
   separate experimental SDK crate. Drive the browser from stable-ID core/studio/
   season manifests; add a checker, creator example and authoring/architecture docs.

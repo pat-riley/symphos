@@ -92,6 +92,7 @@ fn make(
                 scale: 1.0,
             }),
             target: Some(ParameterContext {
+                external_id: None,
                 pane: pane.instance_id().into(),
                 kind,
             }),

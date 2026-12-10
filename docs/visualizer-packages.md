@@ -81,14 +81,44 @@ The reader migrates v1/v2 in memory and fills in defaults for visualizers
 introduced after a v3 file was saved. Saving writes v3, so keep a v2 copy when
 sharing with an earlier version of Symphos. Session recovery, scene fingerprints
 and current presets retain their existing encodings. A known but unavailable
-package can round-trip. Unknown IDs and unsupported settings versions produce
-an open error and leave the current workspace intact.
+package can round-trip. A v3 pane with an unknown visualizer ID retains its versioned JSON envelope,
+section and macro bank. Macro, MIDI and snapshot targets keep the original pane
+and visualizer IDs. The rest of the project stays editable. An unsupported
+settings version for a *known native* visualizer still produces an open error.
+
+## Recover a missing visualizer
+
+1. Open [Tide Lace](../examples/visualizers/tide-lace/tide-lace.symphos.json)
+   in the editor. The missing pane shows its permanent ID. Audience output
+   shows the scene background.
+2. Add a different pane, rename the scene, use Save As, and reopen that copy.
+3. Inspect the missing pane, click **Install visualizer…**, and select
+   [the matching package](../examples/visualizers/tide-lace/tide-lace.visualizer.json).
+   The contours appear immediately. The **Swell** macro has its saved signal
+   assignment and depth. Recall Look B to set Outer fold to 0.92.
+4. Quit and reopen the saved copy. Installed packages are discovered in
+   `visualizer-packages/contours/` in the active profile.
+
+An offline CLI install uses the same validator. Restart an already-running
+editor after installing from another process.
+
+```sh
+cargo run --locked -- --install-visualizer examples/visualizers/tide-lace/tide-lace.visualizer.json
+```
+
+The first runtime package format, `symphos-contours-v1`, accepts a stable ID,
+exact settings version, display name and one to sixteen audio-reactive contour
+layers. Each layer declares a scalar parameter and its drawing properties.
+The host owns audio routing, drawing and parameter mapping. Replacing a file for
+the same ID and version should preserve its parameter keys. Different settings
+versions install side by side. Projects keep embedded media and extra envelope
+fields even when the renderer uses only a few scalars.
 
 ## Next architectural milestones
 
-1. **Unknown-package recovery.** Retain opaque future settings alongside active
-   scenes, mappings and media. Test a scene created by a newer host and resave
-   it without losing its unknown payload. Support changes in catalog membership.
+1. **Extend version recovery.** Retain newer schemas of known native types,
+   define explicit settings migrations and surface all installed packages in
+   the visualizer creation browser.
 2. **Complete runtime registration.** Extend the proven GPU-field and CPU-mesh
    lifecycle to stateful simulations, migrate remaining fixed runtime banks and
    extract renderer-independent parameter schemas.

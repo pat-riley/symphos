@@ -35,6 +35,7 @@ mod camera_gizmo;
 mod camera_motion;
 mod cymatics;
 mod dream;
+pub(crate) mod external;
 mod filament;
 mod flux;
 mod frequency;
@@ -131,6 +132,7 @@ pub enum ModuleKind {
     Cathedral,
     Asterion,
     Undertow,
+    External,
 }
 
 impl ModuleKind {
@@ -160,11 +162,15 @@ impl ModuleKind {
     ];
 
     pub fn label(self) -> &'static str {
+        if self == Self::External {
+            return "Project visualizer";
+        }
         &crate::visualizer_catalog::builtin().descriptor(self).name
     }
 
     pub fn icon(self) -> Icon {
         match self {
+            Self::External => Icon::Flux,
             Self::Cathedral => Icon::Cathedral,
             Self::Asterion => Icon::Asterion,
             Self::Undertow => Icon::Undertow,
@@ -191,6 +197,9 @@ impl ModuleKind {
     }
 
     pub fn subtitle(self) -> &'static str {
+        if self == Self::External {
+            return "Project visualizer";
+        }
         &crate::visualizer_catalog::builtin()
             .descriptor(self)
             .summary
@@ -198,6 +207,9 @@ impl ModuleKind {
 
     pub fn description(self) -> &'static str {
         match self {
+            Self::External => {
+                "Project visualizer with settings and mappings addressed by package ID."
+            }
             Self::Cathedral => {
                 "Repeated luminous arches and floating rose windows respond to separate spectral regions. Bass breathes through the architecture; mids and highs light individual ribs. Three forms, shared gradients and bounded ray-marched quality. Drag to rotate; Shift/right-drag pans."
             }
@@ -275,6 +287,8 @@ pub struct ModulePane {
     input_revision: Option<(crate::signals::audio::Connection, u64, u64)>,
     silent_input: Option<AnalysisFrame>,
     instance_id: String,
+    pub(crate) external: external::ExternalPanes,
+    external_clock: Instant,
     pub(crate) macros: crate::macros::State,
     scene_macros: Option<crate::macros::State>,
     pub kind: ModuleKind,
@@ -309,6 +323,10 @@ pub struct ModulePane {
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum ModuleSettings {
+    External {
+        id: String,
+        settings: std::sync::Arc<serde_json::Value>,
+    },
     Waterfall(waterfall::WaterfallSettings),
     Sphere(spectral_surface::SurfaceSettings),
     Cylinder(spectral_surface::SurfaceSettings),
@@ -337,6 +355,9 @@ impl ModuleSettings {
     /// Modulation edits numeric parameters, never portable binary assets. Keep
     /// large image payloads out of the per-frame JSON parameter round-trip.
     pub(crate) fn parameter_document(&self) -> Result<serde_json::Value, serde_json::Error> {
+        if let Self::External { settings, .. } = self {
+            return Ok(serde_json::json!({"External": settings}));
+        }
         if let Self::Waterfall(settings) = self {
             serde_json::to_value(Self::Waterfall(settings.without_image()))
         } else {
@@ -348,6 +369,12 @@ impl ModuleSettings {
         &self,
         document: serde_json::Value,
     ) -> Result<Self, serde_json::Error> {
+        if let Self::External { id, .. } = self {
+            return Ok(Self::External {
+                id: id.clone(),
+                settings: std::sync::Arc::new(document["External"].clone()),
+            });
+        }
         let mut updated: Self = serde_json::from_value(document)?;
         if let (Self::Waterfall(original), Self::Waterfall(settings)) = (self, &mut updated) {
             settings.restore_image(original);
@@ -366,6 +393,7 @@ impl ModuleSettings {
 
     pub fn kind(&self) -> ModuleKind {
         match self {
+            Self::External { .. } => ModuleKind::External,
             Self::Orbital(_) => ModuleKind::Orbital,
             Self::Milkdrop(_) => ModuleKind::Milkdrop,
             Self::Cymatics(_) => ModuleKind::Cymatics,
@@ -394,6 +422,8 @@ impl ModuleSettings {
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PaneState {
+    #[serde(default, skip_serializing_if = "external::ExternalPanes::is_empty")]
+    pub(crate) external: external::ExternalPanes,
     #[serde(default)]
     pub audio_input: crate::signals::audio::Connection,
     #[serde(default)]
@@ -409,6 +439,16 @@ pub struct PaneState {
     pub milkdrop_presets: Vec<std::sync::Arc<crate::milkdrop::preset::Preset>>,
     #[serde(deserialize_with = "decode_module_settings")]
     pub settings: Vec<ModuleSettings>,
+}
+
+impl PaneState {
+    pub(crate) fn external_target(&self, target: &crate::macros::ParameterContext) -> bool {
+        target.kind == ModuleKind::External
+            && target
+                .external_id
+                .as_ref()
+                .is_some_and(|id| self.external.records.contains_key(id))
+    }
 }
 
 // Upgrade workspaces and view presets from earlier six- through thirteen-component schemas.
@@ -624,11 +664,49 @@ impl ModulePane {
         self.waterfall.use_image(image);
         true
     }
+    pub fn display_name(&self) -> std::borrow::Cow<'_, str> {
+        if self.kind == ModuleKind::External
+            && let Some(id) = self.external.active.as_deref()
+        {
+            return self
+                .external
+                .active_record()
+                .and_then(|r| r.package())
+                .map_or_else(|| id.into(), |p| p.name.clone().into());
+        }
+        self.kind.label().into()
+    }
+    pub(crate) fn target_context(&self) -> crate::macros::ParameterContext {
+        crate::macros::ParameterContext {
+            pane: self.instance_id.clone(),
+            kind: self.kind,
+            external_id: self.external.active.clone(),
+        }
+    }
+    pub(crate) fn target_settings(
+        &self,
+        target: &crate::macros::ParameterContext,
+    ) -> Option<ModuleSettings> {
+        if target.kind == ModuleKind::External {
+            self.external.editable(target.external_id.as_deref()?)
+        } else {
+            Some(self.settings_for(target.kind))
+        }
+    }
     pub fn copy_settings(&self) -> ModuleSettings {
         self.settings_for(self.kind)
     }
     pub(crate) fn settings_for(&self, kind: ModuleKind) -> ModuleSettings {
         match kind {
+            ModuleKind::External => self
+                .external
+                .active
+                .as_ref()
+                .and_then(|id| self.external.editable(id))
+                .unwrap_or_else(|| ModuleSettings::External {
+                    id: self.external.active.clone().unwrap_or_default(),
+                    settings: Default::default(),
+                }),
             ModuleKind::Veroni => ModuleSettings::Veroni(self.veroni.settings_snapshot()),
             ModuleKind::Strata => ModuleSettings::Strata(self.strata.settings_snapshot()),
             ModuleKind::Flux => ModuleSettings::Flux(self.flux.settings_snapshot()),
@@ -678,6 +756,10 @@ impl ModulePane {
             return false;
         }
         match settings {
+            ModuleSettings::External { id, settings } => {
+                return self.external.active.as_ref() == Some(id)
+                    && self.external.apply(id, settings);
+            }
             ModuleSettings::Veroni(settings) => self.veroni.apply_settings(settings),
             ModuleSettings::Strata(settings) => self.strata.apply_settings(settings),
             ModuleSettings::Flux(settings) => self.flux.apply_settings(settings),
@@ -705,6 +787,7 @@ impl ModulePane {
 
     pub fn snapshot(&self) -> PaneState {
         PaneState {
+            external: self.external.clone(),
             audio_input: self.audio_input,
             instance_id: self.instance_id.clone(),
             macros: Some(self.macros.clone()),
@@ -736,6 +819,7 @@ impl ModulePane {
             self.paste_settings(&settings);
         }
         self.kind = state.kind;
+        self.external.clone_from(&state.external);
         self.macros = state.macros.clone().unwrap_or_default();
         self.milkdrop.presets = state.milkdrop_presets.clone();
     }
@@ -769,6 +853,7 @@ impl ModulePane {
                 .min(self.sections().len() - 1);
         }
         self.kind = state.kind;
+        self.external.clone_from(&state.external);
         self.reset();
     }
 
@@ -800,7 +885,7 @@ impl ModulePane {
             ModuleKind::ParticleWaves => self.particle_waves.set_palette(palette),
             ModuleKind::SpectralBloom => self.spectral_bloom.set_palette(palette),
             // Preset shader engines keep their authored colors.
-            ModuleKind::Milkdrop => {}
+            ModuleKind::Milkdrop | ModuleKind::External => {}
             registered => self.registered.live(registered).set_palette(palette),
         }
     }
@@ -812,6 +897,8 @@ impl ModulePane {
             input_revision: None,
             silent_input: None,
             instance_id: new_instance_id(),
+            external: Default::default(),
+            external_clock: Instant::now(),
             macros: crate::macros::State::default(),
             scene_macros: None,
             kind,
@@ -913,6 +1000,17 @@ impl ModulePane {
 
     pub(crate) fn reset_settings(&mut self) {
         match self.kind {
+            ModuleKind::External => {
+                if let Some(record) = self
+                    .external
+                    .active
+                    .as_ref()
+                    .and_then(|id| self.external.records.get_mut(id))
+                    && let Some(package) = record.package()
+                {
+                    package.reset(std::sync::Arc::make_mut(&mut record.envelope));
+                }
+            }
             ModuleKind::Cymatics => self.cymatics.reset_settings(),
             ModuleKind::ParticleWaves => self.particle_waves.reset_settings(),
             ModuleKind::SpectralBloom => self.spectral_bloom.reset_settings(),
@@ -1078,6 +1176,13 @@ impl ModulePane {
         &self.instance_id
     }
     pub(crate) fn set_scene_macros(&mut self, macros: &crate::macros::scene::SceneMacros) {
+        if self.kind == ModuleKind::External {
+            self.scene_macros = Some(crate::macros::scene::state_for(
+                &macros.slots,
+                &self.target_context(),
+            ));
+            return;
+        }
         let mut state = crate::macros::State::default();
         for kind in ModuleKind::ALL {
             for (index, slot) in macros.slots.iter().enumerate() {
@@ -1096,6 +1201,10 @@ impl ModulePane {
         self.scene_macros.as_ref().unwrap_or(&self.macros)
     }
     pub(crate) fn apply_macro_settings(&mut self, settings: &ModuleSettings) {
+        if let ModuleSettings::External { id, settings } = settings {
+            self.external.apply(id, settings);
+            return;
+        }
         let kind = self.kind;
         self.kind = settings.kind();
         self.apply_live_settings(settings);
@@ -1164,6 +1273,7 @@ impl ModulePane {
             d.insert_temp(
                 egui::Id::new(crate::macros::CONTEXT),
                 crate::macros::ParameterContext {
+                    external_id: None,
                     pane: self.instance_id.clone(),
                     kind: self.kind,
                 },
@@ -1202,6 +1312,31 @@ impl ModulePane {
     }
 
     pub fn inspector_controls(&mut self, ui: &mut egui::Ui, frame: &AnalysisFrame) {
+        if self.kind == ModuleKind::External {
+            let target = self.target_context();
+            if let Some(id) = &self.external.active
+                && let Some(record) = self.external.records.get_mut(id)
+            {
+                if let Some(pack) = record.package() {
+                    pack.controls(ui, record, target);
+                } else {
+                    ui.label("Visualizer unavailable");
+                    ui.label(id);
+                    if ui.button("Install visualizer…").clicked()
+                        && let Some(path) = crate::visualizer_catalog::contours::choose()
+                        && let Err(e) = crate::visualizer_catalog::contours::install(
+                            &path,
+                            &crate::workspace::directory().join("visualizer-packages"),
+                            Some((id, record.version().unwrap_or(0))),
+                        )
+                    {
+                        crate::issues::record("Install visualizer", &e);
+                    }
+                    ui.weak(format!("Install the package for settings version {} to restore this pane and its mappings.", record.version().unwrap_or(0)));
+                }
+            }
+            return;
+        }
         if !crate::visualizer_catalog::season::available(self.kind) {
             let package = crate::visualizer_catalog::builtin().package(self.kind);
             ui.label(format!("{} requires {}.", self.kind.label(), package.name));
@@ -1281,6 +1416,9 @@ impl ModulePane {
 
     pub fn inspector_sections(&self) -> &'static [SettingsSection] {
         use SettingsSection::*;
+        if self.kind == ModuleKind::External {
+            return &[Geometry];
+        }
         if self.sections().contains(&Camera) {
             &[Geometry, Appearance, Camera]
         } else {
@@ -1295,6 +1433,9 @@ impl ModulePane {
     pub fn select_inspector_section(&mut self, section: SettingsSection) {
         // Keep the existing saved section indices readable; the new presentation
         // groups them without changing any parameter addresses or values.
+        if self.kind == ModuleKind::External {
+            return;
+        }
         if let Some(index) = self
             .sections()
             .iter()
@@ -1307,6 +1448,7 @@ impl ModulePane {
     pub fn sections(&self) -> &'static [SettingsSection] {
         use SettingsSection::*;
         match self.kind {
+            ModuleKind::External => &[Geometry],
             ModuleKind::Waterfall | ModuleKind::Sphere | ModuleKind::Cylinder => {
                 &[Geometry, Frequency, Response, Appearance, Camera]
             }
@@ -1339,10 +1481,16 @@ impl ModulePane {
     }
 
     pub fn active_section(&self) -> SettingsSection {
+        if self.kind == ModuleKind::External {
+            return SettingsSection::Geometry;
+        }
         self.sections()[self.active_sections[self.kind as usize]]
     }
 
     pub fn select_section(&mut self, section: SettingsSection) {
+        if self.kind == ModuleKind::External {
+            return;
+        }
         if let Some(index) = self
             .sections()
             .iter()
@@ -1488,6 +1636,47 @@ impl ModulePane {
         theme: &AppTheme,
         live: bool,
     ) {
+        if self.kind == ModuleKind::External {
+            self.registered.suspend_except(None);
+            if !crate::background::pane_painted(ui) {
+                self.background.paint(ui, rect);
+            }
+            let frame = self.routed_frame(frame);
+            if let Some(record) = self.external.active_record() {
+                if let Some(package) = record.package() {
+                    let now = self
+                        .frozen
+                        .as_ref()
+                        .map_or_else(|| Instant::now() - self.paused_duration, |f| f.time);
+                    let frame = self.frozen.as_ref().map_or(&frame, |f| &f.frame);
+                    let mut settings = self.copy_settings();
+                    if let Some(state) = &self.scene_macros {
+                        state.apply(
+                            ModuleKind::External,
+                            &mut settings,
+                            frame.signals.as_deref(),
+                        );
+                    }
+                    package.draw(
+                        ui,
+                        rect,
+                        &settings,
+                        frame,
+                        now.saturating_duration_since(self.external_clock)
+                            .as_secs_f32(),
+                    );
+                } else if !presenting(ui) {
+                    ui.painter_at(rect).text(
+                        rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        format!("Missing visualizer · {}", self.display_name()),
+                        FontId::proportional(14.),
+                        theme.foreground,
+                    );
+                }
+            }
+            return;
+        }
         if !crate::visualizer_catalog::season::available(self.kind) {
             self.registered.suspend_except(None);
             if !crate::background::pane_painted(ui) {

@@ -6,5 +6,7 @@ use serde::{Deserialize, Serialize};
 pub struct ParameterContext {
     pub pane: String,
     pub kind: ModuleKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub external_id: Option<String>,
 }
 pub use symphos_visualizer_sdk::ParameterSpec;

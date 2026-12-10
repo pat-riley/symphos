@@ -1,10 +1,16 @@
 # Building a Symphos visualizer
 
-Status: source contributions work today; independently installable third-party
-visualizers do not yet. The SDK and JSON manifest format are experimental 0.1.
-Follow [the package architecture](visualizer-packages.md) for the explicit
-remaining runtime/persistence work. Do not ship a native dynamic library and
-expect the app to discover it.
+Authors can ship a data-only audio-reactive contour visualizer to an existing
+host. Start with the [Tide Lace package](../examples/visualizers/tide-lace/tide-lace.visualizer.json)
+and its [companion project](../examples/visualizers/tide-lace/tide-lace.symphos.json).
+Choose a permanent reverse-domain visualizer ID, a positive settings version
+and stable numeric parameter keys. Each layer declares its color, radius, lobe
+count and the key controlling its deformation. Test opening the project with
+the package absent, saving it, then installing from the inspector. See the
+[package and recovery guide](visualizer-packages.md).
+
+For native simulations and GPU effects, use the following source contribution
+workflow. The SDK and package formats are experimental.
 
 ## Begin with an existing implementation
 

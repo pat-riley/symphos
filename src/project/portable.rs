@@ -47,7 +47,33 @@ impl Direction {
     }
     fn target(self, value: &mut Value) -> Result<(), String> {
         if let Some(target) = value.get_mut("target").filter(|t| !t.is_null()) {
-            self.rename_address(target)?;
+            match self {
+                Open if target.get("external_id").is_some() || target.get("kind").is_some() => {
+                    return Err("Conflicting target identity".into());
+                }
+                Open if target["visualizer_id"]
+                    .as_str()
+                    .is_some_and(|id| visualizer_catalog::builtin().resolve(id).is_none()) =>
+                {
+                    let id = target
+                        .as_object_mut()
+                        .unwrap()
+                        .remove("visualizer_id")
+                        .unwrap();
+                    if !id.as_str().is_some_and(symphos_visualizer_sdk::valid_id) {
+                        return Err("Invalid visualizer ID".into());
+                    }
+                    target["kind"] = json!(ModuleKind::External);
+                    target["external_id"] = id;
+                }
+                Save if target["kind"] == json!(ModuleKind::External) => {
+                    let map = target.as_object_mut().unwrap();
+                    map.remove("kind");
+                    let id = map.remove("external_id").ok_or("Missing target ID")?;
+                    map.insert("visualizer_id".into(), id);
+                }
+                _ => self.rename_address(target)?,
+            }
         }
         Ok(())
     }
@@ -86,10 +112,33 @@ impl Direction {
         Ok(())
     }
     fn pane(self, pane: &mut Value) -> Result<(), String> {
+        let external = match self {
+            Open => super::opaque::extract(pane)?,
+            Save => pane
+                .as_object_mut()
+                .and_then(|p| p.remove("external"))
+                .map(serde_json::from_value)
+                .transpose()
+                .map_err(|e| e.to_string())?
+                .unwrap_or_default(),
+        };
         if matches!(self, Open) {
-            complete_older_catalog(pane)?;
+            complete_older_catalog(pane, external.active.is_some())?;
         }
-        self.rename_address(pane)?;
+        if external.active.is_some() {
+            let fields = pane.as_object_mut().ok_or("Invalid pane")?;
+            match self {
+                Open => {
+                    fields.remove("visualizer_id");
+                    fields.insert("kind".into(), json!(ModuleKind::External));
+                }
+                Save => {
+                    fields.remove("kind");
+                }
+            }
+        } else {
+            self.rename_address(pane)?;
+        }
         self.bank(pane.get_mut("sections").ok_or("Missing sections")?)?;
         if let Some(banks) = pane.get_mut("macros").and_then(|m| m.get_mut("banks")) {
             if matches!(self, Open) {
@@ -136,19 +185,30 @@ impl Direction {
                 }
             };
         }
+        match self {
+            Save => super::opaque::join(pane, external)?,
+            Open if !external.is_empty() => pane["external"] = json!(external),
+            Open => {}
+        }
         Ok(())
     }
     fn project(self, doc: &mut Value) -> Result<(), String> {
-        for scene in doc
+        let scenes = doc
             .get_mut("scenes")
             .and_then(Value::as_array_mut)
-            .ok_or("Missing scenes")?
-        {
-            for pane in scene
+            .ok_or("Missing scenes")?;
+        if scenes.len() > crate::scenes::MAX_SCENES {
+            return Err("Too many project scenes".into());
+        }
+        for scene in scenes {
+            let panes = scene
                 .get_mut("panes")
                 .and_then(Value::as_array_mut)
-                .ok_or("Missing panes")?
-            {
+                .ok_or("Missing panes")?;
+            if panes.len() > crate::workspace::MAX_PANES {
+                return Err("Too many scene panes".into());
+            }
+            for pane in panes {
                 self.pane(pane)?;
             }
             if let Some(macros) = scene.get_mut("macros") {
@@ -183,7 +243,7 @@ impl Direction {
 
 // An older v3 file can predate a built-in. Upgrade only when the ID is absent
 // across all banks. A partial record must not silently discard an existing edit.
-fn complete_older_catalog(pane: &mut Value) -> Result<(), String> {
+fn complete_older_catalog(pane: &mut Value, active_external: bool) -> Result<(), String> {
     use std::collections::HashSet;
     let catalog = visualizer_catalog::builtin();
     let settings = pane["settings"].as_array().ok_or("Missing settings")?;
@@ -197,9 +257,10 @@ fn complete_older_catalog(pane: &mut Value) -> Result<(), String> {
         }
         Open.kind(&entry["visualizer_id"])?;
     }
-    if !pane["visualizer_id"]
-        .as_str()
-        .is_some_and(|id| present.contains(id))
+    if !active_external
+        && !pane["visualizer_id"]
+            .as_str()
+            .is_some_and(|id| present.contains(id))
     {
         return Err("Missing active visualizer settings".into());
     }

@@ -809,7 +809,14 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
                 )
             ));
         }
-        if settings_header(ui, self.panes[self.selected_pane].kind, &metadata).clicked() {
+        if settings_header(
+            ui,
+            self.panes[self.selected_pane].kind,
+            &self.panes[self.selected_pane].display_name(),
+            &metadata,
+        )
+        .clicked()
+        {
             self.sidebar_open = false;
         }
         egui::Frame::new()
@@ -1222,7 +1229,7 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
                 ));
         let header = header_visible.then(|| header_ui.horizontal(|ui| {
             if self.panel_fullscreen.is_none() && rect.width() >= 190.0 { workspace_ui::drag_grip(ui, index); }
-            pane_title(ui, self.panes[index].kind);
+            pane_title(ui, &self.panes[index].display_name(), self.panes[index].kind);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if icons::sized_button(ui, Icon::Close, false, 24.0, "Close pane. Its neighbor expands to fill the space.").clicked() {
                     self.pending_close = Some(index);
@@ -1328,6 +1335,7 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
             return;
         }
         if edge == Edge::Center && self.tiles.is_some() {
+            self.panes[target].external.active = None;
             self.panes[target].kind = kind;
             self.panes[target].set_initial_palette(self.appearance.default_palette);
             self.panes[target].reset();
@@ -3275,6 +3283,88 @@ mod workspace_interaction_tests {
     }
 
     #[test]
+    fn unknown_visualizer_survives_editor_save_and_install() {
+        use crate::visualizer_catalog::contours;
+        let dir =
+            std::env::temp_dir().join(format!("symphos-unknown-editor-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let example =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/visualizers/tide-lace");
+        let id = "org.example.tide-lace";
+        let source = example.join("tide-lace.symphos.json");
+        let pack = example.join("tide-lace.visualizer.json");
+        let copy = dir.join("edited.symphos.json");
+        let mut app = app();
+        app.storage.dir = dir.clone();
+        let ctx = egui::Context::default();
+        app.open_project(&source);
+        assert_eq!(app.panes[0].kind, ModuleKind::External);
+        assert_eq!(app.panes[0].display_name(), id);
+        let bindings = app.scene_macros.clone();
+        let record = app.panes[0].external.active_record().unwrap().clone();
+        assert!(record.package().is_none());
+        app.add_component(ModuleKind::Oscilloscope, 0, Edge::Right);
+        app.scene_action(crate::scenes::Action::Rename(1, "Second rehearsal".into()));
+        app.save_project(&ctx, &copy);
+        app.open_project(&copy);
+        assert_eq!(app.scenes.current().unwrap().name, "Second rehearsal");
+        assert_eq!(app.panes[1].kind, ModuleKind::Oscilloscope);
+        assert_eq!(app.scene_macros, bindings);
+        assert_eq!(app.panes[0].external.active_record().unwrap(), &record);
+        assert!(contours::install(&pack, &dir, Some((id, 2))).is_err());
+        assert!(record.package().is_none());
+        contours::install(&pack, &dir, Some((id, 1))).unwrap();
+        assert_eq!(app.panes[0].display_name(), "Tide Lace");
+        assert_eq!(
+            crate::macros::get(&app.panes[0].copy_settings(), "fold"),
+            Some(0.68)
+        );
+        let mut signals = crate::signals::Snapshot::default();
+        signals.values.insert(
+            1,
+            crate::signals::Sample {
+                value: 0.5,
+                availability: 1.,
+                ..Default::default()
+            },
+        );
+        let target = bindings.slots[0].target.as_ref().unwrap();
+        let values = crate::macros::scene::state_for(&bindings.slots, target).effective(
+            target.kind,
+            &app.panes[0].copy_settings(),
+            Some(&signals),
+        );
+        assert_eq!(values[0].0, "fold");
+        assert!((values[0].1 - 0.915).abs() < 1e-5);
+        app.scene_macros.snapshots.recall(1, &mut app.panes);
+        assert_eq!(
+            crate::macros::get(&app.panes[0].copy_settings(), "fold"),
+            Some(0.92)
+        );
+        app.save_project(&ctx, &copy);
+        let doc: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&copy).unwrap()).unwrap();
+        let pane = &doc["scenes"][0]["panes"][0];
+        assert_eq!(pane["visualizer_id"], id);
+        assert_eq!(pane["sections"][id], record.section);
+        assert_eq!(pane["macros"]["banks"][id], *record.bank.as_ref().unwrap());
+        let envelope = pane["settings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["visualizer_id"] == id)
+            .unwrap();
+        let mut expected = (*record.envelope).clone();
+        expected["settings"]["fold"] = serde_json::json!(0.92);
+        assert_eq!(*envelope, expected);
+        assert_eq!(
+            doc["scenes"][0]["macros"]["midi"][0]["target"]["visualizer_id"],
+            id
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn saving_project_includes_inactive_edits_and_reopening_preserves_preferences() {
         let mut app = app();
         let ctx = egui::Context::default();
@@ -4009,6 +4099,7 @@ mod workspace_interaction_tests {
             .unwrap();
         app.scene_macros.slots[1].signal = Some(source);
         app.scene_macros.slots[1].target = Some(crate::macros::ParameterContext {
+            external_id: None,
             pane: app.panes[0].instance_id().into(),
             kind: ModuleKind::Waterfall,
         });
@@ -4416,6 +4507,7 @@ mod workspace_interaction_tests {
         app.panes[1].kind = ModuleKind::Waterfall;
         app.scene_macros.slots[1].parameter = Some(spec);
         app.scene_macros.slots[1].target = Some(crate::macros::ParameterContext {
+            external_id: None,
             pane: app.panes[1].instance_id().to_owned(),
             kind: ModuleKind::Waterfall,
         });
@@ -5037,6 +5129,7 @@ mod workspace_interaction_tests {
         app.panes[0].paste_settings(&settings);
         app.scene_macros.slots[0] = crate::macros::Slot {
             target: Some(crate::macros::ParameterContext {
+                external_id: None,
                 pane: source.clone(),
                 kind: ModuleKind::Waterfall,
             }),
@@ -5932,11 +6025,16 @@ mod workspace_interaction_tests {
     }
 }
 
-fn settings_header(ui: &mut egui::Ui, kind: ModuleKind, metadata: &str) -> egui::Response {
+fn settings_header(
+    ui: &mut egui::Ui,
+    kind: ModuleKind,
+    name: &str,
+    metadata: &str,
+) -> egui::Response {
     workspace_ui::sidebar_header(
         ui,
         kind.icon(),
-        kind.label(),
+        name,
         kind.subtitle(),
         metadata,
         "Close the component inspector. Right-click a pane and choose Inspect, or use the top navigation toggle to reopen it.",
@@ -5965,14 +6063,14 @@ fn build_details(ui: &mut egui::Ui) {
     }
 }
 
-fn pane_title(ui: &mut egui::Ui, kind: ModuleKind) -> egui::Response {
+fn pane_title(ui: &mut egui::Ui, name: &str, kind: ModuleKind) -> egui::Response {
     // Reserve space for the pane actions and truncate long component names.
     let width =
         (ui.available_width() - 72.0 - 3.0 * ui.spacing().item_spacing.x).clamp(30.0, 180.0);
     ui.allocate_ui_with_layout(
         Vec2::new(width, 24.0),
         Layout::left_to_right(Align::Center),
-        |ui| ui.add(egui::Label::new(kind.label()).truncate().selectable(false)),
+        |ui| ui.add(egui::Label::new(name).truncate().selectable(false)),
     )
     .inner
     .help_text(kind.description())
@@ -6626,7 +6724,7 @@ mod layout_tests {
                     ui.spacing_mut().item_spacing.x = 10.0;
                     ui.spacing_mut().button_padding = Vec2::new(6.0, 3.0);
                     ui.horizontal(|ui| {
-                        let title = pane_title(ui, kind);
+                        let title = pane_title(ui, kind.label(), kind);
                         assert!((title.rect.left() - ui.max_rect().left()).abs() < 0.1);
                         let pause = icons::sized_button(ui, Icon::Pause, false, 24.0, "Pause");
                         let expand =
@@ -6743,7 +6841,8 @@ mod layout_tests {
                     },
                     |ui| {
                         if *open {
-                            let close = settings_header(ui, kind, "Panel 1 · Live · 48 kHz");
+                            let close =
+                                settings_header(ui, kind, kind.label(), "Panel 1 · Live · 48 kHz");
                             close_rect = close.rect;
                             if close.clicked() {
                                 *open = false;

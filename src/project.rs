@@ -1,4 +1,5 @@
 //! Portable creative documents. Device bindings, GUI preferences and runtime data stay local.
+mod opaque;
 mod portable;
 use crate::{
     analysis::{AnalysisSettings, ChannelMode},

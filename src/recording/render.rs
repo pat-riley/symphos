@@ -383,6 +383,83 @@ mod tests {
         }
     }
     #[test]
+    #[ignore = "requires native GPU readback"]
+    fn unknown_visualizer_renders_after_live_install() {
+        use crate::{modules::ModulePane, project::Project, visualizer_catalog::contours};
+        let example =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/visualizers/tide-lace");
+        let root = std::env::temp_dir().join(format!("symphos-contour-gpu-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        // Independent from any installed library and other tests in this process.
+        let id = "org.example.gpu-lace";
+        let fixture = std::fs::read_to_string(example.join("tide-lace.symphos.json"))
+            .unwrap()
+            .replace("org.example.tide-lace", id);
+        let project = Project::decode(fixture.as_bytes()).unwrap();
+        let file = root.join("resaved.json");
+        project.save(&file).unwrap();
+        let project = Project::open(&file).unwrap();
+        let scene = &project.scenes.current().unwrap().state;
+        let mut pane = ModulePane::new(scene.panes[0].kind);
+        pane.restore(&scene.panes[0]);
+        pane.background = scene.background;
+        pane.set_scene_macros(scene.macros.as_ref().unwrap());
+        let device = block_on(egui_wgpu::RenderState::create(
+            &Default::default(),
+            &wgpu::Instance::default(),
+            None,
+            Default::default(),
+        ))
+        .unwrap();
+        let scope = device
+            .device
+            .push_error_scope(wgpu::ErrorFilter::Validation);
+        let mut output = Output::new(device.clone(), [322, 182], 60);
+        let (send, recv) = std::sync::mpsc::sync_channel(3);
+        for installed in [false, true] {
+            if installed {
+                let pack = root.join("contour.json");
+                std::fs::write(
+                    &pack,
+                    std::fs::read_to_string(example.join("tide-lace.visualizer.json"))
+                        .unwrap()
+                        .replace("org.example.tide-lace", id),
+                )
+                .unwrap();
+                contours::install(&pack, &root, Some((id, 1))).unwrap();
+            }
+            output.draw(
+                &mut pane,
+                &crate::analysis::test_audio_frame(&[(120., 0.4)]),
+                &crate::theme::AppTheme::default(),
+                true,
+                0.,
+                Some(&send),
+                &Arc::default(),
+            );
+            device
+                .device
+                .poll(wgpu::PollType::wait_indefinitely())
+                .unwrap();
+            let frame = recv
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap();
+            let colors = frame
+                .bytes
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .collect::<std::collections::HashSet<_>>();
+            if installed {
+                assert!(colors.len() > 40, "missing contour geometry")
+            } else {
+                assert_eq!(colors.len(), 1, "missing pane has audience overlays")
+            }
+        }
+        assert!(block_on(scope.pop()).is_none());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
     #[ignore = "native GPU and dedicated test process for the Core package profile"]
     fn season_reopens_on_gpu_after_missing_package_save() {
         // Startup availability is fixed for a running show. Use fresh processes,

@@ -56,7 +56,16 @@ fn main() -> eframe::Result {
     }
     let args: Vec<_> = std::env::args().collect();
     let package_dir = workspace::directory().join("visualizer-packages");
-    if let Some(result) = visualizer_catalog::season::command(&args, &package_dir) {
+    let install = args
+        .iter()
+        .position(|arg| arg == "--install-visualizer")
+        .map(|i| {
+            let path = args.get(i + 1).ok_or("Supply a visualizer package file")?;
+            visualizer_catalog::contours::install(std::path::Path::new(path), &package_dir, None)
+        });
+    if let Some(result) =
+        install.or_else(|| visualizer_catalog::season::command(&args, &package_dir))
+    {
         match result {
             Ok(message) => println!("{message}"),
             Err(error) => {
@@ -66,6 +75,7 @@ fn main() -> eframe::Result {
         }
         return Ok(());
     }
+    visualizer_catalog::contours::load(&package_dir);
     visualizer_catalog::season::initialize(
         &package_dir,
         args.iter().any(|arg| arg == "--core-suite"),

@@ -94,6 +94,14 @@ impl Default for State {
         }
     }
 }
+// Scene adapters are temporary, one-target banks for UI and performance.
+fn bank_index(kind: ModuleKind) -> usize {
+    if kind == ModuleKind::External {
+        0
+    } else {
+        kind as usize
+    }
+}
 impl State {
     pub fn valid(&self, settings: &[ModuleSettings]) -> bool {
         self.banks.iter().enumerate().all(|(i, bank)| {
@@ -120,7 +128,7 @@ impl State {
         })
     }
     pub fn assign(&mut self, kind: ModuleKind, index: usize, spec: ParameterSpec) {
-        self.banks[kind as usize][index].parameter = Some(spec); // Keep this slot's modulation connection.
+        self.banks[bank_index(kind)][index].parameter = Some(spec); // Keep this slot's modulation connection.
     }
     pub fn reconcile(&mut self, bank: &signals::Bank) {
         for slot in self.banks.iter_mut().flatten() {
@@ -134,7 +142,7 @@ impl State {
     }
     pub fn has_modulation(&self, kind: ModuleKind, snapshot: Option<&signals::Snapshot>) -> bool {
         snapshot.is_some_and(|snapshot| {
-            self.banks[kind as usize].iter().any(|slot| {
+            self.banks[bank_index(kind)].iter().any(|slot| {
                 slot.enabled
                     && slot.parameter.is_some()
                     && slot
@@ -196,7 +204,7 @@ impl State {
         // Resolve each destination once so the live apply/restore pair stays exact.
         let mut destinations: std::collections::BTreeMap<&str, (&ParameterSpec, f64)> =
             Default::default();
-        for slot in &self.banks[kind as usize] {
+        for slot in &self.banks[bank_index(kind)] {
             let Some(p) = slot.parameter.as_ref().filter(|_| slot.enabled) else {
                 continue;
             };
@@ -266,7 +274,7 @@ pub fn inspector_indicators(
         .map(|s| s.lock().unwrap_or_else(|e| e.into_inner()));
     let effective = state.effective(kind, settings, panel.as_ref().map(|s| s.snapshot.as_ref()));
     let document = settings.parameter_document().ok().unwrap_or_default();
-    let values = state.banks[kind as usize]
+    let values = state.banks[bank_index(kind)]
         .iter()
         .enumerate()
         .filter_map(|(i, slot)| {
@@ -423,7 +431,7 @@ fn bar_impl(
     let mut menu_state = ui
         .data(|d| d.get_temp::<MacroMenuState>(ui_key))
         .unwrap_or_default();
-    menu_state.sync(&state.banks[kind as usize]);
+    menu_state.sync(&state.banks[bank_index(kind)]);
     let mut action = None;
     let reveal = ui.data_mut(|data| data.remove_temp::<usize>(egui::Id::new(REVEAL_SELECTION)));
     let shared =
@@ -434,15 +442,15 @@ fn bar_impl(
     let effective = state.effective(kind, settings, snapshot.as_deref());
     if let Some(components) = scene.as_deref_mut() {
         for component in components {
-            component.effective = scene::state_for(&state.banks[kind as usize], &component.target)
-                .effective(
+            component.effective =
+                scene::state_for(&state.banks[bank_index(kind)], &component.target).effective(
                     component.target.kind,
                     &component.settings,
                     snapshot.as_deref(),
                 );
         }
     }
-    let document = state.banks[kind as usize]
+    let document = state.banks[bank_index(kind)]
         .iter()
         .any(|s| s.parameter.is_some())
         .then(|| settings.parameter_document().ok().unwrap_or_default());
@@ -479,7 +487,7 @@ fn bar_impl(
                 for i in 0..12 {
                     ui.push_id(i, |ui| {
                         let start = ui.next_widget_position();
-                        let slot = &mut state.banks[kind as usize][i];
+                        let slot = &mut state.banks[bank_index(kind)][i];
                         let strip = Rect::from_min_size(start, Vec2::new(width, row_height));
                         let header_color = slot
                             .color
@@ -835,7 +843,7 @@ fn bar_impl(
                         let response =
                             ui.interact(area, ui.id().with("macro-drop"), egui::Sense::hover());
                         response.clone().help_fallback(|| {
-                            let slot = &state.banks[kind as usize][i];
+                            let slot = &state.banks[bank_index(kind)][i];
                             if let Some(parameter) = &slot.parameter {
                                 format!("{}\nScene macro {} controls {}. Click to inspect; drag the knob vertically to adjust its manual value. Drag the outer ring for modulation strength, or Shift-drag for fine control. Use the source button to connect a signal. Drag the header to reorder; right-click for names, colors and editing.", slot_title(slot, i), i + 1, parameter.label)
                             } else {
@@ -854,7 +862,7 @@ fn bar_impl(
                                 if let Some(a) = macro_menu(
                                     ui,
                                     i,
-                                    &state.banks[kind as usize],
+                                    &state.banks[bank_index(kind)],
                                     pane,
                                     kind,
                                     header_color,
@@ -908,7 +916,7 @@ fn bar_impl(
                             if accepted && ui.input(|input| input.pointer.any_released()) {
                                 state.assign(kind, i, payload.spec.clone());
                                 if scene.is_some() {
-                                    state.banks[kind as usize][i].target =
+                                    state.banks[bank_index(kind)][i].target =
                                         Some(payload.context.clone());
                                 }
                                 egui::DragAndDrop::take_payload::<ParameterDrag>(ui.ctx());
@@ -935,7 +943,7 @@ fn bar_impl(
     if let Some(action) = action {
         apply_macro_action(ui, pane, kind, state, action, &mut menu_state);
     }
-    menu_state.remember(&state.banks[kind as usize]);
+    menu_state.remember(&state.banks[bank_index(kind)]);
     ui.data_mut(|d| d.insert_temp(ui_key, menu_state));
     crate::workspace_ui::rounded_content_corners(
         &child,
@@ -1446,8 +1454,8 @@ mod tests {
         for (kind, field) in ModuleKind::ALL.into_iter().zip(fields) {
             let mut pane = ModulePane::new(kind);
             pane.macros.assign(kind, 0, spec(field, "Parameter"));
-            pane.macros.banks[kind as usize][0].signal = Some(1);
-            pane.macros.banks[kind as usize][0].depth = 0.1;
+            pane.macros.banks[bank_index(kind)][0].signal = Some(1);
+            pane.macros.banks[bank_index(kind)][0].depth = 0.1;
             let before = pane.copy_settings();
             let base = get(&before, field).unwrap();
             let snapshot = signals::Snapshot {

@@ -1,5 +1,6 @@
 //! The install/catalog boundary. The current host only resolves reviewed,
 //! compiled factories. Parsing metadata never makes downloaded code executable.
+pub mod contours;
 pub mod season;
 use crate::modules::{
     ModuleKind,

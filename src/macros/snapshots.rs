@@ -37,7 +37,18 @@ impl Snapshots {
             let Some(pane) = panes.iter().find(|p| p.instance_id() == target.pane) else {
                 continue;
             };
-            let settings = pane.settings_for(target.kind);
+            let Some(settings) = pane.target_settings(target) else {
+                // Recapturing a mixed look while a package is missing must
+                // keep the last value for each still-assigned missing control.
+                if let Some(previous) = self.looks[index].as_ref().and_then(|look| {
+                    look.values
+                        .iter()
+                        .find(|v| &v.target == target && &v.parameter == spec)
+                }) {
+                    values.push(previous.clone());
+                }
+                continue;
+            };
             if let Some(value) = super::get(&settings, &spec.field)
                 && spec.valid()
                 && value.is_finite()
@@ -69,14 +80,16 @@ impl Snapshots {
                             && keys.insert((
                                 &v.target.pane,
                                 v.target.kind as usize,
+                                &v.target.external_id,
                                 &v.parameter.field,
                             ))
                             && panes.iter().any(|p| {
                                 p.instance_id == v.target.pane
-                                    && p.settings.iter().any(|s| {
-                                        s.kind() == v.target.kind
-                                            && super::get(s, &v.parameter.field).is_some()
-                                    })
+                                    && (p.external_target(&v.target)
+                                        || p.settings.iter().any(|s| {
+                                            s.kind() == v.target.kind
+                                                && super::get(s, &v.parameter.field).is_some()
+                                        }))
                             })
                     })
             })
@@ -141,6 +154,15 @@ fn compatible(a: &Value, b: &Value) -> bool {
 }
 fn apply(values: &[(&Value, f64)], panes: &mut [ModulePane]) {
     for pane in panes {
+        for &(v, x) in values {
+            if v.target.kind == crate::modules::ModuleKind::External
+                && v.target.pane == pane.instance_id()
+                && let Some(mut settings) = pane.target_settings(&v.target)
+                && super::set(&mut settings, &v.parameter.field, x)
+            {
+                pane.apply_macro_settings(&settings);
+            }
+        }
         // There are at most twelve values. Group updates by kind so the live
         // settings document is rebuilt once per affected component, not per knob.
         for kind in crate::modules::ModuleKind::ALL {
@@ -167,6 +189,7 @@ mod tests {
         let panes = vec![ModulePane::new(ModuleKind::Waterfall)];
         let mut slots = std::array::from_fn(|_| Slot::default());
         slots[0].target = Some(ParameterContext {
+            external_id: None,
             pane: panes[0].instance_id().into(),
             kind: ModuleKind::Waterfall,
         });
