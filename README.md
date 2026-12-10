@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/macos/Symphos.png" width="96" alt="Symphos app icon">
+  <img src="assets/macos/Symphos.svg" width="112" alt="Symphos release app icon">
 </p>
 
 # Symphos
@@ -7,6 +7,8 @@
 Symphos turns the music playing on your computer into live visuals. Start with a frequency spectrum, a vibrating sand plate, or a sculpture made of filaments. Choose how it responds to sound, save the scene, and send a visualizer to a second display while you keep editing on the first.
 
 [![macOS and Linux CI](https://github.com/pat-riley/symphos/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/pat-riley/symphos/actions/workflows/ci.yml)
+
+![Symphos on macOS showing Spectral Bloom responding to system audio, with macros below the canvas and geometry controls on the right.](docs/images/symphos-workspace.jpg)
 
 ## Run Symphos
 
