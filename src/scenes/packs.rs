@@ -1,0 +1,296 @@
+//! Original, self-contained factory scenes. Loading adds a copy to the project;
+//! factory recipes never enter or overwrite the user's personal preset library.
+use crate::{
+    macros::{ParameterContext, ParameterSpec, Slot, scene::SceneMacros},
+    modules::{ModuleKind, ModulePane},
+    project::SceneState,
+};
+use serde_json::{Value, json};
+
+pub struct Pack {
+    pub name: &'static str,
+    pub collection: &'static str,
+    pub description: &'static str,
+    pub colors: [[u8; 3]; 3],
+    pub state: SceneState,
+}
+struct Control {
+    field: &'static str,
+    label: &'static str,
+    range: [f64; 2],
+    a: f64,
+    b: f64,
+}
+fn control(field: &'static str, label: &'static str, range: [f64; 2], a: f64, b: f64) -> Control {
+    Control {
+        field,
+        label,
+        range,
+        a,
+        b,
+    }
+}
+#[allow(clippy::too_many_arguments)] // Declarative factory recipe: identity, colors, geometry, controls.
+fn make(
+    name: &'static str,
+    collection: &'static str,
+    description: &'static str,
+    colors: [[u8; 3]; 3],
+    kind: ModuleKind,
+    patch: Value,
+    controls: Vec<Control>,
+    background: [u8; 3],
+) -> Pack {
+    let mut pane = ModulePane::new(kind);
+    let original = pane.copy_settings();
+    let mut document = original
+        .parameter_document()
+        .expect("factory settings document");
+    let object = document
+        .as_object_mut()
+        .unwrap()
+        .values_mut()
+        .next()
+        .unwrap()
+        .as_object_mut()
+        .unwrap();
+    for (key, value) in patch.as_object().unwrap() {
+        assert!(
+            object.contains_key(key) || key == "palette",
+            "unknown factory field {key} for {kind:?}"
+        );
+        object.insert(key.clone(), value.clone());
+    }
+    pane.apply_macro_settings(
+        &original
+            .updated_parameters(document)
+            .expect("valid factory recipe"),
+    );
+    let mut macros = SceneMacros::default();
+    for (i, c) in controls.iter().enumerate() {
+        let mut settings = pane.copy_settings();
+        assert!(
+            crate::macros::get(&settings, c.field).is_some(),
+            "missing factory control {}",
+            c.field
+        );
+        crate::macros::set(&mut settings, c.field, c.a);
+        pane.apply_macro_settings(&settings);
+        macros.slots[i] = Slot {
+            parameter: Some(ParameterSpec {
+                field: c.field.into(),
+                label: c.label.into(),
+                min: c.range[0],
+                max: c.range[1],
+                safe_min: c.range[0],
+                safe_max: c.range[1],
+                default: c.a,
+                integer: false,
+                logarithmic: false,
+                scale: 1.0,
+            }),
+            target: Some(ParameterContext {
+                pane: pane.instance_id().into(),
+                kind,
+            }),
+            name: Some(c.label.into()),
+            color: Some(colors[i % 3]),
+            ..Default::default()
+        };
+    }
+    macros
+        .snapshots
+        .capture(0, &macros.slots, std::slice::from_ref(&pane));
+    for c in &controls {
+        let mut s = pane.copy_settings();
+        crate::macros::set(&mut s, c.field, c.b);
+        pane.apply_macro_settings(&s);
+    }
+    macros
+        .snapshots
+        .capture(1, &macros.slots, std::slice::from_ref(&pane));
+    macros.snapshots.recall(0, std::slice::from_mut(&mut pane));
+    let state = SceneState {
+        background: crate::background::Background {
+            mode: crate::background::Mode::Color,
+            start: background,
+            ..Default::default()
+        },
+        macros: Some(macros),
+        signals: Default::default(),
+        panes: vec![pane.snapshot()],
+        layout: Some(crate::workspace::Tile::Pane(0)),
+        selected_pane: 0,
+        analysis: Default::default(),
+    };
+    assert!(state.validate(), "invalid factory scene {name}");
+    Pack {
+        name,
+        collection,
+        description,
+        colors,
+        state,
+    }
+}
+pub fn all() -> &'static [Pack] {
+    static PACKS: std::sync::OnceLock<Vec<Pack>> = std::sync::OnceLock::new();
+    PACKS.get_or_init(||vec![
+        make("Solar Drift","Gravity studies","Amber cores and fine copper trails. Bass expands the cluster; morph from suspended calm to elastic eruptions.",[[255,178,81],[255,91,55],[141,49,74]],ModuleKind::Orbital,
+            json!({"palette":"Ember","quality":1,"orb_color_start":[255,171,62],"orb_color_end":[255,49,55],"orb_color_mode":1,"orb_palette":7,"trails":0.14,"noise":0.18,"orb_rim":2.3,"orb_brightness":0.7,"zoom":1.05,"auto_orbit":true,"camera_orbit_speed":3.5}),
+            vec![control("orb_audio_size","Pulse",[0.,2.],0.65,1.65),control("particle_spring","Return",[0.,30.],3.5,12.),control("field_expansion_boost","Release",[0.,3.],0.2,1.2),control("brightness","Radiance",[0.,3.],0.65,1.05)], [9,6,13]),
+        make("Ion Garden","Gravity studies","A cool, restrained cloud around pearl spheres. Morph opens the field and lets particles rebound into longer electric paths.",[[62,224,218],[109,150,255],[211,237,255]],ModuleKind::Orbital,
+            json!({"palette":"Ice","quality":1,"orb_color_start":[147,201,255],"orb_color_end":[210,255,243],"orb_color_mode":1,"orb_palette":7,"orb_brightness":0.55,"size":0.65,"noise":0.12,"orb_rim":1.6,"trails":0.18,"orb_gravity":20.,"zoom":1.05}),
+            vec![control("orb_audio_size","Breath",[0.,2.],0.45,1.25),control("orb_scale","Core size",[0.1,5.],1.05,1.7),control("field_bounce","Elasticity",[0.,1.],0.45,0.95),control("particle_spring","Center pull",[0.,30.],4.,10.)],[3,10,18]),
+        make("Copper Weave","Thread sculptures","Fine copper threads over warm paper. Spectrum reach pulls individual strands outward while the folded sculpture keeps its silhouette.",[[234,99,49],[164,54,37],[59,87,87]],ModuleKind::Filament,
+            json!({"palette":"Ember","fine_strands":true,"dense_weave":true,"form":"Folds","audio_response":"Blend","strands":44,"detail":96,"line_width":0.8,"opacity":0.72,"breaks":0.08,"zoom":1.15,"auto_orbit":true,"orbit_speed":0.045}),
+            vec![control("spectrum_reach","Reach",[0.,3.],0.35,1.35),control("fold","Fold",[0.,2.],0.28,0.68),control("twist","Twist",[-6.,6.],0.75,2.2),control("audio_bend","Bend",[0.,3.],0.2,0.65)],[226,215,190]),
+        make("Centripetal Silk","Thread sculptures","Indigo silk spirals around a quiet center. Open the morph to deepen the vortex and stretch bright frequency-driven threads.",[[110,116,255],[74,215,218],[228,189,255]],ModuleKind::Filament,
+            json!({"palette":"Ocean","fine_strands":true,"dense_weave":true,"form":"GravityWell","audio_response":"Blend","strands":40,"detail":112,"opacity":0.8,"line_width":0.8,"breaks":0.18,"zoom":1.15,"auto_orbit":true,"orbit_speed":0.06}),
+            vec![control("spectrum_reach","Reach",[0.,3.],0.3,1.2),control("central_pull","Gravity",[0.,2.],0.45,1.1),control("spiral_turns","Turns",[0.5,8.],2.,4.),control("circulation","Current",[0.,3.],0.3,0.9)],[6,8,21]),
+        make("Pearl Tide","Spectral worlds","A pale wire sphere floating in deep blue. Frequency history moves across the surface; morph from a quiet globe into a rippled shell.",[[219,238,255],[78,147,206],[159,199,221]],ModuleKind::Sphere,
+            json!({"palette":"Ice","style":"Wireframe","guides":false,"show_gizmo":false,"auto_orbit":true,"orbit_speed":0.06,"opacity":0.65,"rear_opacity":0.12,"line_width":0.7,"zoom":0.9,"seconds":3.5}),
+            vec![control("displacement","Tide",[0.,3.],0.35,1.05),control("twist","Twist",[-180.,180.],12.,80.),control("brightness","Light",[0.,3.],0.75,1.2),control("stretch_y","Vertical",[0.2,3.],0.9,1.35)],[3,8,18]),
+        make("Midnight Bloom","Spectral worlds","Layers of luminous spectral dust in violet and turquoise. Morph releases the surface into a loose cloud, then draws it back into focus.",[[110,87,255],[36,214,217],[249,161,226]],ModuleKind::SpectralBloom,
+            json!({"palette":"Ultraviolet","bloom":{"fall":0.55,"idle_light":0.06,"cloud":0.28,"persistence":0.25,"chroma":0.15},"height":2.8,"pan_y":0.45,"quality":1,"guides":false,"show_gizmo":false,"auto_orbit":true,"orbit_speed":0.04,"layer_count":3,"color_a":[85,66,203],"color_b":[40,207,208],"color_c":[247,170,221],"zoom":1.1,"density":0.85,"opacity":0.85,"depth_of_field":false,"size":2.4}),
+            vec![control("drift","Drift",[0.,4.],0.15,0.7),control("audio_scatter","Scatter",[0.,6.],0.45,1.8),control("return_strength","Return",[0.,12.],3.,1.2),control("brightness","Glow",[0.,3.],0.75,1.15)],[7,4,18]),
+    ])
+}
+
+pub fn show(ui: &mut egui::Ui, can_add: bool) -> Option<super::library::Command> {
+    let mut command = None;
+    ui.add_space(12.0);
+    ui.label("Six original scenes · three collections · four performance controls per scene");
+    ui.small("Each scene includes two captured looks. Open Macros to recall or morph A ↔ B. Adding a scene keeps your existing work.");
+    ui.add_space(12.0);
+    egui::ScrollArea::vertical()
+        .id_salt("factory-scene-packs")
+        .show(ui, |ui| {
+            let mut collection = "";
+            for (i, pack) in all().iter().enumerate() {
+                if collection != pack.collection {
+                    if !collection.is_empty() {
+                        ui.add_space(16.0);
+                        ui.separator();
+                        ui.add_space(8.0);
+                    }
+                    ui.heading(pack.collection);
+                    ui.add_space(8.0);
+                    collection = pack.collection;
+                }
+                egui::Frame::new()
+                    .fill(ui.visuals().faint_bg_color)
+                    .corner_radius(8)
+                    .inner_margin(14.0)
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        let preview = thumbnail(ui, i);
+                        let mut details = |ui: &mut egui::Ui| {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.strong(pack.name);
+                                for color in pack.colors {
+                                    let (rect, _) = ui.allocate_exact_size(
+                                        egui::vec2(12., 12.),
+                                        egui::Sense::hover(),
+                                    );
+                                    ui.painter().circle_filled(
+                                        rect.center(),
+                                        5.,
+                                        egui::Color32::from_rgb(color[0], color[1], color[2]),
+                                    );
+                                }
+                                if ui
+                                    .add_enabled(can_add, egui::Button::new("Add scene"))
+                                    .clicked()
+                                {
+                                    command = Some(super::library::Command::Factory(i));
+                                }
+                            });
+                            ui.add_space(4.0);
+                            ui.label(pack.description);
+                            ui.small(format!(
+                                "{} · audio reactive · A/B morph ready",
+                                pack.state.panes[0].kind.label()
+                            ));
+                        };
+                        if ui.available_width() >= 660.0 {
+                            ui.horizontal_top(|ui| {
+                                ui.image((preview.id(), egui::vec2(192.0, 108.0)));
+                                ui.add_space(8.0);
+                                ui.vertical(|ui| {
+                                    details(ui);
+                                });
+                            });
+                        } else {
+                            let width = ui.available_width().min(320.0);
+                            ui.image((preview.id(), egui::vec2(width, width * 9.0 / 16.0)));
+                            ui.add_space(8.0);
+                            details(ui);
+                        }
+                    });
+                ui.add_space(8.0);
+            }
+        });
+    command
+}
+fn thumbnail(ui: &egui::Ui, index: usize) -> egui::TextureHandle {
+    const PREVIEWS: [&[u8]; 6] = [
+        include_bytes!("../../assets/scene-packs/scene-0.png"),
+        include_bytes!("../../assets/scene-packs/scene-1.png"),
+        include_bytes!("../../assets/scene-packs/scene-2.png"),
+        include_bytes!("../../assets/scene-packs/scene-3.png"),
+        include_bytes!("../../assets/scene-packs/scene-4.png"),
+        include_bytes!("../../assets/scene-packs/scene-5.png"),
+    ];
+    let key = egui::Id::new(("factory-scene-thumbnail", index));
+    if let Some(texture) = ui.data(|d| d.get_temp::<egui::TextureHandle>(key)) {
+        return texture;
+    }
+    let image = image::load_from_memory(PREVIEWS[index])
+        .expect("shipped factory preview")
+        .into_rgba8();
+    let size = [image.width() as usize, image.height() as usize];
+    let texture = ui.ctx().load_texture(
+        format!("factory-scene-{index}"),
+        egui::ColorImage::from_rgba_unmultiplied(size, image.as_raw()),
+        egui::TextureOptions::LINEAR,
+    );
+    ui.data_mut(|d| d.insert_temp(key, texture.clone()));
+    texture
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn every_factory_scene_is_portable_valid_and_has_working_morphs() {
+        assert_eq!(all().len(), 6);
+        for pack in all() {
+            assert!(pack.state.validate(), "{}", pack.name);
+            let serialized = serde_json::to_vec(&pack.state).unwrap();
+            assert!(serialized.len() < 500_000);
+            let restored: SceneState = serde_json::from_slice(&serialized).unwrap();
+            assert!(restored.validate());
+            let mut panes = pack
+                .state
+                .panes
+                .iter()
+                .map(|saved| {
+                    let mut p = ModulePane::new(saved.kind);
+                    p.restore(saved);
+                    p
+                })
+                .collect::<Vec<_>>();
+            let mut macros = pack.state.macros.clone().unwrap();
+            assert_eq!(macros.snapshots.matched(), 4);
+            for t in [0., 0.25, 0.5, 0.75, 1.] {
+                macros.snapshots.morph(t, &mut panes);
+                let state = SceneState {
+                    panes: panes.iter().map(|p| p.snapshot()).collect(),
+                    macros: Some(macros.clone()),
+                    ..pack.state.clone()
+                };
+                assert!(state.validate(), "{} at {t}", pack.name);
+            }
+        }
+    }
+}

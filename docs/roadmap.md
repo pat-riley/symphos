@@ -13,17 +13,19 @@ integration research, but plugin implementation and framework prototypes are
 deferred while standalone audio responsiveness and usability improve.
 The [landing page brief](landing-page-brief.md) covers the separate public site.
 
-## Current priorities — 5 November 2026
+## Current priorities — 9 December 2026
 
-Current work focuses on improving the existing guided Signals workflow and
-validating unattended playback, including memory/frame timing and an optional
-keep-awake setting. Authoring-kit, Export workspace and layered composition
-implementation are on hold; their design directions below remain future work.
+This branch adds a dedicated clean output window, scene-level A/B performance
+looks with macro morphing, six original starter scenes, and a maintained release
+candidate/verification workflow. See [output and performance controls](output-performance.md)
+and [release gates](releasing.md). These are implemented features, pending the
+explicit physical-display, signed/notarized clean-install and long-duration checks.
 
-Implemented in this pass: response-feel shortcuts and visible final smoothing,
-hit envelope controls and clearer preview values; macOS playback-scoped idle-sleep
-protection; session metrics capture. Bounded automated signal tests and finite
-live playback checks do not establish overnight or all-visualizer reliability.
+Audio responsiveness and sustained playback remain priorities. The output window
+reuses the full-resolution recording renderer; its first scope is one pinned
+component, with the editor remaining usable independently. Full-layout/layered
+output, the Export dock, authoring SDK, VST and community hosting remain future
+work. The pinned eframe patch addresses hidden-parent cadence for visible output.
 
 Projects/scenes, scene and component presets, Undo/Redo, macros, signal insert
 chains, editable color libraries, a local macOS build, and Linux/macOS CI already

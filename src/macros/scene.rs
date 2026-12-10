@@ -12,6 +12,7 @@ pub enum InspectAction {
 #[serde(default)]
 pub struct SceneMacros {
     pub open: bool,
+    pub snapshots: super::snapshots::Snapshots,
     pub slots: [Slot; 12],
     pub midi: Vec<crate::midi::mapping::Mapping>,
 }
@@ -19,6 +20,7 @@ impl Default for SceneMacros {
     fn default() -> Self {
         Self {
             open: true,
+            snapshots: Default::default(),
             slots: std::array::from_fn(|_| Slot::default()),
             midi: Vec::new(),
         }
@@ -87,7 +89,8 @@ impl SceneMacros {
     }
     pub fn valid(&self, panes: &[PaneState]) -> bool {
         let mut targets = std::collections::HashSet::new();
-        self.midi.len() <= 256
+        self.snapshots.valid(panes)
+            && self.midi.len() <= 256
             && self.midi.iter().all(|m| {
                 targets.insert((&m.target.pane, m.target.kind as usize, &m.parameter.field))
                     && m.input.valid()
@@ -118,6 +121,8 @@ impl SceneMacros {
             })
     }
     pub fn reconcile(&mut self, panes: &[ModulePane], bank: &signals::Bank) {
+        self.snapshots
+            .retain(&panes.iter().map(|p| p.instance_id()).collect::<Vec<_>>());
         self.midi
             .retain(|m| panes.iter().any(|p| p.instance_id() == m.target.pane));
         for slot in &mut self.slots {
@@ -139,6 +144,12 @@ impl SceneMacros {
     }
     pub fn for_panes(&self, panes: &[PaneState]) -> Self {
         let mut macros = self.clone();
+        macros.snapshots.retain(
+            &panes
+                .iter()
+                .map(|p| p.instance_id.as_str())
+                .collect::<Vec<_>>(),
+        );
         macros
             .midi
             .retain(|m| panes.iter().any(|p| p.instance_id == m.target.pane));
@@ -155,6 +166,14 @@ impl SceneMacros {
         macros
     }
     pub fn remove_component(&mut self, id: &str) {
+        for look in &mut self.snapshots.looks {
+            if let Some(saved) = look {
+                saved.values.retain(|v| v.target.pane != id);
+                if saved.values.is_empty() {
+                    *look = None;
+                }
+            }
+        }
         self.midi.retain(|m| m.target.pane != id);
         for slot in &mut self.slots {
             if slot.target.as_ref().is_some_and(|target| target.pane == id) {

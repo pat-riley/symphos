@@ -95,6 +95,9 @@ fn main() {
     // SHA alone, this distinguishes installed local edits and works in archives.
     let mut files = Vec::new();
     sources(Path::new("src"), &mut files);
+    sources(Path::new("crates"), &mut files);
+    sources(Path::new("vendor/eframe"), &mut files);
+    sources(Path::new("assets/scene-packs"), &mut files);
     sources(Path::new("assets/milkdrop"), &mut files);
     sources(Path::new("vendor/projectm"), &mut files);
     files.extend(["Cargo.toml", "Cargo.lock", "build.rs"].map(Into::into));

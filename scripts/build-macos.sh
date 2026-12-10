@@ -14,8 +14,10 @@ app="$PWD/target/macos/Symphos.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp target/release/symphos "$app/Contents/MacOS/symphos"
 mkdir -p "$app/Contents/Resources/Licenses"
+cp LICENSE "$app/Contents/Resources/"
 cp THIRD_PARTY_NOTICES.md "$app/Contents/Resources/"
 cp vendor/projectm/licenses/*.txt vendor/projectm/COPYING vendor/projectm/LICENSE.txt "$app/Contents/Resources/Licenses/"
+python3 scripts/collect_licenses.py "$app/Contents/Resources/Licenses/Cargo"
 cp assets/macos/Info.plist "$app/Contents/Info.plist"
 version=$(cargo pkgid --offline | sed 's/.*#//; s/.*@//')
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $version" "$app/Contents/Info.plist"
@@ -24,5 +26,6 @@ version=$(cargo pkgid --offline | sed 's/.*#//; s/.*@//')
 # Developer ID identity and notarization; this is not a distributable release.
 codesign --force --deep --sign "${SYMPHOS_SIGN_IDENTITY:--}" "$app"
 codesign --verify --deep --strict "$app"
-echo "Built $app"
+python3 scripts/verify_macos.py --local "$app"
+echo "Built local developer app $app (not a public release)"
 echo "Launch with: open \"$app\""

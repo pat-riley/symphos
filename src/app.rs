@@ -33,6 +33,7 @@ pub struct SymphosApp {
     power: crate::power::KeepAwake,
     frame_pacer: crate::performance::Pacer,
     recording: crate::recording::Recorder,
+    output: crate::output::Window,
     #[cfg(feature = "development")]
     design_system: crate::development::gallery::Gallery,
     midi_runtime: Option<crate::midi::Runtime>,
@@ -121,6 +122,7 @@ impl SymphosApp {
             power: Default::default(),
             frame_pacer: Default::default(),
             recording: crate::recording::Recorder::new(context.wgpu_render_state.clone()),
+            output: crate::output::Window::new(context.wgpu_render_state.clone()),
             #[cfg(feature = "development")]
             design_system: Default::default(),
             scene_browser: Default::default(),
@@ -332,6 +334,7 @@ impl SymphosApp {
     fn apply_scene(&mut self, state: crate::project::SceneState) {
         self.background = state.background;
         self.recording.stop();
+        self.output.close();
         if let Some(midi) = &self.midi_runtime {
             self.midi_controller.reset(&midi.snapshot.load());
         }
@@ -1172,6 +1175,9 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
         child.data_mut(|d| d.insert_temp(egui::Id::new(("test-pane-canvas", index)), canvas));
         if canvas.width() >= 24.0
             && canvas.height() >= 24.0
+            && !self
+                .output
+                .preview(&mut child, canvas, self.panes[index].instance_id())
             && !self.recording.draw(
                 &mut child,
                 canvas,
@@ -1721,6 +1727,63 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
                 d.remove::<usize>(key);
             }
         });
+        // Wrap to the available dock width and measure the actual content. Fixed
+        // header heights clipped buttons at narrow sizes and large UI scales.
+        let mut controls = ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt("performance-snapshots")
+                .max_rect(rect.shrink2(Vec2::new(10.0, 12.0))),
+        );
+        controls.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
+        controls.spacing_mut().slider_width = (rect.width() - 90.0).clamp(60.0, 140.0);
+        controls.horizontal_wrapped(|ui| {
+            ui.strong("Looks");
+            let mapped = self.scene_macros.slots.iter().any(|s| s.parameter.is_some());
+            for (index,label) in ["A","B"].iter().enumerate() {
+                let saved = self.scene_macros.snapshots.looks[index].is_some();
+                if ui.add_enabled(mapped,egui::Button::new(format!("Capture {label}")))
+                    .on_hover_text("Save mapped macro base values. Re-capture replaces this look; audio modulation stays live.").clicked() {
+                    self.scene_macros.snapshots.capture(index, &self.scene_macros.slots, &self.panes);
+                }
+                if ui.add_enabled(saved,egui::Button::new(format!("Recall {label}"))).clicked() {
+                    self.scene_macros.snapshots.recall(index,&mut self.panes);
+                }
+            }
+        });
+        let matched = self.scene_macros.snapshots.matched();
+        let mut t = self.scene_macros.snapshots.position;
+        controls.horizontal(|ui| {
+            ui.label("A ↔ B");
+            ui.spacing_mut().slider_width = (ui.available_width()-8.0).clamp(40.0,260.0);
+            if ui.add_enabled(matched > 0,egui::Slider::new(&mut t,0.0..=1.0).show_value(false))
+                .on_hover_text(format!("Morph {matched} shared macro parameters. Capture A, adjust controls, then capture B.")).changed() {
+                self.scene_macros.snapshots.morph(t,&mut self.panes);
+            }
+        });
+        if self
+            .scene_macros
+            .slots
+            .iter()
+            .all(|s| s.parameter.is_none())
+        {
+            controls.add(
+                egui::Label::new(
+                    RichText::new("Map macro controls to capture looks")
+                        .small()
+                        .weak(),
+                )
+                .wrap(),
+            );
+        }
+        let top = (controls.min_rect().bottom() + 8.0).min(rect.bottom());
+        let rect = Rect::from_min_max(Pos2::new(rect.left(), top), rect.max);
+        #[cfg(test)]
+        ui.data_mut(|d| {
+            d.insert_temp(
+                egui::Id::new("test-snapshot-controls"),
+                (controls.min_rect(), rect),
+            )
+        });
         self.scene_macros.bar(
             ui,
             rect,
@@ -2210,6 +2273,9 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
 }
 
 impl eframe::App for SymphosApp {
+    fn requires_ui_when_hidden(&self) -> bool {
+        self.recording.active()
+    }
     fn raw_input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
         let pressed = input
             .events
@@ -2290,7 +2356,9 @@ impl eframe::App for SymphosApp {
         ui.ctx().data_mut(|d| {
             d.insert_temp(
                 egui::Id::new("visual-target-fps"),
-                self.render_fps.max(self.recording.target_fps()),
+                self.render_fps
+                    .max(self.recording.target_fps())
+                    .max(self.output.target_fps()),
             );
             d.insert_temp(
                 egui::Id::new("component-color-theme"),
@@ -2412,7 +2480,39 @@ impl eframe::App for SymphosApp {
             self.panes[id].ingest_input(&captures, &snapshot);
         }
         self.receive_scene_preview(ui.ctx());
-        self.workspace_view(ui, rect, &snapshot, now);
+        // Render the pinned source before workspace layout: inspector/browser/fullscreen
+        // changes must never stop the audience output or simulate it a second time.
+        let ids = self.open_panes();
+        self.output
+            .settings(ui.ctx(), &self.panes, &ids, self.selected_pane);
+        if let Some(index) = self.output.source_index(&self.panes, &ids) {
+            self.panes[index].background = self.background;
+            self.panes[index].set_scene_macros(&self.scene_macros);
+            if self.recording.target() == Some(self.panes[index].instance_id()) {
+                self.recording.render_hidden(
+                    ui.ctx(),
+                    &mut self.panes[index],
+                    &snapshot,
+                    &self.automatic_theme,
+                    matches!(self.status, AudioStatus::Streaming),
+                );
+            }
+            let recording = self.recording.preview(self.panes[index].instance_id());
+            self.output.render(
+                &mut self.panes[index],
+                &snapshot,
+                &self.automatic_theme,
+                matches!(self.status, AudioStatus::Streaming),
+                recording,
+            );
+        }
+        // Hidden editor textures must not accumulate updates while native
+        // presentation is skipped. Capture and the selected offscreen render
+        // continue independently; the editor catches up when it becomes visible.
+        if ui.input(|i| i.viewport().visible().unwrap_or(true)) {
+            self.workspace_view(ui, rect, &snapshot, now);
+        }
+        self.output.show(ui.ctx());
         if let Some(index) = self.recording.target().and_then(|target| {
             self.open_panes()
                 .into_iter()
@@ -2480,8 +2580,12 @@ impl eframe::App for SymphosApp {
             selected,
             self.engine.analysis().snapshot.load().sample_rate,
         );
-        self.performance
-            .show(ui.ctx(), self.render_fps.max(self.recording.target_fps()));
+        self.performance.show(
+            ui.ctx(),
+            self.render_fps
+                .max(self.recording.target_fps())
+                .max(self.output.target_fps()),
+        );
         #[cfg(feature = "development")]
         self.design_system.show(ui.ctx(), &self.theme);
         self.settle_edit(ui.ctx());
@@ -2503,7 +2607,10 @@ impl eframe::App for SymphosApp {
         let playing = self.recording.active() || paused < open_panes.len();
         self.power.update(self.appearance.keep_awake && playing);
         self.performance.context = crate::performance::Context {
-            target: self.render_fps.max(self.recording.target_fps()),
+            target: self
+                .render_fps
+                .max(self.recording.target_fps())
+                .max(self.output.target_fps()),
             capture_epoch: captured.capture_epoch,
             dropped_samples: captured.dropped_samples,
             panes: open_panes.len(),
@@ -2521,7 +2628,9 @@ impl eframe::App for SymphosApp {
         let delay = self.frame_pacer.delay(
             now,
             Instant::now(),
-            self.render_fps.max(self.recording.target_fps()),
+            self.render_fps
+                .max(self.recording.target_fps())
+                .max(self.output.target_fps()),
         );
         // egui subtracts predicted_dt internally. Compensate so a 60 FPS
         // target does not become an immediate repaint on a 120 Hz display.
@@ -2773,6 +2882,7 @@ mod workspace_interaction_tests {
             power: Default::default(),
             frame_pacer: Default::default(),
             recording: Default::default(),
+            output: Default::default(),
             #[cfg(feature = "development")]
             design_system: Default::default(),
             scene_browser: Default::default(),
@@ -5461,6 +5571,75 @@ mod workspace_interaction_tests {
             app.appearance.show_panel_gaps,
             "fullscreen ignores stale gap commands"
         );
+    }
+
+    #[test]
+    fn scene_morphs_are_undoable_and_survive_project_capture() {
+        let mut app = app();
+        app.apply_scene(crate::scenes::packs::all()[0].state.clone());
+        let original = app.panes[0].copy_settings();
+        app.begin_edit(true);
+        app.scene_macros.snapshots.morph(0.75, &mut app.panes);
+        let changed = app.panes[0].copy_settings();
+        assert_ne!(original, changed);
+        app.finish_edit();
+        app.undo_edit(false);
+        assert_eq!(app.panes[0].copy_settings(), original);
+        app.undo_edit(true);
+        assert_eq!(app.panes[0].copy_settings(), changed);
+        let saved = app.capture_scene();
+        assert!(saved.validate());
+        let restored: crate::project::SceneState =
+            serde_json::from_slice(&serde_json::to_vec(&saved).unwrap()).unwrap();
+        assert_eq!(
+            restored.macros.unwrap().snapshots,
+            app.scene_macros.snapshots
+        );
+    }
+
+    #[test]
+    fn performance_looks_wrap_without_overlapping_macro_controls() {
+        for width in [240.0, 320.0, 480.0, 640.0, 1280.0] {
+            let mut app = app();
+            let ctx = egui::Context::default();
+            apply_style(&ctx, &app.theme);
+            let rect = Rect::from_min_size(Pos2::new(20.0, 20.0), Vec2::new(width, 380.0));
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(
+                        Pos2::ZERO,
+                        Vec2::new(width + 40.0, 440.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| app.scene_macro_bar(ui, rect),
+            );
+            out.textures_delta.clear();
+            let (controls, knobs) = ctx
+                .data(|d| d.get_temp::<(Rect, Rect)>(egui::Id::new("test-snapshot-controls")))
+                .unwrap();
+            assert!(
+                controls.right() <= rect.right() + 0.1,
+                "controls overflow at {width}: {controls:?}; {:?}",
+                out.shapes
+                    .iter()
+                    .filter_map(|s| if let egui::Shape::Text(t) = &s.shape {
+                        (t.pos.y < knobs.top())
+                            .then(|| (t.galley.job.text.clone(), t.pos, t.galley.size()))
+                    } else {
+                        None
+                    })
+                    .collect::<Vec<_>>()
+            );
+            assert!(
+                controls.bottom() <= knobs.top(),
+                "looks overlap knobs at {width}"
+            );
+            assert!(
+                knobs.height() > 140.0,
+                "macro controls need vertical room at {width}"
+            );
+        }
     }
 
     #[test]

@@ -5,6 +5,17 @@ All notable changes to Symphos will be documented here. The project follows
 
 ## [Unreleased]
 
+- Add a dedicated clean Output Window with a pinned component, configurable
+  canvas resolution/cadence, native fullscreen, and shared editor/recording preview.
+- Add scene-level A/B performance looks and continuous morphing across mapped
+  numeric macro controls, saved with projects and scene presets.
+- Add six original factory scenes across Gravity studies, Thread sculptures,
+  and Spectral worlds, each with four named controls and two prepared looks.
+- Improve macro dock spacing and output configuration layout.
+- Fix hidden-parent window throttling while a visible output depends on it.
+- Add macOS release-candidate verification/notarization tooling, dependency
+  license collection, contribution/security guidance, and release checklists.
+
 - Add Snappy/Balanced/Swell signal response shortcuts, expose final smoothing
   and hit decay/sustain in the guided inspector, and label detected/output values
   with a common preview scale and fresh-hit indicator.

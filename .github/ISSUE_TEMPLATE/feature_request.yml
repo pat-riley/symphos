@@ -1,0 +1,16 @@
+name: Feature request
+description: Suggest an improvement to a creative workflow.
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to create or accomplish?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior and current workaround
+      description: Concrete examples or sketches are helpful. Check the roadmap first.
+    validations:
+      required: true

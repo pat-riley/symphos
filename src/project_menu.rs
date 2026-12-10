@@ -53,6 +53,8 @@ pub enum Action {
     About,
     Performance,
     Recording,
+    Output,
+    OutputSettings,
     #[cfg_attr(not(feature = "development"), allow(dead_code))]
     DesignSystem,
     Add(ModuleKind),
@@ -111,6 +113,8 @@ impl Action {
             Self::About => 73,
             Self::Performance => 74,
             Self::Recording => 76,
+            Self::Output => 77,
+            Self::OutputSettings => 78,
             Self::DesignSystem => 75,
             Self::Add(kind) => 100 + kind as i32,
             Self::Signal(method) => 200 + method as i32,
@@ -299,6 +303,9 @@ pub fn menus() -> &'static [Entry] {
             Menu(
                 "View",
                 vec![
+                    item(Output, "Output Window", "o", CMD | SHIFT),
+                    plain(OutputSettings, "Output Settings…"),
+                    Sep,
                     item(Components, "Component Browser", "a", CMD | SHIFT),
                     item(Inspector, "Inspector", "n", 0),
                     item(Macros, "Macros", "b", CMD),

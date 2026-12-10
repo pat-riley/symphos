@@ -455,7 +455,7 @@ pub fn default_signals_height() -> f32 {
     390.0
 }
 pub fn default_macros_height() -> f32 {
-    236.0
+    320.0
 }
 fn default_demo() -> bool {
     true

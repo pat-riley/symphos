@@ -623,7 +623,10 @@ impl ModulePane {
         true
     }
     pub fn copy_settings(&self) -> ModuleSettings {
-        match self.kind {
+        self.settings_for(self.kind)
+    }
+    pub(crate) fn settings_for(&self, kind: ModuleKind) -> ModuleSettings {
+        match kind {
             ModuleKind::Veroni => ModuleSettings::Veroni(self.veroni.settings_snapshot()),
             ModuleKind::Strata => ModuleSettings::Strata(self.strata.settings_snapshot()),
             ModuleKind::Flux => ModuleSettings::Flux(self.flux.settings_snapshot()),
@@ -1657,7 +1660,7 @@ impl ModulePane {
             crate::macros::set_many(&mut settings, &restore);
             self.apply_live_settings(&settings);
         }
-        if self.frozen.is_some() {
+        if self.frozen.is_some() && !presenting(ui) {
             ui.painter().text(
                 rect.right_top() + egui::vec2(-6.0, 4.0),
                 egui::Align2::RIGHT_TOP,
@@ -1667,6 +1670,7 @@ impl ModulePane {
             );
         }
         if !live
+            && !presenting(ui)
             && !matches!(
                 self.kind,
                 ModuleKind::Filament

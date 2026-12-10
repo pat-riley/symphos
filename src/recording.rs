@@ -4,7 +4,7 @@
 pub mod audio;
 #[cfg(target_os = "macos")]
 mod native;
-mod render;
+pub(crate) mod render;
 use eframe::egui_wgpu;
 #[cfg(target_os = "macos")]
 use std::path::PathBuf;
@@ -72,6 +72,13 @@ impl Recorder {
         let mut recorder = Self::default();
         recorder.state = state;
         recorder
+    }
+    /// A live recording and an output window share the same rendered frame.
+    pub fn preview(&self, target: &str) -> Option<(egui::TextureId, [u32; 2])> {
+        self.session
+            .as_ref()
+            .filter(|s| s.target == target && !s.stopping)
+            .map(|s| (s.output.id, self.size))
     }
     pub fn target_fps(&self) -> u32 {
         if self.active() { self.fps } else { 0 }

@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 mod inspector;
 mod menu;
 pub mod scene;
+pub mod snapshots;
 pub const INSPECT_REQUEST: &str = "macro-inspect-request";
 pub const INSPECT_SELECTION: &str = "macro-inspect-selection";
 pub(crate) const REVEAL_SELECTION: &str = "macro-reveal-selection";

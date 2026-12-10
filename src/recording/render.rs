@@ -88,6 +88,7 @@ impl Output {
         ctx.data_mut(|d| {
             d.insert_temp(egui::Id::new("visual-output-format"), format);
             d.insert_temp(egui::Id::new("recording-output"), true);
+            d.insert_temp(egui::Id::new(crate::modules::PRESENTATION), true);
             d.insert_temp(egui::Id::new("visual-target-fps"), fps);
         });
         Self {
@@ -161,8 +162,19 @@ impl Output {
             self.events.push(egui::Event::PointerGone);
         }
     }
+    pub fn draw_preview(
+        &mut self,
+        pane: &mut crate::modules::ModulePane,
+        frame: &crate::analysis::AnalysisFrame,
+        theme: &crate::theme::AppTheme,
+        live: bool,
+        time: f64,
+    ) {
+        // No readback means no video queue, mapping, or per-frame pixel allocation.
+        self.draw(pane, frame, theme, live, time, None, &Arc::default());
+    }
     #[allow(clippy::too_many_arguments)]
-    pub fn draw(
+    pub(super) fn draw(
         &mut self,
         pane: &mut crate::modules::ModulePane,
         frame: &crate::analysis::AnalysisFrame,
@@ -369,6 +381,109 @@ mod tests {
                 }
             }
         }
+    }
+    #[test]
+    #[ignore = "requires GPU; renders factory scene previews and measures steady frames"]
+    fn factory_scene_output_previews() {
+        let instance = wgpu::Instance::default();
+        let state = block_on(egui_wgpu::RenderState::create(
+            &Default::default(),
+            &instance,
+            None,
+            Default::default(),
+        ))
+        .unwrap();
+        let scope = state.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let frame = crate::analysis::test_audio_frame(&[
+            (60.0, 0.15),
+            (120.0, 0.2),
+            (440.0, 0.15),
+            (2400.0, 0.08),
+        ]);
+        let theme = crate::theme::AppTheme::default();
+        for (i, pack) in crate::scenes::packs::all().iter().enumerate() {
+            let mut pane = crate::modules::ModulePane::new(pack.state.panes[0].kind);
+            pane.restore(&pack.state.panes[0]);
+            pane.background = pack.state.background;
+            pane.set_scene_macros(pack.state.macros.as_ref().unwrap());
+            // Feed measured, timestamped FFT history as the normal capture lane does.
+            // Reusing one analysis sequence alone would leave spectral scenes empty.
+            let mut history = crate::capture_history::CaptureHistory::default();
+            history.reset(frame.capture_epoch);
+            let began = std::time::Instant::now() - std::time::Duration::from_secs(4);
+            for tick in 0..120 {
+                let mut row = frame.clone();
+                row.sequence = tick + 1;
+                history.push(
+                    &row,
+                    began + std::time::Duration::from_secs_f64(tick as f64 / 30.0),
+                );
+            }
+            pane.ingest_input(&history.since(0), &frame);
+            let size = [640, 360];
+            let mut output = Output::new(state.clone(), size, 60);
+            let stats = Arc::new(Stats::default());
+            let (send, receive) = std::sync::mpsc::sync_channel(3);
+            let mut timings = Vec::new();
+            for tick in 0..90 {
+                let started = std::time::Instant::now();
+                output.draw(
+                    &mut pane,
+                    &frame,
+                    &theme,
+                    true,
+                    tick as f64 / 60.0,
+                    Some(&send),
+                    &stats,
+                );
+                state
+                    .device
+                    .poll(wgpu::PollType::Wait {
+                        submission_index: None,
+                        timeout: Some(std::time::Duration::from_secs(10)),
+                    })
+                    .unwrap();
+                let video = receive
+                    .recv_timeout(std::time::Duration::from_secs(10))
+                    .unwrap();
+                assert_eq!(video.bytes.len(), 640 * 360 * 4);
+                if tick >= 30 {
+                    timings.push(started.elapsed().as_secs_f64() * 1000.0);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(16));
+                if tick == 89 {
+                    let mut bytes = video.bytes;
+                    for pixel in bytes.as_chunks_mut::<4>().0 {
+                        pixel.swap(0, 2);
+                    }
+                    let distinct = bytes
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .map(|p| [p[0], p[1], p[2]])
+                        .collect::<std::collections::HashSet<_>>();
+                    assert!(distinct.len() > 40, "{} rendered too few colors", pack.name);
+                    if let Some(dir) = std::env::var_os("SYMPHOS_PACK_PREVIEWS") {
+                        std::fs::create_dir_all(&dir).unwrap();
+                        image::save_buffer(
+                            std::path::Path::new(&dir).join(format!("scene-{i}.png")),
+                            &bytes,
+                            640,
+                            360,
+                            image::ColorType::Rgba8,
+                        )
+                        .unwrap();
+                    }
+                }
+            }
+            timings.sort_by(f64::total_cmp);
+            eprintln!(
+                "{} · 640×360 output/readback: median {:.2} ms, p95 {:.2} ms, worst {:.2} ms",
+                pack.name, timings[30], timings[57], timings[59]
+            );
+            assert_eq!(stats.missed.load(Ordering::Relaxed), 0);
+        }
+        assert!(block_on(scope.pop()).is_none());
     }
     #[test]
     #[ignore = "requires a GPU; exercises the live recording scheduler"]

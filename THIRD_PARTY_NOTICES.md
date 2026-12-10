@@ -19,3 +19,12 @@ fixtures under the repository's MIT license. External preset packs are not
 bundled or relicensed; their authors retain their rights and attribution.
 MilkDrop is credited to Ryan Geiss. This integration uses projectM's compatible
 implementation; it is not the original Winamp plug-in or an official MilkDrop release.
+
+The eframe 0.36.1 source is vendored under `vendor/eframe` (MIT OR Apache-2.0)
+with a documented native multi-window scheduling patch. Upstream license texts
+and the exact local changes are retained there. Cargo-package license texts and
+independent font notices are collected into built macOS bundles by
+`scripts/collect_licenses.py`. `assets/licenses/upstream-sources.json` records the
+provenance of supplemental notices omitted by some published crates; package
+metadata and fallback choices are included in the generated license inventory.
+The six factory scene recipes and rendered previews are original Symphos assets.

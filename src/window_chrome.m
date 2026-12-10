@@ -5,7 +5,7 @@
 void symphos_window_chrome(uint8_t red, uint8_t green, uint8_t blue, bool dark, bool presentation) {
     if (![NSThread isMainThread] || !NSApp) return;
     NSWindow *window = NSApp.mainWindow;
-    if (!window || [window isKindOfClass:[NSPanel class]]) return;
+    if (!window || [window isKindOfClass:[NSPanel class]] || [window.title isEqualToString:@"Symphos Output"]) return;
 
     static __weak NSWindow *styledWindow;
     static uint32_t styledPalette;

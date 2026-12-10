@@ -1,0 +1,30 @@
+name: Bug report
+description: Report a reproducible app problem.
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Version / build ID
+      description: Include Help → About build information or the commit.
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: OS, computer/GPU, display size and scaling
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps and expected behavior
+      description: Include audio source, visualizer, output/recording settings, and whether the editor was minimized.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Actual result / evidence
+      description: Attach a screenshot, small reproducible project, or reviewed/redacted diagnostic report. Do not share private audio or credentials.
+    validations:
+      required: true

@@ -18,6 +18,7 @@ mod midi;
 mod milkdrop;
 mod modulation;
 mod modules;
+mod output;
 mod parameter;
 mod performance;
 mod power;
@@ -41,9 +42,14 @@ fn main() -> eframe::Result {
         .any(|arg| arg == "--version" || arg == "-V")
     {
         println!(
-            "Symphos {} · build {}",
+            "Symphos {} · build {}{}",
             env!("CARGO_PKG_VERSION"),
-            env!("SYMPHOS_BUILD_ID")
+            env!("SYMPHOS_BUILD_ID"),
+            if cfg!(feature = "development") {
+                " · development"
+            } else {
+                ""
+            }
         );
         return Ok(());
     }

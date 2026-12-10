@@ -16,7 +16,20 @@ visualizers, editable audio mappings, and performance controls. Named musical
 signal sources feed visual parameters, and projects organize complete setups into
 scenes for quick recall of signals and visuals together.
 
+For contributor setup and verification, see [CONTRIBUTING.md](CONTRIBUTING.md).
+Public downloads must pass the [release process](docs/releasing.md); a local
+macOS developer bundle is not a notarized public release.
+
 ## Current features
+
+- [Dedicated Output Window](docs/output-performance.md): a clean, pinned visualizer
+  on a separate native window, independent canvas resolution/cadence, fullscreen
+  with F/Esc, and shared editor/recording preview. View → Output Window (Cmd+Shift+O).
+- [A/B performance looks](docs/output-performance.md#ab-performance-looks) capture
+  mapped macro values and morph between them while audio modulation continues.
+- [Six original scene-pack looks](docs/output-performance.md#original-scene-packs)
+  in Library → Scene packs, with coordinated palettes and prepared performance controls.
+
 
 - Tiled workspace with resizable dividers, draggable pane headers, close-and-fill
   behavior, and a compact component library. The first launch uses the default
