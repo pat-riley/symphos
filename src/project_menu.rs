@@ -255,6 +255,7 @@ pub fn menus() -> &'static [Entry] {
                         "Component",
                         ModuleKind::ALL
                             .into_iter()
+                            .filter(|kind| crate::visualizer_catalog::season::available(*kind))
                             .map(|kind| plain(Add(kind), kind.label()))
                             .collect(),
                     ),

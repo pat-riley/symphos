@@ -237,6 +237,57 @@ impl Settings {
     }
 }
 
+pub(super) const REGISTRATION: super::registered::Registration = super::registered::Registration {
+    id: "io.symphos.studio.filament",
+    kind: super::ModuleKind::Filament,
+    sections: {
+        use super::SettingsSection::*;
+        &[Geometry, Frequency, Response, Appearance, Camera]
+    },
+    defaults: || super::ModuleSettings::Filament(Settings::default()),
+    normalize: |settings| {
+        let super::ModuleSettings::Filament(s) = settings else {
+            unreachable!("Filament registration")
+        };
+        s.sanitize();
+    },
+    create: |settings| {
+        let mut instance = Filament::default();
+        super::registered::Instance::apply(&mut instance, settings);
+        Box::new(instance)
+    },
+};
+
+impl super::registered::Instance for Filament {
+    fn snapshot(&self) -> super::ModuleSettings {
+        super::ModuleSettings::Filament(self.settings_snapshot())
+    }
+    fn apply(&mut self, settings: &super::ModuleSettings) {
+        let super::ModuleSettings::Filament(s) = settings else {
+            unreachable!("Filament registration")
+        };
+        self.apply_settings(s);
+    }
+    fn controls(&mut self, ui: &mut egui::Ui) {
+        self.controls(ui);
+    }
+    fn set_palette(&mut self, palette: Palette) {
+        self.set_palette(palette);
+    }
+    fn camera(&mut self) -> Option<&mut dyn camera::Controlled> {
+        Some(self)
+    }
+    fn clear_input(&mut self) {
+        self.clear_input_history();
+    }
+    fn draw(&mut self, ctx: super::registered::Draw<'_>, runtime: &mut camera::Runtime) {
+        // Filament draws its own navigation gizmo inside the CPU mesh viewport.
+        camera::draw(self, runtime, ctx.ui, ctx.rect, ctx.now, false, |m, ui| {
+            m.draw(ui, ctx.rect, ctx.audio, ctx.theme, ctx.now, ctx.live)
+        });
+    }
+}
+
 pub(super) struct Filament {
     settings: Settings,
     data: FrequencyData,
@@ -272,14 +323,6 @@ impl Filament {
     pub fn apply_settings(&mut self, settings: &Settings) {
         self.settings = settings.clone();
         self.settings.sanitize();
-    }
-    pub fn reset_settings(&mut self) {
-        *self = Self::default();
-    }
-    pub fn clear(&mut self) {
-        self.clear_input_history();
-        self.phase = 0.0;
-        self.flow_time = 0.0;
     }
     pub fn clear_input_history(&mut self) {
         self.data.clear();

@@ -8,8 +8,12 @@ All notable changes to Symphos will be documented here. The project follows
 - Extract the numeric parameter contract and versioned manifest validator into a
   separate experimental SDK crate. Drive the browser from stable-ID core/studio/
   season manifests; add a checker, creator example and authoring/architecture docs.
-  Native runtime/project storage still require an app rebuild; independent
-  downloads, paid entitlements and shader loading remain staged work.
+- Migrate Undertow and Filament to registered per-pane instances and write
+  version 3 project files with stable visualizer IDs for settings and mappings.
+  Version 1 and 2 projects remain readable.
+- Add an opt-in Core profile with five sound tools and an offline Season 1
+  package. Install, update or roll back its three starting looks from the CLI.
+  Reinstalling the season restores the visualizers in saved projects.
 
 - Add a dedicated clean Output Window with a pinned component, configurable
   canvas resolution/cadence, native fullscreen, and shared editor/recording preview.

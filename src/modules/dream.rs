@@ -69,7 +69,7 @@ parameters! {
 }
 impl Settings {
     fn for_kind(kind: Kind) -> Self {
-        match kind {
+        let mut settings = match kind {
             Kind::Cathedral => Self {
                 palette: Palette::Ice,
                 complexity: 7.,
@@ -100,7 +100,19 @@ impl Settings {
                 glow: 1.1,
                 ..Default::default()
             },
+        };
+        let module = match kind {
+            Kind::Cathedral => super::ModuleKind::Cathedral,
+            Kind::Asterion => super::ModuleKind::Asterion,
+            Kind::Undertow => super::ModuleKind::Undertow,
+        };
+        if let Some(look) = crate::visualizer_catalog::season::starting_look(module) {
+            settings.form = look.form;
+            settings.flow = look.flow;
+            settings.twist = look.twist;
+            settings.glow = look.glow;
         }
+        settings
     }
 }
 pub(super) const UNDERTOW: super::registered::Registration = super::registered::Registration {

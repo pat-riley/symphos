@@ -31,56 +31,67 @@ cargo run --locked -- --list-visualizers
 cargo run -p symphos-visualizer-sdk --bin symphos-visualizer-check -- visualizers/season-01/manifest.json
 ```
 
-No existing visualizer is removed, locked or charged for by this change. All
-three packages remain installed in this development build. Core-only product
-editions and optional installation are later product/runtime work.
+## Install the free Season 1 pilot
 
-The metadata supports `free`/`paid`, independent package version, schema/API
-version, publisher text and settings version. That is catalog information only:
-editing a JSON file cannot grant ownership, authenticate a publisher or install
-a renderer. Package code licensing and a customer's purchase entitlement are
-separate; bundled dependencies retain their own upstream licenses.
+The normal launch includes all 22 built-ins. Launch with `--core-suite` to
+start with five sound tools and activate installed seasons. From a source
+checkout, run these commands in order. The export command creates a new file.
 
-## What is still coupled
+```sh
+cargo run --locked -- --core-suite --list-visualizers
+cargo run --locked -- --export-season /tmp/imagined-worlds.symphos-pack
+cargo run --locked -- --install-season /tmp/imagined-worlds.symphos-pack
+cargo run --locked -- --core-suite
+```
 
-Undertow is the first registered native instance. The catalog binds
-`io.symphos.season-one.undertow` to its compiled factory. A pane holds Undertow's
-creative settings until the renderer or its controls are needed. Switching away
-releases the live instance on the next draw. Macro edits, snapshot recall and
-project saves can all address dormant settings. The other visualizers still
-use pane-owned concrete renderers. Legacy projects store component settings,
-inspector selections and macro banks in fixed enum/array schemas. A new native
-visualizer therefore still requires an app rebuild and compatibility tests.
-The new stable catalog IDs are not a claim that existing project files have
-already migrated away from this format.
+The visualizer browser and Create menu now include Cathedral, Asterion and
+Undertow. The scene gallery includes their three starter scenes. Save a scene
+as a project, quit, run the following commands, then open the project again.
 
-The SDK's `SettingsEnvelope` proves lossless storage of an unknown visualizer's
-ID, settings version and opaque JSON payload. It is the target persistence
-boundary, not a replacement silently applied to current projects. A missing
-visualizer placeholder, missing-package recovery and version migrations must be
-integrated before independent installation is enabled.
+```sh
+cargo run --locked -- --uninstall-season
+cargo run --locked -- --core-suite
+```
 
-`wgsl` is reserved manifest metadata. The desktop explicitly refuses it as an
-installed runtime today. The manifest checker validates metadata only; it does
-not compile shaders, assess GPU cost, trust a publisher or execute anything.
-There is no marketplace, payment, entitlement, downloader, arbitrary native
-library loader or remote-code execution path in this milestone.
+A missing pane names the required package. Audience output keeps the scene
+background. Reinstall the pack and relaunch in the same profile to restore the
+visualizer. Packages live in `visualizer-packages/` inside the app's local data
+directory. For an isolated development profile use `--features development`,
+pass `--dev` on **every** command and set `SYMPHOS_DEV_DIR` to a temporary directory.
 
-## Next architectural milestones, in order
+The pack carries one reviewed shader, its manifest and three starting looks.
+Versions in the 0.1.x series can revise form, flow, twist and glow within their
+declared bounds. Installing a compatible file stages and replaces the local copy.
+Reinstalling a previous file rolls back the starting looks. Saved scene values
+take precedence over installed defaults. The host performs these reads locally.
 
-1. **Instance and persistence registry.** Replace per-type pane fields and fixed
-   macro/section banks with instances keyed by stable visualizer ID. Keep current
-   per-pane instance IDs and parameter keys. Migrate legacy enums/arrays through
-   an explicit compatibility adapter, with old-project fixtures and missing
-   package placeholders that retain opaque settings, mappings and media refs.
-2. **Prove the host contract across renderer types.** Undertow exercises a
-   registered native factory, lazy instance lifetime, inspector and camera,
-   settings snapshots and the common render path. Move a second, unrelated
-   renderer onto this interface and extract its parameter schema. Feed immutable, host-owned audio and virtual clock; own pause,
-   source changes, backgrounds, media resolution, palettes, camera, output and
-   recording in the harness. Render to a host target without app chrome. Compare
-   it to the existing implementation and convert a second unrelated type before
-   calling the interface adequate. Do not freeze an ABI around only SDF art.
+The executable still contains the reviewed implementations. The pilot accepts
+the known Season 1 descriptors and exact shader source. New renderer code,
+arbitrary shaders, package signing, remote catalogs and commerce remain future work.
+
+## Persistence and runtime
+
+Undertow and Filament use registered, pane-local instances. Saving, offstage
+macro edits and snapshot recall address settings even when the renderer has
+been released. Other renderers retain their existing pane fields.
+
+Portable project v3 records stable visualizer IDs, SDK settings envelopes,
+ID-keyed section and macro banks and pane-specific macro, MIDI and A/B targets.
+The reader migrates v1/v2 in memory and fills in defaults for visualizers
+introduced after a v3 file was saved. Saving writes v3, so keep a v2 copy when
+sharing with an earlier version of Symphos. Session recovery, scene fingerprints
+and current presets retain their existing encodings. A known but unavailable
+package can round-trip. Unknown IDs and unsupported settings versions produce
+an open error and leave the current workspace intact.
+
+## Next architectural milestones
+
+1. **Unknown-package recovery.** Retain opaque future settings alongside active
+   scenes, mappings and media. Test a scene created by a newer host and resave
+   it without losing its unknown payload. Support changes in catalog membership.
+2. **Complete runtime registration.** Extend the proven GPU-field and CPU-mesh
+   lifecycle to stateful simulations, migrate remaining fixed runtime banks and
+   extract renderer-independent parameter schemas.
 3. **Installable declarative GPU package.** Start with host-validated WGSL plus
    bounded uniforms/parameters and declared media, not downloaded Rust dylibs.
    Validate shader interfaces and format versions; restrict bindings, texture
@@ -103,9 +114,8 @@ library loader or remote-code execution path in this milestone.
    existing package IDs without changing their permanent ownership namespace.
    No billing or always-online rendering requirement is assumed here.
 
-Independent seasonal releases become real after steps 1–4, before a storefront.
-That is the key architectural exit gate. A downloadable season must install and
-open its saved scene without rebuilding Symphos, and survive absence, upgrade,
-rollback and offline launch without losing creative work.
+The creator-release milestone is a downloadable season that introduces a new
+renderer on a released host. Its saved scenes must survive absence, upgrade,
+rollback and offline launch.
 
 See [authoring today](visualizer-authoring.md) and the [roadmap](roadmap.md).

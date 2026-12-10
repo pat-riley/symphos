@@ -728,7 +728,7 @@ impl Manager {
         }
         egui::ScrollArea::vertical().id_salt("component-results").auto_shrink([false, false]).show(&mut child, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
-            for (index, (category, kinds)) in component_groups().iter().enumerate() {
+            for (index, (category, kinds)) in component_groups().iter().filter(|(_,kinds)| kinds.iter().copied().any(crate::visualizer_catalog::season::available)).enumerate() {
                 let category = category.as_str();
                 if index > 0 {
                     sidebar_rule(ui, rect);
@@ -746,7 +746,7 @@ impl Manager {
                         .id_salt(("visualizer-category", category))
                         .default_open(true)
                         .show_unindented(ui, |ui| {
-                            for &kind in kinds {
+                            for kind in kinds.iter().copied().filter(|k| crate::visualizer_catalog::season::available(*k)) {
                                 ui.push_id(crate::visualizer_catalog::builtin().descriptor(kind).id.as_str(), |ui| {
                                     let (row, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 34.0), Sense::click_and_drag());
                                     let response = drag_cursor(response);

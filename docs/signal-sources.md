@@ -230,8 +230,10 @@ are Cmd+N, Cmd+O, Cmd+S and Cmd+Shift+S. Save updates the current project; Save 
 a new location. Other desktops expose File in the app navbar with Ctrl shortcuts
 and the portable path dialog. The separate Project toolbar button has been removed.
 Save before opening a different creative setup if you want to keep that version.
-Projects use version 2 of the `.symphos.json` document format. Version 1 projects
-open as one initial scene without altering the original file until you save.
+New saves use version 3 of the `.symphos.json` document format, which identifies
+visualizers and modulation targets by stable ID. Version 1 projects open as one
+initial scene, and version 2 projects keep their scene book. Use Save As to
+keep a copy that an older app can open.
 
 The shared top **Scene** selector recalls Signals and Visualize together. Each
 scene stores its own logical input aliases, signal definitions/IDs/order, component

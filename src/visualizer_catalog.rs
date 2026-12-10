@@ -1,5 +1,6 @@
 //! The install/catalog boundary. The current host only resolves reviewed,
 //! compiled factories. Parsing metadata never makes downloaded code executable.
+pub mod season;
 use crate::modules::{
     ModuleKind,
     registered::{FACTORIES, Registration},
@@ -79,6 +80,14 @@ impl Registry {
             .find(|f| f.kind == kind)
             .expect("registered native factory")
     }
+    pub(crate) fn package(&self, kind: ModuleKind) -> &PackageManifest {
+        let (_, p, _) = self
+            .entries
+            .iter()
+            .find(|(k, _, _)| *k == kind)
+            .expect("catalog kind");
+        &self.packages[*p]
+    }
     pub fn descriptor(&self, kind: ModuleKind) -> &VisualizerDescriptor {
         let (_, p, v) = self
             .entries
@@ -87,8 +96,7 @@ impl Registry {
             .expect("compiled visualizer registered");
         &self.packages[*p].visualizers[*v]
     }
-    #[cfg(test)]
-    fn resolve(&self, id: &str) -> Option<ModuleKind> {
+    pub(crate) fn resolve(&self, id: &str) -> Option<ModuleKind> {
         self.entries
             .iter()
             .find(|(_, p, v)| self.packages[*p].visualizers[*v].id == id)

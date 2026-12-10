@@ -156,7 +156,7 @@ impl SymphosApp {
             last_frame: Instant::now(),
             panes: vec![
                 ModulePane::new_with_palette(
-                    ModuleKind::Waterfall,
+                    crate::visualizer_catalog::season::initial_kind(),
                     AppearancePreferences::default().default_palette,
                 ),
                 ModulePane::new_with_palette(
@@ -399,7 +399,7 @@ impl SymphosApp {
                     signals: Default::default(),
                     panes: vec![
                         ModulePane::new_with_palette(
-                            ModuleKind::Waterfall,
+                            crate::visualizer_catalog::season::initial_kind(),
                             self.appearance.default_palette,
                         )
                         .snapshot(),
@@ -462,7 +462,7 @@ impl SymphosApp {
             signals: Default::default(),
             panes: vec![
                 ModulePane::new_with_palette(
-                    ModuleKind::Waterfall,
+                    crate::visualizer_catalog::season::initial_kind(),
                     self.appearance.default_palette,
                 )
                 .snapshot(),
@@ -1324,6 +1324,9 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
     }
 
     fn add_component(&mut self, kind: ModuleKind, target: usize, edge: Edge) {
+        if !crate::visualizer_catalog::season::available(kind) {
+            return;
+        }
         if edge == Edge::Center && self.tiles.is_some() {
             self.panes[target].kind = kind;
             self.panes[target].set_initial_palette(self.appearance.default_palette);

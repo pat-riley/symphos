@@ -1,4 +1,5 @@
 //! Portable creative documents. Device bindings, GUI preferences and runtime data stay local.
+mod portable;
 use crate::{
     analysis::{AnalysisSettings, ChannelMode},
     modules::{ModuleSettings, PaneState},
@@ -126,6 +127,9 @@ impl Project {
         self.format == "symphos-project" && self.version == 2 && self.scenes.valid()
     }
     pub fn decode(bytes: &[u8]) -> Result<Self, String> {
+        if bytes.len() > crate::scenes::MAX_DOCUMENT_BYTES {
+            return Err("Project exceeds the 64 MB document limit.".into());
+        }
         let value: serde_json::Value =
             serde_json::from_slice(bytes).map_err(|e| format!("Could not read project: {e}"))?;
         if value["format"] != "symphos-project" {
@@ -140,6 +144,7 @@ impl Project {
                     scenes: crate::scenes::Book::new(state),
                 }
             }
+            Some(3) => portable::decode(value)?,
             Some(2) => serde_json::from_value(value).map_err(|e| e.to_string())?,
             _ => return Err("Unsupported project version.".into()),
         };
@@ -152,7 +157,7 @@ impl Project {
         if !self.validate() {
             return Err("Project contains invalid settings. No file was changed.".into());
         }
-        let data = serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?;
+        let data = portable::encode(self)?;
         if data.len() > crate::scenes::MAX_DOCUMENT_BYTES {
             return Err("Project exceeds the 64 MB document limit.".into());
         }

@@ -52,10 +52,9 @@ impl egui_wgpu::CallbackTrait for Draw {
             r.insert(Libraries::default());
         }
         let libraries = r.get_mut::<Libraries>().unwrap();
-        let l = libraries
-            .0
-            .entry(self.format)
-            .or_insert_with(|| Library::new(d, self.format));
+        let l = libraries.0.entry(self.format).or_insert_with(|| {
+            Library::new(d, self.format, crate::visualizer_catalog::season::shader())
+        });
         let mut state = self.view.0.lock().unwrap_or_else(|e| e.into_inner());
         if state
             .as_ref()

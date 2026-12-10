@@ -12,14 +12,14 @@ expect the app to discover it.
   parameter, camera and inspector conventions. `src/modules/dream/gpu.rs` is the
   desktop callback adapter. Their GPU implementation lives independently in
   `crates/symphos-visuals/src/dream.rs` and `dream.wgsl`.
-- `src/modules/filament.rs` is a CPU geometry example. Cymatics is a stateful
+- `src/modules/filament.rs` is the registered CPU geometry example. Cymatics is a stateful
   GPU simulation example. Use an implementation suited to the work rather than
   treating one shader interface as the finished extension API.
 - `src/visualizer_catalog.rs` resolves bundled package descriptors to reviewed
   factories. The core/studio/season manifests live under `visualizers/`.
 - The shared numeric contract is
   `crates/symphos-visualizer-sdk/src/parameter.rs`; host context/instance addressing
-  stays in `src/parameter/schema.rs` pending the persistence migration.
+  stays in `src/parameter/schema.rs`. The portable project adapter translates targets at the file boundary.
 
 Copy the small descriptor template at
 `crates/symphos-visualizer-sdk/examples/manifest.json`. Choose a permanent lowercase
@@ -41,9 +41,9 @@ legacy kind, inspector sections, default settings, dormant settings validation
 and constructor. Add the registration to `FACTORIES`. Each pane can create its
 own live instance; the host calls its render, inspector, camera and audio-reset
 hooks. Saving reads creative settings from either a live or a dormant slot.
-The v2 adapter keeps the existing enum tag, pane ID and macro field paths.
+The v2 reader retains pane IDs and macro field paths. Portable v3 saves use the SDK settings envelope and stable visualizer IDs.
 The regression fixture in `tests/fixtures/undertow-v2.symphos.json` exercises
-restoration, live modulation, offstage morphing and re-open.
+restoration, live modulation, offstage morphing and re-open. The Copper Weave fixture exercises two independent Filament instances and v3 save/reload.
 
 Successful metadata validation does not install the example. The current desktop
 rejects unknown native factories and unimplemented runtimes. New registered native types still need the legacy

@@ -54,10 +54,26 @@ fn main() -> eframe::Result {
         );
         return Ok(());
     }
-    if std::env::args().any(|arg| arg == "--list-visualizers") {
+    let args: Vec<_> = std::env::args().collect();
+    let package_dir = workspace::directory().join("visualizer-packages");
+    if let Some(result) = visualizer_catalog::season::command(&args, &package_dir) {
+        match result {
+            Ok(message) => println!("{message}"),
+            Err(error) => {
+                eprintln!("{error}");
+                std::process::exit(1);
+            }
+        }
+        return Ok(());
+    }
+    visualizer_catalog::season::initialize(
+        &package_dir,
+        args.iter().any(|arg| arg == "--core-suite"),
+    );
+    if args.iter().any(|arg| arg == "--list-visualizers") {
         println!(
             "{}",
-            serde_json::to_string_pretty(&visualizer_catalog::builtin().packages)
+            serde_json::to_string_pretty(&visualizer_catalog::season::active_packages())
                 .expect("serialize bundled catalog")
         );
         return Ok(());

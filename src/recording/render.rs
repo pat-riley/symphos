@@ -383,6 +383,103 @@ mod tests {
         }
     }
     #[test]
+    #[ignore = "native GPU and dedicated test process for the Core package profile"]
+    fn season_reopens_on_gpu_after_missing_package_save() {
+        // Startup availability is fixed for a running show. Use fresh processes,
+        // like an actual quit/reopen, rather than mutating global state in tests.
+        const ROOT: &str = "SYMPHOS_TEST_SEASON_PROJECT";
+        let Some(root) = std::env::var_os(ROOT).map(std::path::PathBuf::from) else {
+            let dir =
+                std::env::temp_dir().join(format!("symphos-gpu-season-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            for mode in ["missing", "installed"] {
+                let status = std::process::Command::new(std::env::current_exe().unwrap())
+                    .args(["--exact","recording::render::tests::season_reopens_on_gpu_after_missing_package_save","--ignored","--nocapture"])
+                    .env(ROOT,&dir).env("SYMPHOS_TEST_SEASON_MODE",mode).status().unwrap();
+                assert!(status.success(), "{mode} season render");
+            }
+            std::fs::remove_dir_all(dir).unwrap();
+            return;
+        };
+        use crate::visualizer_catalog::season;
+        let installed = std::env::var("SYMPHOS_TEST_SEASON_MODE").unwrap() == "installed";
+        let saved = root.join("performance.json");
+        let dir = root.join("packages");
+        if installed {
+            let file = root
+                .join("season.symphos-pack")
+                .to_str()
+                .unwrap()
+                .to_owned();
+            for action in ["--export-season", "--install-season"] {
+                season::command(&[action.into(), file.clone()], &dir)
+                    .unwrap()
+                    .unwrap();
+            }
+        }
+        season::initialize(&dir, true);
+        let project = if installed {
+            crate::project::Project::open(&saved).unwrap()
+        } else {
+            crate::project::Project::decode(include_bytes!(
+                "../../tests/fixtures/undertow-v2.symphos.json"
+            ))
+            .unwrap()
+        };
+        let scene = &project.scenes.current().unwrap().state;
+        let kind = scene.panes[0].kind;
+        assert_eq!(season::available(kind), installed);
+        let mut pane = crate::modules::ModulePane::new(kind);
+        if installed {
+            assert!(
+                (crate::macros::get(&pane.copy_settings(), "flow").unwrap() - 0.82).abs() < 1e-6
+            );
+        }
+        pane.restore(&scene.panes[0]);
+        pane.background = scene.background;
+        pane.set_scene_macros(scene.macros.as_ref().unwrap());
+        assert!((crate::macros::get(&pane.copy_settings(), "flow").unwrap() - 0.25).abs() < 1e-6);
+        let state = block_on(egui_wgpu::RenderState::create(
+            &Default::default(),
+            &wgpu::Instance::default(),
+            None,
+            Default::default(),
+        ))
+        .unwrap();
+        let scope = state.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let mut output = Output::new(state.clone(), [322, 182], 60);
+        let (send, recv) = std::sync::mpsc::sync_channel(3);
+        output.draw(
+            &mut pane,
+            &crate::analysis::test_audio_frame(&[(100., 0.25)]),
+            &crate::theme::AppTheme::default(),
+            true,
+            0.,
+            Some(&send),
+            &Arc::default(),
+        );
+        state
+            .device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .unwrap();
+        let frame = recv
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+        let colors = frame
+            .bytes
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .collect::<std::collections::HashSet<_>>();
+        if installed {
+            assert!(colors.len() > 40, "blank installed shader");
+        } else {
+            assert_eq!(colors.len(), 1, "missing renderer leaked into output");
+            project.save(&saved).unwrap();
+        }
+        assert!(block_on(scope.pop()).is_none());
+    }
+    #[test]
     #[ignore = "native GPU art/response/quality verification"]
     fn imagined_worlds_and_cymatics_contact_sheets() {
         use crate::modules::{ModuleKind, ModulePane, ModuleSettings};

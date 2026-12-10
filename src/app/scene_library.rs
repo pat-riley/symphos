@@ -126,7 +126,10 @@ impl SymphosApp {
                     background: Default::default(),
                     macros: Some(Default::default()),
                     signals: Default::default(),
-                    panes: vec![ModulePane::new(ModuleKind::Waterfall).snapshot()],
+                    panes: vec![
+                        ModulePane::new(crate::visualizer_catalog::season::initial_kind())
+                            .snapshot(),
+                    ],
                     layout: None,
                     selected_pane: 0,
                     analysis: self.capture_scene().analysis,

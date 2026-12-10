@@ -170,14 +170,22 @@ pub fn all() -> &'static [Pack] {
 pub fn show(ui: &mut egui::Ui, can_add: bool) -> Option<super::library::Command> {
     let mut command = None;
     ui.add_space(12.0);
-    ui.label("Nine original scenes · four collections · four performance controls per scene");
+    if !all()
+        .iter()
+        .any(|p| crate::visualizer_catalog::season::available(p.state.panes[0].kind))
+    {
+        ui.label("Install Season 1 to add Imagined Worlds scenes.");
+        return None;
+    }
     ui.small("Each scene includes two captured looks. Open Macros to recall or morph A ↔ B. Adding a scene keeps your existing work.");
     ui.add_space(12.0);
     egui::ScrollArea::vertical()
         .id_salt("factory-scene-packs")
         .show(ui, |ui| {
             let mut collection = "";
-            for (i, pack) in all().iter().enumerate() {
+            for (i, pack) in all().iter().enumerate().filter(|(_, p)| {
+                crate::visualizer_catalog::season::available(p.state.panes[0].kind)
+            }) {
                 if collection != pack.collection {
                     if !collection.is_empty() {
                         ui.add_space(16.0);

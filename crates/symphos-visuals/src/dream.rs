@@ -1,5 +1,6 @@
 //! Bounded ray-marched sculptures. Shared GPU plumbing, three independent fields.
 use wgpu::{self as w, util::DeviceExt};
+pub const BUNDLED_SHADER: &str = include_str!("dream.wgsl");
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Frame {
@@ -26,7 +27,7 @@ pub struct Library {
     pub format: w::TextureFormat,
 }
 impl Library {
-    pub fn new(d: &w::Device, format: w::TextureFormat) -> Self {
+    pub fn new(d: &w::Device, format: w::TextureFormat, shader_source: &str) -> Self {
         let uniform_layout = d.create_bind_group_layout(&w::BindGroupLayoutDescriptor {
             label: Some("Dream sculptures uniform"),
             entries: &[w::BindGroupLayoutEntry {
@@ -63,7 +64,7 @@ impl Library {
         });
         let shader = d.create_shader_module(w::ShaderModuleDescriptor {
             label: Some("Dream sculptures"),
-            source: w::ShaderSource::Wgsl(include_str!("dream.wgsl").into()),
+            source: w::ShaderSource::Wgsl(shader_source.into()),
         });
         let blit = d.create_shader_module(w::ShaderModuleDescriptor {
             label: Some("Dream composite"),

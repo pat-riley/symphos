@@ -173,7 +173,7 @@ impl PackageManifest {
 
 /// Opaque settings survive missing packages and future versions. Hosts must not
 /// discard this document or substitute a different visualizer when unresolved.
-/// This envelope is not yet the desktop's legacy project storage format.
+/// Portable v3 projects store one envelope per retained visualizer.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SettingsEnvelope {
     pub visualizer_id: String,

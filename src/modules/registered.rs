@@ -34,7 +34,8 @@ pub(super) struct Draw<'a> {
     pub live: bool,
 }
 
-pub(crate) const FACTORIES: &[&Registration] = &[&super::dream::UNDERTOW];
+pub(crate) const FACTORIES: &[&Registration] =
+    &[&super::dream::UNDERTOW, &super::filament::REGISTRATION];
 
 enum State {
     Dormant(Box<ModuleSettings>),
@@ -141,6 +142,63 @@ impl Instances {
 mod tests {
     use super::*;
     use crate::{macros, modules::ModulePane, project::Project, signals};
+
+    #[test]
+    fn copper_weave_morph_and_camera_edits_are_isolated_across_filament_instances() {
+        let mut project = Project::decode(include_bytes!(
+            "../../tests/fixtures/copper-weave-v2.symphos.json"
+        ))
+        .unwrap();
+        let scene = &mut project.scenes.current_mut().unwrap().state;
+        let kind = ModuleKind::Filament;
+        let mut panes = [ModulePane::new(kind), ModulePane::new(kind)];
+        panes[0].restore(&scene.panes[0]);
+        let scene_macros = scene.macros.as_mut().unwrap();
+        assert_eq!(scene_macros.snapshots.position, 0.52);
+        assert_eq!(scene_macros.snapshots.matched(), 4);
+        assert_eq!(
+            scene_macros.slots[0].target.as_ref().unwrap().pane,
+            panes[0].instance_id()
+        );
+        for pane in &mut panes {
+            pane.registered.live(kind);
+        }
+        let original = panes[0].copy_settings();
+        let mut second = panes[1].copy_settings();
+        assert!(macros::set_many(
+            &mut second,
+            &[("strands".into(), 19.), ("yaw".into(), 1.9)]
+        ));
+        panes[1].apply_macro_settings(&second);
+        assert_eq!(panes[0].copy_settings(), original);
+        scene_macros.snapshots.recall(1, &mut panes);
+        assert!(
+            (macros::get(&panes[0].copy_settings(), "spectrum_reach").unwrap() - 1.35).abs() < 1e-6
+        );
+        assert_eq!(panes[1].copy_settings(), second);
+        panes[1].registered.suspend_except(None);
+        assert_eq!(panes[1].registered.live(kind).snapshot(), second);
+        scene.panes = panes.iter().map(ModulePane::snapshot).collect();
+        scene.layout = Some(crate::workspace::Tile::split(
+            crate::workspace::Axis::Horizontal,
+            0.5,
+            crate::workspace::Tile::Pane(0),
+            crate::workspace::Tile::Pane(1),
+        ));
+        let path =
+            std::env::temp_dir().join(format!("symphos-copper-pilot-{}.json", std::process::id()));
+        project.save(&path).unwrap();
+        let reopened = Project::open(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(
+            reopened.scenes.current().unwrap().state.panes,
+            project.scenes.current().unwrap().state.panes
+        );
+        assert_eq!(
+            reopened.scenes.current().unwrap().state.macros,
+            project.scenes.current().unwrap().state.macros
+        );
+    }
 
     #[test]
     fn old_tidal_project_restores_live_and_dormant_mappings_and_reopens() {

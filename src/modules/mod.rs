@@ -84,7 +84,6 @@ use crate::help::HoverHelp;
 use crate::icons::Icon;
 use crate::{analysis::AnalysisFrame, theme::AppTheme};
 use cymatics::Cymatics;
-use filament::Filament;
 use flux::Flux;
 use milkdrop::Milkdrop;
 use orbital::Orbital;
@@ -287,7 +286,6 @@ pub struct ModulePane {
     cathedral: dream::Dream,
     asterion: dream::Dream,
     registered: registered::Instances,
-    filament: Filament,
     orbital: Orbital,
     milkdrop: Milkdrop,
     cymatics: Cymatics,
@@ -493,9 +491,7 @@ fn decode_module_settings<'de, D: serde::Deserializer<'de>>(
             )));
         }
         if legacy_len <= 18 {
-            settings.push(ModuleSettings::Filament(
-                Filament::default().settings_snapshot(),
-            ));
+            settings.push((filament::REGISTRATION.defaults)());
         }
         if legacy_len <= 19 {
             settings.push(ModuleSettings::Cathedral(Box::new(
@@ -657,7 +653,6 @@ impl ModulePane {
             ModuleKind::Asterion => {
                 ModuleSettings::Asterion(Box::new(self.asterion.settings_snapshot()))
             }
-            ModuleKind::Filament => ModuleSettings::Filament(self.filament.settings_snapshot()),
             ModuleKind::Resonance => ModuleSettings::Resonance(self.resonance.settings_snapshot()),
             ModuleKind::Rings => ModuleSettings::Rings(self.rings.settings_snapshot()),
             ModuleKind::Cylinder => ModuleSettings::Cylinder(self.cylinder.settings_snapshot()),
@@ -693,7 +688,6 @@ impl ModulePane {
             ModuleSettings::Milkdrop(settings) => self.milkdrop.apply_settings(settings),
             ModuleSettings::Cathedral(settings) => self.cathedral.apply_settings(settings),
             ModuleSettings::Asterion(settings) => self.asterion.apply_settings(settings),
-            ModuleSettings::Filament(settings) => self.filament.apply_settings(settings),
             ModuleSettings::Resonance(settings) => self.resonance.apply_settings(settings),
             ModuleSettings::Rings(settings) => self.rings.apply_settings(settings),
             ModuleSettings::Cylinder(settings) => self.cylinder.apply_settings(settings),
@@ -793,7 +787,6 @@ impl ModulePane {
             ModuleKind::Resonance => self.resonance.set_palette(palette),
             ModuleKind::Cathedral => self.cathedral.set_palette(palette),
             ModuleKind::Asterion => self.asterion.set_palette(palette),
-            ModuleKind::Filament => self.filament.set_palette(palette),
             ModuleKind::Spectrum => self.spectrum.set_palette(palette),
             ModuleKind::Waveform => self.waveform.set_palette(palette),
             ModuleKind::Spectrogram => self.spectrogram.set_palette(palette),
@@ -830,7 +823,6 @@ impl ModulePane {
             cathedral: dream::Dream::new(dream::Kind::Cathedral),
             asterion: dream::Dream::new(dream::Kind::Asterion),
             registered: Default::default(),
-            filament: Filament::default(),
             orbital: Orbital::default(),
             milkdrop: Milkdrop::default(),
             cymatics: Cymatics::default(),
@@ -863,7 +855,6 @@ impl ModulePane {
         self.cathedral.clear();
         self.asterion.clear();
         self.registered.suspend_except(None);
-        self.filament.clear();
         self.cymatics.clear();
         self.particle_waves.clear();
         self.spectral_bloom.clear();
@@ -885,7 +876,6 @@ impl ModulePane {
         self.cathedral.clear();
         self.asterion.clear();
         self.registered.suspend_except(None);
-        self.filament.clear();
         self.cymatics.clear();
         self.particle_waves.clear();
         self.spectral_bloom.clear();
@@ -931,7 +921,6 @@ impl ModulePane {
             ModuleKind::Resonance => self.resonance.reset_settings(),
             ModuleKind::Cathedral => self.cathedral.reset_settings(),
             ModuleKind::Asterion => self.asterion.reset_settings(),
-            ModuleKind::Filament => self.filament.reset_settings(),
             ModuleKind::Rings => self.rings.reset_settings(),
             ModuleKind::Cylinder => self.cylinder.reset_settings(),
             ModuleKind::Sphere => self.sphere.reset_settings(),
@@ -1190,7 +1179,6 @@ impl ModulePane {
             ModuleKind::Resonance => self.resonance.controls(ui),
             ModuleKind::Cathedral => self.cathedral.controls(ui),
             ModuleKind::Asterion => self.asterion.controls(ui),
-            ModuleKind::Filament => self.filament.controls(ui),
             ModuleKind::Rings => self.rings.controls(ui),
             ModuleKind::Cylinder => self.cylinder.controls(ui),
             ModuleKind::Sphere => self.sphere.controls(ui),
@@ -1214,6 +1202,12 @@ impl ModulePane {
     }
 
     pub fn inspector_controls(&mut self, ui: &mut egui::Ui, frame: &AnalysisFrame) {
+        if !crate::visualizer_catalog::season::available(self.kind) {
+            let package = crate::visualizer_catalog::builtin().package(self.kind);
+            ui.label(format!("{} requires {}.", self.kind.label(), package.name));
+            ui.weak("The project retains this pane’s settings and mappings.");
+            return;
+        }
         let section = self.active_inspector_section();
         ui.data_mut(|d| d.insert_temp(egui::Id::new("property-row-index"), 0_usize));
         ui.data_mut(|d| d.insert_temp(egui::Id::new(VISUAL_INSPECTOR), (self.kind, section)));
@@ -1275,7 +1269,6 @@ impl ModulePane {
             ModuleKind::Resonance => &mut self.resonance,
             ModuleKind::Cathedral => &mut self.cathedral,
             ModuleKind::Asterion => &mut self.asterion,
-            ModuleKind::Filament => &mut self.filament,
             ModuleKind::Orbital => &mut self.orbital,
             ModuleKind::Cymatics => &mut self.cymatics,
             ModuleKind::ParticleWaves => &mut self.particle_waves,
@@ -1327,7 +1320,6 @@ impl ModulePane {
             ModuleKind::Resonance => &[Geometry, Flow, Frequency, Response, Appearance, Camera],
             ModuleKind::Cathedral => &[Geometry, Frequency, Response, Flow, Appearance, Camera],
             ModuleKind::Asterion => &[Geometry, Frequency, Response, Flow, Appearance, Camera],
-            ModuleKind::Filament => &[Geometry, Frequency, Response, Appearance, Camera],
             ModuleKind::Rings => &[Geometry, Channels, TimeWindow, Response, Appearance, Camera],
             ModuleKind::Spectrum => &[Frequency, Response, Appearance],
             ModuleKind::Spectrogram => &[History, Frequency, Response, Appearance],
@@ -1433,7 +1425,6 @@ impl ModulePane {
         self.cathedral.clear_input_history();
         self.asterion.clear_input_history();
         self.registered.clear_input();
-        self.filament.clear_input_history();
         self.orbital.clear_input_history();
     }
 
@@ -1463,6 +1454,9 @@ impl ModulePane {
     }
 
     pub fn input_controls(&mut self, ui: &mut egui::Ui, frame: &AnalysisFrame) {
+        if !crate::visualizer_catalog::season::available(self.kind) {
+            return;
+        }
         for section in [
             SettingsSection::Frequency,
             SettingsSection::Channels,
@@ -1494,6 +1488,23 @@ impl ModulePane {
         theme: &AppTheme,
         live: bool,
     ) {
+        if !crate::visualizer_catalog::season::available(self.kind) {
+            self.registered.suspend_except(None);
+            if !crate::background::pane_painted(ui) {
+                self.background.paint(ui, rect);
+            }
+            if !presenting(ui) {
+                let package = crate::visualizer_catalog::builtin().package(self.kind);
+                ui.painter_at(rect).text(
+                    rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    format!("{} requires {}", self.kind.label(), package.name),
+                    FontId::proportional(14.),
+                    theme.foreground,
+                );
+            }
+            return;
+        }
         let routed = self.routed_frame(frame);
         let frame = &routed;
         let now = self.frozen.as_ref().map_or_else(
@@ -1618,15 +1629,6 @@ impl ModulePane {
                 rect,
                 now,
                 true,
-                |m, ui| m.draw(ui, rect, frame, theme, now, live),
-            ),
-            ModuleKind::Filament => camera::draw(
-                &mut self.filament,
-                &mut self.camera_runtime[self.kind as usize],
-                ui,
-                rect,
-                now,
-                false,
                 |m, ui| m.draw(ui, rect, frame, theme, now, live),
             ),
             ModuleKind::Resonance => camera::draw(

@@ -3,8 +3,8 @@
 The [visualizer package boundary](visualizer-packages.md) describes the current
 core/studio/season catalog, extracted numeric SDK contract and remaining runtime
 and persistence coupling. New visualizer contributors should start with
-[the authoring guide](visualizer-authoring.md). Catalog manifests are compiled
-metadata today; they do not enable downloaded code or independent installation.
+[the authoring guide](visualizer-authoring.md). Undertow and Filament now use registered pane instances. Core mode can install
+a first-party season locally. Its renderer implementations ship in the host.
 
 ## Runtime lanes
 

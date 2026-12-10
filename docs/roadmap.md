@@ -25,9 +25,8 @@ using the same bounded rendering, parameter, persistence and verification conven
 The [visualizer package foundation](visualizer-packages.md) now extracts the shared
 numeric contract into an experimental SDK crate and drives the browser through
 stable-ID core, studio and season manifests. [Contributor instructions](visualizer-authoring.md)
-and a standalone manifest checker are included. Undertow is the first visualizer
-with a registered, on-demand runtime instance. Projects and macros retain their
-v2 addresses. Independent installation and a second renderer type are upcoming.
+and a standalone manifest checker are included. The current release work includes
+a first-party offline season pilot. Its scope and verification are tracked below.
 
 Audio responsiveness and sustained playback remain priorities. The output window
 reuses the full-resolution recording renderer; its first scope is one pinned
@@ -40,6 +39,32 @@ chains, editable color libraries, a local macOS build, and Linux/macOS CI alread
 exist. Their presence does not establish release readiness or completion of the
 full layered scene-composition model described below. The longer-term areas
 should be read against this inventory rather than as a list of unstarted work.
+
+### Visualizer packages and seasonal releases
+
+| Milestone | Status | Evidence or next acceptance check |
+| --- | --- | --- |
+| Register a GPU field | Implemented | Undertow creates a pane-local instance on demand. The pre-migration Tidal Paradox project retains its LFO, offstage edits and A/B looks after reopen. |
+| Register a CPU mesh | Implemented | Filament uses the same lifecycle. A saved Copper Weave scene at 52% morph opens with its original mappings. Two panes can have different strand counts and cameras. |
+| Address portable projects by ID | Implemented for known visualizers | Project saves write v3 IDs, versioned settings envelopes, ID-keyed section and macro banks, and addressed MIDI/A/B targets. The reader accepts v1, v2 and v3. Older app versions require a v2 copy. |
+| Install a free season offline | Implemented as a command-line pilot | Core profile starts with five sound tools. Importing Imagined Worlds adds three visualizers. The same executable accepts revised 0.1.x starting looks. Invalid updates preserve the last installed package. |
+| Recover a scene after uninstall | Implemented for known package types | The editor names the required package, output shows the scene background, and reinstall restores the saved parameters and macro targets. |
+| Handle arbitrary future packages | Next | Preserve unknown IDs, future payload versions, media, MIDI bindings and A/B values through open, edit and save. Today the reader rejects unsupported IDs/versions before applying the project. |
+| Creator distribution | Planned | Introduce an independent renderer interface with resource limits and failure recovery, a graphical package manager, signed/versioned releases, rollback history and creator submissions. Verify a genuinely new renderer on an already-released host. |
+| Marketplace | Deferred | Free and paid packages use the same render contract. Add storefront and offline entitlement checks after independent creator packages work. |
+
+Verification on macOS used an isolated Core profile with the packaged executable.
+Its catalog went from five visualizers to eight on install. A 0.1.1 look update,
+a rejected invalid update, rollback, uninstall and offline reinstall were checked.
+A Metal test opened a legacy Undertow project without its season, verified a
+background-only frame, saved v3, reinstalled the season and rendered the recovered
+scene. A separate Metal test rendered all 22 visualizers at the requested output
+dimensions. The project reader also checks that older v3 catalogs can gain new
+built-ins without losing saved mappings.
+
+The Core profile is opt-in during development. Desktop recovery, presets and the
+in-memory editor retain their legacy adapters. The release history and runnable
+commands live in [the package guide](visualizer-packages.md).
 
 ### 1. Audio responsiveness and understandable Signals
 
