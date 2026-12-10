@@ -61,10 +61,12 @@ fn settings_round_trip_and_old_panes_gain_the_new_component_without_losing_data(
     let state: crate::modules::PaneState = serde_json::from_value(saved.clone()).unwrap();
     assert_eq!(state, pane.snapshot());
     saved["kind"] = serde_json::json!("Rings");
-    saved["settings"]
-        .as_array_mut()
-        .unwrap()
-        .retain(|s| s.get("Filament").is_none());
+    saved["settings"].as_array_mut().unwrap().retain(|s| {
+        s.get("Filament").is_none()
+            && s.get("Cathedral").is_none()
+            && s.get("Asterion").is_none()
+            && s.get("Undertow").is_none()
+    });
     saved["sections"].as_array_mut().unwrap().truncate(18);
     saved["macros"]["banks"]
         .as_array_mut()

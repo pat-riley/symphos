@@ -52,6 +52,9 @@ fn thirteen_component_projects_upgrade_without_changing_existing_settings() {
             && s.get("ParticleWaves").is_none()
             && s.get("SpectralBloom").is_none()
             && s.get("Filament").is_none()
+            && s.get("Cathedral").is_none()
+            && s.get("Asterion").is_none()
+            && s.get("Undertow").is_none()
     });
     value["sections"].as_array_mut().unwrap().truncate(13);
     value["macros"]["banks"]

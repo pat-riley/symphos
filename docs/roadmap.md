@@ -16,10 +16,12 @@ The [landing page brief](landing-page-brief.md) covers the separate public site.
 ## Current priorities — 9 December 2026
 
 This branch adds a dedicated clean output window, scene-level A/B performance
-looks with macro morphing, six original starter scenes, and a maintained release
+looks with macro morphing, nine original starter scenes, and a maintained release
 candidate/verification workflow. See [output and performance controls](output-performance.md)
 and [release gates](releasing.md). These are implemented features, pending the
 explicit physical-display, signed/notarized clean-install and long-duration checks.
+It also adds [three imagined-world visualizers and Cymatics refinements](imagined-worlds.md),
+using the same bounded rendering, parameter, persistence and verification conventions.
 
 Audio responsiveness and sustained playback remain priorities. The output window
 reuses the full-resolution recording renderer; its first scope is one pinned
@@ -35,8 +37,8 @@ should be read against this inventory rather than as a list of unstarted work.
 
 ### 1. Audio responsiveness and understandable Signals
 
-- Improve transient, envelope, level and beat response before adding more
-  visualizers or starting plugin development.
+- Improve transient, envelope, level and beat response alongside measured
+  visualizer work. Plugin development remains deferred.
 - Share capture and reusable fast/detailed analysis between consumers. Keep
   FFT resolution and device choices in application settings; do not require
   users to tune an FFT to create a responsive signal.

@@ -1,0 +1,19 @@
+    Blocking waiting for file lock on build directory
+   Compiling symphos v0.1.0 (/Users/riley/dev/symphos)
+    Finished `test` profile [optimized + debuginfo] target(s) in 1m 28s
+     Running unittests src/main.rs (target/debug/deps/symphos-7a3f511a06be6bb8)
+
+running 1 test
+Solar Drift · 640×360 output/readback: median 1.84 ms, p95 3.98 ms, worst 4.32 ms
+Ion Garden · 640×360 output/readback: median 1.61 ms, p95 3.36 ms, worst 3.64 ms
+Copper Weave · 640×360 output/readback: median 7.47 ms, p95 10.11 ms, worst 10.57 ms
+Centripetal Silk · 640×360 output/readback: median 16.05 ms, p95 17.75 ms, worst 18.90 ms
+Pearl Tide · 640×360 output/readback: median 2.06 ms, p95 3.50 ms, worst 3.87 ms
+Midnight Bloom · 640×360 output/readback: median 1.64 ms, p95 3.46 ms, worst 3.52 ms
+Choir of Ice · 640×360 output/readback: median 1.44 ms, p95 2.88 ms, worst 3.70 ms
+Alien Orchard · 640×360 output/readback: median 2.80 ms, p95 4.07 ms, worst 4.36 ms
+Tidal Paradox · 640×360 output/readback: median 1.26 ms, p95 2.60 ms, worst 3.42 ms
+test recording::render::tests::factory_scene_output_previews ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 641 filtered out; finished in 18.89s
+

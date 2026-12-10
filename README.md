@@ -27,7 +27,11 @@ macOS developer bundle is not a notarized public release.
   with F/Esc, and shared editor/recording preview. View → Output Window (Cmd+Shift+O).
 - [A/B performance looks](docs/output-performance.md#ab-performance-looks) capture
   mapped macro values and morph between them while audio modulation continues.
-- [Six original scene-pack looks](docs/output-performance.md#original-scene-packs)
+- [Imagined worlds](docs/imagined-worlds.md): Cathedral, Asterion and Undertow,
+  with nine distinct sculptural forms, measured audio response and bounded GPU quality.
+- Refined Cymatics with melting nodal patterns, smoother grain motion, five starting
+  looks and optional particle overlays on wave/interference surfaces.
+- [Nine original scene-pack looks](docs/output-performance.md#original-scene-packs)
   in Library → Scene packs, with coordinated palettes and prepared performance controls.
 
 

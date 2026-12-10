@@ -5,6 +5,7 @@
 mod background_tests;
 pub mod cymatics;
 pub mod cymatics_gpu;
+pub mod dream;
 mod gpu;
 pub mod particle_waves;
 pub use gpu::{Library, OrbitalGpu};
@@ -92,6 +93,7 @@ mod tests {
     fn shaders_validate_without_a_gpu() {
         for code in [
             include_str!("cymatics.wgsl"),
+            include_str!("dream.wgsl"),
             include_str!("particle_waves.wgsl"),
             include_str!("spectral_bloom_feedback.wgsl"),
             include_str!("particle_waves_blit.wgsl"),

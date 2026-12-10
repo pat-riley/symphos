@@ -72,6 +72,12 @@ personal preset normally; shipped recipes stay unchanged.
 | Thread sculptures | Centripetal Silk | Indigo gravity-well threads; spiraling current |
 | Spectral worlds | Pearl Tide | Pale spectral shell over deep blue; rippled geometry |
 | Spectral worlds | Midnight Bloom | Violet spectral dust; drift, release and return |
+| Imagined worlds | Choir of Ice | Spectral arches and floating rose windows |
+| Imagined worlds | Alien Orchard | Recursive, audio-driven crystalline branches |
+| Imagined worlds | Tidal Paradox | Perforated tidal membranes and spectral vortices |
+
+See [Imagined worlds and Cymatics](imagined-worlds.md) for forms, controls,
+quality budgets and modeling limits.
 
 These are original procedural scenes. They contain no bundled songs or external
 media. The scene browser previews are rendered by the app with deterministic

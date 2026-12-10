@@ -34,6 +34,7 @@ mod camera;
 mod camera_gizmo;
 mod camera_motion;
 mod cymatics;
+mod dream;
 mod filament;
 mod flux;
 mod frequency;
@@ -127,10 +128,13 @@ pub enum ModuleKind {
     ParticleWaves,
     SpectralBloom,
     Filament,
+    Cathedral,
+    Asterion,
+    Undertow,
 }
 
 impl ModuleKind {
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 22] = [
         Self::Waterfall,
         Self::Spectrum,
         Self::Waveform,
@@ -150,10 +154,16 @@ impl ModuleKind {
         Self::ParticleWaves,
         Self::SpectralBloom,
         Self::Filament,
+        Self::Cathedral,
+        Self::Asterion,
+        Self::Undertow,
     ];
 
     pub fn label(self) -> &'static str {
         match self {
+            Self::Cathedral => "Cathedral",
+            Self::Asterion => "Asterion",
+            Self::Undertow => "Undertow",
             Self::Filament => "Filament",
             Self::SpectralBloom => "Spectral Bloom",
             Self::ParticleWaves => "Particle Waves",
@@ -178,6 +188,9 @@ impl ModuleKind {
 
     pub fn icon(self) -> Icon {
         match self {
+            Self::Cathedral => Icon::Cathedral,
+            Self::Asterion => Icon::Asterion,
+            Self::Undertow => Icon::Undertow,
             Self::Filament => Icon::Strata,
             Self::SpectralBloom => Icon::Bars,
             Self::ParticleWaves => Icon::Strata,
@@ -202,6 +215,9 @@ impl ModuleKind {
 
     pub fn subtitle(self) -> &'static str {
         match self {
+            Self::Cathedral => "Resonant architecture of light",
+            Self::Asterion => "Recursive crystalline growth",
+            Self::Undertow => "Spectral vortices and tidal membranes",
             Self::Filament => "Woven 3D thread sculptures",
             Self::SpectralBloom => "Sculptural spectrum, strands and feedback",
             Self::ParticleWaves => "Layered spectral particle ribbons",
@@ -226,6 +242,15 @@ impl ModuleKind {
 
     pub fn description(self) -> &'static str {
         match self {
+            Self::Cathedral => {
+                "Repeated luminous arches and floating rose windows respond to separate spectral regions. Bass breathes through the architecture; mids and highs light individual ribs. Three forms, shared gradients and bounded ray-marched quality. Drag to rotate; Shift/right-drag pans."
+            }
+            Self::Asterion => {
+                "A branching crystalline organism unfolds through recursive space. Incoming frequency bands reshape different generations, from coral intelligence to crystalline recursion and orbital seeds. Artistic distance-field sculpture, not a biological simulation."
+            }
+            Self::Undertow => {
+                "Perforated membranes flow through a spectral aperture. Explore tidal rings, a gyroid reef and twin vortices. Audio stretches local surfaces while an independent internal current carries them through space."
+            }
             Self::Filament => {
                 "Layered threads form sculpted loops, spindles, folded ribbons and circulating spirals. Spectrum energy bends the strands and expands the sculpture. Try the Centripetal flow preset, or adjust the fine/dense finish, gaps, palette and camera in the inspector."
             }
@@ -302,6 +327,9 @@ pub struct ModulePane {
     cylinder: SpectralSurface,
     rings: Rings,
     resonance: Resonance,
+    cathedral: dream::Dream,
+    asterion: dream::Dream,
+    undertow: dream::Dream,
     filament: Filament,
     orbital: Orbital,
     milkdrop: Milkdrop,
@@ -316,8 +344,8 @@ pub struct ModulePane {
     veroni: Veroni,
     strata: Strata,
     flux: Flux,
-    active_sections: [usize; 19],
-    camera_runtime: [camera::Runtime; 19],
+    active_sections: [usize; 22],
+    camera_runtime: [camera::Runtime; 22],
     inspector_focus: Option<SettingsSection>,
     frozen: Option<FrozenFrame>,
     paused_duration: Duration,
@@ -331,6 +359,9 @@ pub enum ModuleSettings {
     Cylinder(spectral_surface::SurfaceSettings),
     Rings(rings::RingsSettings),
     Resonance(resonance::ResonanceSettings),
+    Cathedral(Box<dream::Settings>),
+    Asterion(Box<dream::Settings>),
+    Undertow(Box<dream::Settings>),
     Filament(filament::Settings),
     Orbital(Box<orbital::OrbitalSettings>),
     Milkdrop(Box<milkdrop::MilkdropSettings>),
@@ -385,6 +416,9 @@ impl ModuleSettings {
             Self::Cymatics(_) => ModuleKind::Cymatics,
             Self::ParticleWaves(_) => ModuleKind::ParticleWaves,
             Self::SpectralBloom(_) => ModuleKind::SpectralBloom,
+            Self::Cathedral(_) => ModuleKind::Cathedral,
+            Self::Asterion(_) => ModuleKind::Asterion,
+            Self::Undertow(_) => ModuleKind::Undertow,
             Self::Filament(_) => ModuleKind::Filament,
             Self::Resonance(_) => ModuleKind::Resonance,
             Self::Rings(_) => ModuleKind::Rings,
@@ -413,7 +447,7 @@ pub struct PaneState {
     pub instance_id: String,
     pub kind: ModuleKind,
     #[serde(deserialize_with = "decode_sections")]
-    pub sections: [usize; 19],
+    pub sections: [usize; 22],
     #[serde(default)]
     pub orbital_inspector_version: u8,
     #[serde(default)]
@@ -426,14 +460,14 @@ pub struct PaneState {
 // Only complete known legacy sets are upgraded; malformed sets still fail validation.
 fn decode_sections<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
-) -> Result<[usize; 19], D::Error> {
+) -> Result<[usize; 22], D::Error> {
     let values = <Vec<usize> as serde::Deserialize>::deserialize(deserializer)?;
-    if !(6..=19).contains(&values.len()) {
+    if !(6..=22).contains(&values.len()) {
         return Err(serde::de::Error::custom(
-            "expected six to nineteen module sections",
+            "expected six to twenty-two module sections",
         ));
     }
-    let mut sections = [0; 19];
+    let mut sections = [0; 22];
     sections[..values.len()].copy_from_slice(&values);
     Ok(sections)
 }
@@ -442,7 +476,7 @@ fn decode_module_settings<'de, D: serde::Deserializer<'de>>(
 ) -> Result<Vec<ModuleSettings>, D::Error> {
     let mut settings = <Vec<ModuleSettings> as serde::Deserialize>::deserialize(deserializer)?;
     let legacy_len = settings.len();
-    if (6..=18).contains(&legacy_len)
+    if (6..=21).contains(&legacy_len)
         && ModuleKind::ALL[..legacy_len].iter().all(|kind| {
             settings
                 .iter()
@@ -501,9 +535,24 @@ fn decode_module_settings<'de, D: serde::Deserializer<'de>>(
                 particle_waves::Settings::spectral_bloom(),
             )));
         }
-        settings.push(ModuleSettings::Filament(
-            Filament::default().settings_snapshot(),
-        ));
+        if legacy_len <= 18 {
+            settings.push(ModuleSettings::Filament(
+                Filament::default().settings_snapshot(),
+            ));
+        }
+        if legacy_len <= 19 {
+            settings.push(ModuleSettings::Cathedral(Box::new(
+                dream::Dream::new(dream::Kind::Cathedral).settings_snapshot(),
+            )));
+        }
+        if legacy_len <= 20 {
+            settings.push(ModuleSettings::Asterion(Box::new(
+                dream::Dream::new(dream::Kind::Asterion).settings_snapshot(),
+            )));
+        }
+        settings.push(ModuleSettings::Undertow(Box::new(
+            dream::Dream::new(dream::Kind::Undertow).settings_snapshot(),
+        )));
     }
     Ok(settings)
 }
@@ -645,6 +694,15 @@ impl ModulePane {
             ModuleKind::Orbital => {
                 ModuleSettings::Orbital(Box::new(self.orbital.settings_snapshot()))
             }
+            ModuleKind::Cathedral => {
+                ModuleSettings::Cathedral(Box::new(self.cathedral.settings_snapshot()))
+            }
+            ModuleKind::Asterion => {
+                ModuleSettings::Asterion(Box::new(self.asterion.settings_snapshot()))
+            }
+            ModuleKind::Undertow => {
+                ModuleSettings::Undertow(Box::new(self.undertow.settings_snapshot()))
+            }
             ModuleKind::Filament => ModuleSettings::Filament(self.filament.settings_snapshot()),
             ModuleKind::Resonance => ModuleSettings::Resonance(self.resonance.settings_snapshot()),
             ModuleKind::Rings => ModuleSettings::Rings(self.rings.settings_snapshot()),
@@ -678,6 +736,9 @@ impl ModulePane {
             ModuleSettings::ParticleWaves(settings) => self.particle_waves.apply_settings(settings),
             ModuleSettings::Orbital(settings) => self.orbital.apply_settings(settings),
             ModuleSettings::Milkdrop(settings) => self.milkdrop.apply_settings(settings),
+            ModuleSettings::Cathedral(settings) => self.cathedral.apply_settings(settings),
+            ModuleSettings::Asterion(settings) => self.asterion.apply_settings(settings),
+            ModuleSettings::Undertow(settings) => self.undertow.apply_settings(settings),
             ModuleSettings::Filament(settings) => self.filament.apply_settings(settings),
             ModuleSettings::Resonance(settings) => self.resonance.apply_settings(settings),
             ModuleSettings::Rings(settings) => self.rings.apply_settings(settings),
@@ -722,6 +783,9 @@ impl ModulePane {
                 ModuleSettings::ParticleWaves(Box::new(self.particle_waves.settings_snapshot())),
                 ModuleSettings::SpectralBloom(Box::new(self.spectral_bloom.settings_snapshot())),
                 ModuleSettings::Filament(self.filament.settings_snapshot()),
+                ModuleSettings::Cathedral(Box::new(self.cathedral.settings_snapshot())),
+                ModuleSettings::Asterion(Box::new(self.asterion.settings_snapshot())),
+                ModuleSettings::Undertow(Box::new(self.undertow.settings_snapshot())),
             ],
         }
     }
@@ -792,6 +856,9 @@ impl ModulePane {
             ModuleKind::Cylinder => self.cylinder.set_palette(palette),
             ModuleKind::Rings => self.rings.set_palette(palette),
             ModuleKind::Resonance => self.resonance.set_palette(palette),
+            ModuleKind::Cathedral => self.cathedral.set_palette(palette),
+            ModuleKind::Asterion => self.asterion.set_palette(palette),
+            ModuleKind::Undertow => self.undertow.set_palette(palette),
             ModuleKind::Filament => self.filament.set_palette(palette),
             ModuleKind::Spectrum => self.spectrum.set_palette(palette),
             ModuleKind::Waveform => self.waveform.set_palette(palette),
@@ -825,6 +892,9 @@ impl ModulePane {
             cylinder: SpectralSurface::cylinder(),
             rings: Rings::default(),
             resonance: Resonance::default(),
+            cathedral: dream::Dream::new(dream::Kind::Cathedral),
+            asterion: dream::Dream::new(dream::Kind::Asterion),
+            undertow: dream::Dream::new(dream::Kind::Undertow),
             filament: Filament::default(),
             orbital: Orbital::default(),
             milkdrop: Milkdrop::default(),
@@ -839,7 +909,7 @@ impl ModulePane {
             veroni: Veroni::default(),
             strata: Strata::default(),
             flux: Flux::default(),
-            active_sections: [0; 19],
+            active_sections: [0; 22],
             camera_runtime: std::array::from_fn(|_| Default::default()),
             inspector_focus: None,
             frozen: None,
@@ -855,6 +925,9 @@ impl ModulePane {
         self.cylinder.clear();
         self.rings.clear();
         self.resonance.clear();
+        self.cathedral.clear();
+        self.asterion.clear();
+        self.undertow.clear();
         self.filament.clear();
         self.cymatics.clear();
         self.particle_waves.clear();
@@ -874,6 +947,9 @@ impl ModulePane {
         self.cylinder.clear();
         self.rings.clear();
         self.resonance.clear();
+        self.cathedral.clear();
+        self.asterion.clear();
+        self.undertow.clear();
         self.filament.clear();
         self.cymatics.clear();
         self.particle_waves.clear();
@@ -918,6 +994,9 @@ impl ModulePane {
             ModuleKind::Orbital => self.orbital.reset_settings(),
             ModuleKind::Milkdrop => self.milkdrop.reset_settings(),
             ModuleKind::Resonance => self.resonance.reset_settings(),
+            ModuleKind::Cathedral => self.cathedral.reset_settings(),
+            ModuleKind::Asterion => self.asterion.reset_settings(),
+            ModuleKind::Undertow => self.undertow.reset_settings(),
             ModuleKind::Filament => self.filament.reset_settings(),
             ModuleKind::Rings => self.rings.reset_settings(),
             ModuleKind::Cylinder => self.cylinder.reset_settings(),
@@ -1174,6 +1253,9 @@ impl ModulePane {
             ModuleKind::Orbital => self.orbital.controls(ui),
             ModuleKind::Milkdrop => self.milkdrop.controls(ui),
             ModuleKind::Resonance => self.resonance.controls(ui),
+            ModuleKind::Cathedral => self.cathedral.controls(ui),
+            ModuleKind::Asterion => self.asterion.controls(ui),
+            ModuleKind::Undertow => self.undertow.controls(ui),
             ModuleKind::Filament => self.filament.controls(ui),
             ModuleKind::Rings => self.rings.controls(ui),
             ModuleKind::Cylinder => self.cylinder.controls(ui),
@@ -1256,6 +1338,9 @@ impl ModulePane {
             ModuleKind::Cylinder => &mut self.cylinder,
             ModuleKind::Rings => &mut self.rings,
             ModuleKind::Resonance => &mut self.resonance,
+            ModuleKind::Cathedral => &mut self.cathedral,
+            ModuleKind::Asterion => &mut self.asterion,
+            ModuleKind::Undertow => &mut self.undertow,
             ModuleKind::Filament => &mut self.filament,
             ModuleKind::Orbital => &mut self.orbital,
             ModuleKind::Cymatics => &mut self.cymatics,
@@ -1306,6 +1391,9 @@ impl ModulePane {
             ModuleKind::Orbital => &[Particles, Orbs, Response, Camera, Rendering],
             ModuleKind::Milkdrop => &[Presets, Flow, Appearance, Response, Rendering],
             ModuleKind::Resonance => &[Geometry, Flow, Frequency, Response, Appearance, Camera],
+            ModuleKind::Cathedral => &[Geometry, Frequency, Response, Flow, Appearance, Camera],
+            ModuleKind::Asterion => &[Geometry, Frequency, Response, Flow, Appearance, Camera],
+            ModuleKind::Undertow => &[Geometry, Frequency, Response, Flow, Appearance, Camera],
             ModuleKind::Filament => &[Geometry, Frequency, Response, Appearance, Camera],
             ModuleKind::Rings => &[Geometry, Channels, TimeWindow, Response, Appearance, Camera],
             ModuleKind::Spectrum => &[Frequency, Response, Appearance],
@@ -1404,6 +1492,9 @@ impl ModulePane {
         self.spectrum.clear();
         self.particle_waves.clear_input_history();
         self.spectral_bloom.clear_input_history();
+        self.cathedral.clear_input_history();
+        self.asterion.clear_input_history();
+        self.undertow.clear_input_history();
         self.filament.clear_input_history();
         self.orbital.clear_input_history();
     }
@@ -1493,6 +1584,15 @@ impl ModulePane {
         if self.kind != ModuleKind::Milkdrop {
             self.milkdrop.release_if_inactive();
         }
+        if self.kind != ModuleKind::Cathedral {
+            self.cathedral.release_if_inactive();
+        }
+        if self.kind != ModuleKind::Asterion {
+            self.asterion.release_if_inactive();
+        }
+        if self.kind != ModuleKind::Undertow {
+            self.undertow.release_if_inactive();
+        }
         if self.kind != ModuleKind::Cymatics {
             self.cymatics.release_if_inactive();
         }
@@ -1559,6 +1659,33 @@ impl ModulePane {
             ),
             ModuleKind::Orbital => camera::draw(
                 &mut self.orbital,
+                &mut self.camera_runtime[self.kind as usize],
+                ui,
+                rect,
+                now,
+                true,
+                |m, ui| m.draw(ui, rect, frame, theme, now, live),
+            ),
+            ModuleKind::Cathedral => camera::draw(
+                &mut self.cathedral,
+                &mut self.camera_runtime[self.kind as usize],
+                ui,
+                rect,
+                now,
+                true,
+                |m, ui| m.draw(ui, rect, frame, theme, now, live),
+            ),
+            ModuleKind::Asterion => camera::draw(
+                &mut self.asterion,
+                &mut self.camera_runtime[self.kind as usize],
+                ui,
+                rect,
+                now,
+                true,
+                |m, ui| m.draw(ui, rect, frame, theme, now, live),
+            ),
+            ModuleKind::Undertow => camera::draw(
+                &mut self.undertow,
                 &mut self.camera_runtime[self.kind as usize],
                 ui,
                 rect,
@@ -1673,7 +1800,8 @@ impl ModulePane {
             && !presenting(ui)
             && !matches!(
                 self.kind,
-                ModuleKind::Filament
+                ModuleKind::Cathedral
+                    | ModuleKind::Filament
                     | ModuleKind::Orbital
                     | ModuleKind::Milkdrop
                     | ModuleKind::Cymatics

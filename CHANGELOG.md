@@ -9,8 +9,15 @@ All notable changes to Symphos will be documented here. The project follows
   canvas resolution/cadence, native fullscreen, and shared editor/recording preview.
 - Add scene-level A/B performance looks and continuous morphing across mapped
   numeric macro controls, saved with projects and scene presets.
-- Add six original factory scenes across Gravity studies, Thread sculptures,
-  and Spectral worlds, each with four named controls and two prepared looks.
+- Add nine original factory scenes across Gravity studies, Thread sculptures,
+  Spectral worlds and Imagined worlds, each with four controls and two looks.
+- Add Cathedral, Asterion and Undertow: three independent audio-reactive
+  distance-field visualizers, nine forms, shared gradients/camera controls and
+  bounded internal GPU resolution/step budgets.
+- Refine Cymatics with independent spatial-pattern transitions, smoother grain
+  agitation/forces, denser antialiased surfaces, five starting looks, optional
+  grain overlays, speed color and explicit higher-mode emphasis. Group color,
+  surface and lighting controls.
 - Improve macro dock spacing and output configuration layout.
 - Fix hidden-parent window throttling while a visible output depends on it.
 - Add macOS release-candidate verification/notarization tooling, dependency

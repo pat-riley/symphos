@@ -52,6 +52,14 @@ const COMPONENT_GROUPS: &[(&str, &[ModuleKind])] = &[
         "Surfaces & Patterns",
         &[ModuleKind::Veroni, ModuleKind::Cymatics],
     ),
+    (
+        "Imagined Worlds",
+        &[
+            ModuleKind::Cathedral,
+            ModuleKind::Asterion,
+            ModuleKind::Undertow,
+        ],
+    ),
     ("Shader Visuals", &[ModuleKind::Milkdrop]),
 ];
 

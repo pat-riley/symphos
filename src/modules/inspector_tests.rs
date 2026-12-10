@@ -27,7 +27,7 @@ fn initial_palette_applies_to_shared_palettes_and_saved_overrides_survive_restor
             );
         }
     }
-    assert_eq!(supported, 18);
+    assert_eq!(supported, ModuleKind::ALL.len() - 1);
 }
 
 #[test]
@@ -314,7 +314,7 @@ fn every_axis_navigator_defaults_off_and_explicit_saved_choices_survive_restore(
             "{kind:?} reset also disables the navigator"
         );
     }
-    assert_eq!(camera_count, 12);
+    assert_eq!(camera_count, 15);
 }
 
 #[test]

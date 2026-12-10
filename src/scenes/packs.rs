@@ -155,13 +155,22 @@ pub fn all() -> &'static [Pack] {
         make("Midnight Bloom","Spectral worlds","Layers of luminous spectral dust in violet and turquoise. Morph releases the surface into a loose cloud, then draws it back into focus.",[[110,87,255],[36,214,217],[249,161,226]],ModuleKind::SpectralBloom,
             json!({"palette":"Ultraviolet","bloom":{"fall":0.55,"idle_light":0.06,"cloud":0.28,"persistence":0.25,"chroma":0.15},"height":2.8,"pan_y":0.45,"quality":1,"guides":false,"show_gizmo":false,"auto_orbit":true,"orbit_speed":0.04,"layer_count":3,"color_a":[85,66,203],"color_b":[40,207,208],"color_c":[247,170,221],"zoom":1.1,"density":0.85,"opacity":0.85,"depth_of_field":false,"size":2.4}),
             vec![control("drift","Drift",[0.,3.],0.15,0.7),control("audio_scatter","Scatter",[0.,6.],0.45,1.8),control("return_strength","Return",[0.5,12.],3.,1.2),control("brightness","Glow",[0.,3.],0.75,1.15)],[7,4,18]),
+        make("Choir of Ice","Imagined worlds","A nave of pale spectral arches. Each rib listens to a different frequency region; morph opens the vault into a luminous, breathing instrument.",[[55,169,255],[198,233,255],[132,95,223]],ModuleKind::Cathedral,
+            json!({"form":1,"scale":0.95,"thickness":0.055,"glow":0.8,"flow":0.16,"quality":1}),
+            vec![control("thickness","Vault",[0.025,0.22],0.055,0.12),control("twist","Torsion",[-3.,3.],0.3,1.8),control("reactivity","Breath",[0.,2.],0.6,1.6),control("brightness","Radiance",[0.,4.],1.5,2.4)],[3,7,15]),
+        make("Alien Orchard","Imagined worlds","An impossible living crystal folds into thousands of branches. Violet edges, amber cores and frequency-driven generations reveal a slow, unfamiliar intelligence.",[[133,83,255],[46,222,208],[255,174,91]],ModuleKind::Asterion,
+            json!({"form":0,"complexity":5.,"scale":1.1,"quality":1,"flow":0.25,"glow":1.0}),
+            vec![control("thickness","Branches",[0.025,0.22],0.04,0.085),control("twist","Fold",[-3.,3.],0.4,1.5),control("reactivity","Pulse",[0.,2.],0.65,1.7),control("brightness","Light",[0.,4.],1.55,2.3)],[7,3,14]),
+        make("Tidal Paradox","Imagined worlds","A blue-green membrane pours through its own aperture. Perforated surfaces twist with measured frequency energy while the internal current stays independent of the camera.",[[31,137,218],[39,224,194],[203,238,255]],ModuleKind::Undertow,
+            json!({"form":0,"zoom":1.15,"quality":1,"roughness":0.24,"color_spread":1.0}),
+            vec![control("flow","Current",[0.,2.],0.25,0.85),control("thickness","Membrane",[0.025,0.22],0.045,0.1),control("twist","Curl",[-3.,3.],0.55,1.8),control("glow","Halo",[0.,3.],0.5,1.5)],[2,9,15]),
     ])
 }
 
 pub fn show(ui: &mut egui::Ui, can_add: bool) -> Option<super::library::Command> {
     let mut command = None;
     ui.add_space(12.0);
-    ui.label("Six original scenes · three collections · four performance controls per scene");
+    ui.label("Nine original scenes · four collections · four performance controls per scene");
     ui.small("Each scene includes two captured looks. Open Macros to recall or morph A ↔ B. Adding a scene keeps your existing work.");
     ui.add_space(12.0);
     egui::ScrollArea::vertical()
@@ -235,13 +244,16 @@ pub fn show(ui: &mut egui::Ui, can_add: bool) -> Option<super::library::Command>
     command
 }
 fn thumbnail(ui: &egui::Ui, index: usize) -> egui::TextureHandle {
-    const PREVIEWS: [&[u8]; 6] = [
+    const PREVIEWS: [&[u8]; 9] = [
         include_bytes!("../../assets/scene-packs/scene-0.png"),
         include_bytes!("../../assets/scene-packs/scene-1.png"),
         include_bytes!("../../assets/scene-packs/scene-2.png"),
         include_bytes!("../../assets/scene-packs/scene-3.png"),
         include_bytes!("../../assets/scene-packs/scene-4.png"),
         include_bytes!("../../assets/scene-packs/scene-5.png"),
+        include_bytes!("../../assets/scene-packs/scene-6.png"),
+        include_bytes!("../../assets/scene-packs/scene-7.png"),
+        include_bytes!("../../assets/scene-packs/scene-8.png"),
     ];
     let key = egui::Id::new(("factory-scene-thumbnail", index));
     if let Some(texture) = ui.data(|d| d.get_temp::<egui::TextureHandle>(key)) {
@@ -265,7 +277,7 @@ mod tests {
     use super::*;
     #[test]
     fn every_factory_scene_is_portable_valid_and_has_working_morphs() {
-        assert_eq!(all().len(), 6);
+        assert_eq!(all().len(), 9);
         for pack in all() {
             assert!(pack.state.validate(), "{}", pack.name);
             let serialized = serde_json::to_vec(&pack.state).unwrap();

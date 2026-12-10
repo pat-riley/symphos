@@ -383,6 +383,118 @@ mod tests {
         }
     }
     #[test]
+    #[ignore = "native GPU art/response/quality verification"]
+    fn imagined_worlds_and_cymatics_contact_sheets() {
+        use crate::modules::{ModuleKind, ModulePane, ModuleSettings};
+        let instance = wgpu::Instance::default();
+        let state = block_on(egui_wgpu::RenderState::create(
+            &Default::default(),
+            &instance,
+            None,
+            Default::default(),
+        ))
+        .unwrap();
+        let scope = state.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let audio = crate::analysis::test_audio_frame(&[
+            (85., 0.2),
+            (240., 0.18),
+            (900., 0.14),
+            (3200., 0.08),
+        ]);
+        let theme = crate::theme::AppTheme::default();
+        for kind in [
+            ModuleKind::Cathedral,
+            ModuleKind::Asterion,
+            ModuleKind::Undertow,
+            ModuleKind::Cymatics,
+        ] {
+            let count = if kind == ModuleKind::Cymatics { 5 } else { 3 };
+            let mut hashes = std::collections::HashSet::new();
+            for form in 0..count {
+                let mut pane = ModulePane::new(kind);
+                let mut settings = pane.copy_settings();
+                if let ModuleSettings::Cymatics(s) = &mut settings {
+                    s.apply_look(form);
+                } else {
+                    crate::macros::set(&mut settings, "form", form as f64);
+                    crate::macros::set(&mut settings, "auto_orbit", 0.);
+                }
+                pane.apply_macro_settings(&settings);
+                let mut output = Output::new(state.clone(), [640, 360], 60);
+                let (send, receive) = std::sync::mpsc::sync_channel(3);
+                let stats = Arc::new(Stats::default());
+                let frames = if kind == ModuleKind::Cymatics {
+                    150
+                } else {
+                    24
+                };
+                let mut timings = Vec::new();
+                for tick in 0..frames {
+                    let began = std::time::Instant::now();
+                    output.draw(
+                        &mut pane,
+                        &audio,
+                        &theme,
+                        true,
+                        tick as f64 / 60.,
+                        Some(&send),
+                        &stats,
+                    );
+                    state
+                        .device
+                        .poll(wgpu::PollType::wait_indefinitely())
+                        .unwrap();
+                    let mut video = receive
+                        .recv_timeout(std::time::Duration::from_secs(10))
+                        .unwrap();
+                    if tick > 10 {
+                        timings.push(began.elapsed().as_secs_f64() * 1000.);
+                    }
+                    if tick + 1 == frames {
+                        for pixel in video.bytes.as_chunks_mut::<4>().0 {
+                            pixel.swap(0, 2);
+                        }
+                        let colors = video
+                            .bytes
+                            .as_chunks::<4>()
+                            .0
+                            .iter()
+                            .map(|p| [p[0], p[1], p[2]])
+                            .collect::<std::collections::HashSet<_>>();
+                        assert!(colors.len() > 40, "{} form {form} is blank", kind.label());
+                        let hash = video
+                            .bytes
+                            .iter()
+                            .fold(0u64, |h, b| h.wrapping_mul(31).wrapping_add(*b as u64));
+                        hashes.insert(hash);
+                        if let Some(dir) = std::env::var_os("SYMPHOS_IMAGINED_PREVIEWS") {
+                            std::fs::create_dir_all(&dir).unwrap();
+                            image::save_buffer(
+                                std::path::Path::new(&dir)
+                                    .join(format!("{}-{form}.png", kind.label())),
+                                &video.bytes,
+                                640,
+                                360,
+                                image::ColorType::Rgba8,
+                            )
+                            .unwrap();
+                        }
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(16));
+                }
+                timings.sort_by(f64::total_cmp);
+                eprintln!(
+                    "{} form {form}: median {:.2}, p95 {:.2} ms (640×360 + readback)",
+                    kind.label(),
+                    timings[timings.len() / 2],
+                    timings[timings.len() * 95 / 100]
+                );
+            }
+            assert_eq!(hashes.len(), count, "{} forms are distinct", kind.label());
+        }
+        assert!(block_on(scope.pop()).is_none());
+    }
+    #[test]
     #[ignore = "requires GPU; renders factory scene previews and measures steady frames"]
     fn factory_scene_output_previews() {
         let instance = wgpu::Instance::default();

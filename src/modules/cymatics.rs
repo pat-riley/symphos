@@ -150,6 +150,13 @@ impl Cymatics {
         self.settings.sanitize();
         let s = &mut self.settings;
         settings_panel(ui, "Geometry", |ui| {
+            settings_group(ui, "Starting looks", |ui| {
+                property_row(ui, "Look", |ui| {
+                    properties_combo("cymatics-starting-look",ui.available_width(),CymaticsSettings::LOOKS.len()).selected_text("Choose a look…").show_ui(ui,|ui| {
+                        for (i,label) in CymaticsSettings::LOOKS.iter().enumerate(){if ui.button(*label).clicked(){s.apply_look(i);self.reset=true;ui.close();}}
+                    }).response.help_text("Explore five distinct starting looks. Retains camera framing and particle quality; replaces the other Cymatics settings.");
+                });
+            });
             settings_group(ui, "Plate and mode", |ui| {
                 choice(
                     ui,
@@ -232,6 +239,7 @@ impl Cymatics {
             ui.label("Input: selected Signals connection · no generated sound").help_text("Uses the existing captured input spectrum. Signals may modulate inspector parameters through scene macros; Cymatics does not create source channels or produce audio.");
         });
         settings_panel(ui, "Appearance", |ui| {
+            ui.checkbox(&mut s.grain_overlay,"Overlay grains on surfaces").help_text("Layer the sand population over wave and interference surfaces. This is a visual overlay over the same flat-coordinate transport model; it does not simulate grains sliding downhill on the displaced surface.");
             ui.checkbox(&mut s.soft_grains, "Soft luminous grains")
                 .help_text(
                     "Use soft glowing sprites instead of crisp sand grains. Appearance only.",
@@ -251,7 +259,11 @@ impl Cymatics {
                     ui,
                     "Color driver",
                     &mut s.color_mode,
-                    &["Grain variation / energy", "Vibration / signed wave"],
+                    &[
+                        "Grain variation / energy",
+                        "Vibration / signed wave",
+                        "Grain speed",
+                    ],
                     "For sand, choose stable per-grain variation or local vibration. For surfaces, choose vibration energy or signed displacement.",
                 );
                 property_row(ui, "Plate color", |ui| {
@@ -268,9 +280,12 @@ impl Cymatics {
                     response.help_text("Base plate and nodal background color. Grains and shaded surfaces use the palette above.");
                 });
             });
-            settings_group(ui, "Surface, grain and light", |ui| {
-                s.numeric_controls(ui, "Appearance")
+            settings_group(ui, "Color and brightness", |ui| {
+                s.numeric_controls(ui, "Color")
             });
+            settings_group(ui, "Surface finish", |ui| s.numeric_controls(ui, "Surface"));
+            settings_group(ui, "Lighting", |ui| s.numeric_controls(ui, "Lighting"));
+            settings_group(ui, "Glow", |ui| s.numeric_controls(ui, "Appearance"));
         });
         settings_panel(ui, "Flow & Motion", |ui| {
             ui.checkbox(&mut s.artistic,"Artistic motion").help_text("Add turbulence to sand migration. Disabled by default to preserve the physical nodal pattern. Shader displacement, colors and lighting are always visual styling.");
@@ -409,7 +424,12 @@ impl Cymatics {
                 s.spawn_radius.min(s.recycle_threshold * 0.95),
                 s.refresh_rate,
             ],
-            lifecycle: [s.max_speed, 0.0, 0.0, 0.0],
+            lifecycle: [
+                s.max_speed,
+                s.motion_smoothness,
+                u8::from(s.grain_overlay) as f32,
+                0.0,
+            ],
             surface: [s.plate_opacity, s.brightness, s.node_width, s.contours],
             light: [s.ambient, s.diffuse, s.specular, s.roughness],
             direction: [
@@ -589,6 +609,9 @@ mod tests {
                 && v.get("ParticleWaves").is_none()
                 && v.get("SpectralBloom").is_none()
                 && v.get("Filament").is_none()
+                && v.get("Cathedral").is_none()
+                && v.get("Asterion").is_none()
+                && v.get("Undertow").is_none()
         });
         let upgraded: PaneState = serde_json::from_value(json).unwrap();
         assert_eq!(old, upgraded);

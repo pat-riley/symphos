@@ -16,7 +16,11 @@ fn sample_field(p:vec2f)->vec4f {let uv=clamp((p+1.0)*32.0,vec2f(0),vec2f(64));l
     let activity=clamp(sqrt(max(field_value.x,0.0))*3.0,0.0,1.0);
     let t=f.clock.y+f32(step)*dt;
     // Effective grain transport, not individual grain impacts or air flow.
-    let random=vec2f(hash(i*7u+u32(t*120.0)*13u),hash(i*11u+u32(t*120.0)*17u))*2.0-1.0;
+    let raw=vec2f(hash(i*7u+u32(t*120.0)*13u),hash(i*11u+u32(t*120.0)*17u))*2.0-1.0;
+    let tick=u32(t*12.0);let fraction=fract(t*12.0);let ease=fraction*fraction*(3.0-2.0*fraction);
+    let first=vec2f(hash(i*7u+tick*13u),hash(i*11u+tick*17u));
+    let second=vec2f(hash(i*7u+(tick+1u)*13u),hash(i*11u+(tick+1u)*17u));
+    let random=mix(raw,mix(first,second,ease)*2.0-1.0,clamp(f.lifecycle.y,0.0,1.0));
     force+=random*f.motion.z*activity*sqrt(120.0);
     force+=vec2f(sin(g.y*9.0+t),cos(g.x*7.0-t))*f.motion.w*activity;
     g=vec4f(g.xy,(g.zw+force*dt)*exp(-f.motion.y*dt));
@@ -60,9 +64,10 @@ fn palette_alpha(t:f32)->f32 {
  return mix(f.gradient[i].a,f.gradient[i+1u].a,x-f32(i));
 }
 struct V {@builtin(position) p:vec4f,@location(0) uv:vec2f,@location(1) local:vec2f,@location(2) shade:f32}
-@vertex fn plate_vertex(@builtin(vertex_index) i:u32)->V {let cell=i/6u;let corner=array<vec2f,6>(vec2f(0,0),vec2f(1,0),vec2f(0,1),vec2f(0,1),vec2f(1,0),vec2f(1,1))[i%6u];let uv=(vec2f(f32(cell%64u),f32(cell/64u))+corner)/32.0-1.0;var o:V;o.p=project(world(uv,0));o.uv=uv;o.local=vec2f(0);o.shade=1;return o;}
+@vertex fn plate_vertex(@builtin(vertex_index) i:u32)->V {let cell=i/6u;let corner=array<vec2f,6>(vec2f(0,0),vec2f(1,0),vec2f(0,1),vec2f(0,1),vec2f(1,0),vec2f(1,1))[i%6u];let uv=(vec2f(f32(cell%128u),f32(cell/128u))+corner)/64.0-1.0;var o:V;o.p=project(world(uv,0));o.uv=uv;o.local=vec2f(0);o.shade=1;return o;}
 @fragment fn plate_fragment(v:V)->@location(0) vec4f {
- if f.geometry.x>0.5&&length(v.uv)>1.0{discard;}
+ let radius=length(v.uv);let aa=max(fwidth(radius),0.0001);var edge_alpha=1.0;
+ if f.geometry.x>0.5 {if radius>1.0+aa{discard;}edge_alpha=1.0-smoothstep(1.0-aa,1.0+aa,radius);}
  let value=sample_field(v.uv);let amplitude=sqrt(max(value.x,0.0));
  var color=f.plate_color.rgb;var opacity=f.surface.x;
  if f.geometry.z>0.5 {
@@ -74,19 +79,19 @@ struct V {@builtin(position) p:vec4f,@location(0) uv:vec2f,@location(1) local:ve
     let diffuse=max(dot(facing_normal,light),0.0);
     let halfway=normalize(light+view_direction+vec3f(0.00001));
     let spec=pow(max(dot(facing_normal,halfway),0.0),mix(100.0,3.0,f.light.w));
-    color=palette(select(amplitude*2.0,value.y*0.5+0.5,f.color.x>0.5))*(f.light.x+f.light.y*diffuse)+vec3f(f.light.z*spec);
+    color=palette(select(amplitude*2.0,value.y*0.5+0.5,f.color.x>0.5 && f.color.x<1.5))*(f.light.x+f.light.y*diffuse)+vec3f(f.light.z*spec);
     if f.geometry.z>1.5&&f.geometry.z<2.5 {let node=exp(-amplitude*amplitude/max(f.surface.z*f.surface.z,0.00001));let contour=pow(0.5+0.5*cos(amplitude*f.surface.w*6.283185),18.0)*0.3;color=mix(f.plate_color.rgb,palette(amplitude*2.0),clamp(node+contour,0.0,1.0)*clamp(f.camera.w*200.0,0.0,1.0));}
  }
- return vec4f(tone(color*f.surface.y),opacity*select(1.0,palette_alpha(select(amplitude*2.0,value.y*0.5+0.5,f.color.x>0.5)),f.geometry.z>0.5));
+ return vec4f(tone(color*f.surface.y),edge_alpha*opacity*select(1.0,palette_alpha(select(amplitude*2.0,value.y*0.5+0.5,f.color.x>0.5 && f.color.x<1.5)),f.geometry.z>0.5));
 }
 @vertex fn grain_vertex(@builtin(vertex_index) vertex:u32,@builtin(instance_index) i:u32)->V {
  let g=grains[i];let corner=array<vec2f,6>(vec2f(-1,-1),vec2f(1,-1),vec2f(-1,1),vec2f(-1,1),vec2f(1,-1),vec2f(1,1))[vertex];
- var o:V;o.p=project(world(g.xy,0.004));let size=f.grains.x*mix(1.0,0.45+hash(i+17u)*1.1,f.grains.y);o.p=vec4f(o.p.xy+corner*size*2.0/f.output.xy,o.p.zw);o.p.z-=0.0002;o.uv=g.xy;o.local=corner;o.shade=hash(i+53u);return o;
+ var o:V;o.p=project(world(g.xy,0.004));let size=f.grains.x*mix(1.0,0.45+hash(i+17u)*1.1,f.grains.y);o.p=vec4f(o.p.xy+corner*size*2.0/f.output.xy,o.p.zw);o.p.z-=0.0002;o.uv=g.xy;o.local=corner;o.shade=select(hash(i+53u),clamp(length(g.zw)/max(f.lifecycle.x,0.05),0.0,1.0),f.color.x>1.5);return o;
 }
 @fragment fn grain_fragment(v:V)->@location(0) vec4f {
  let radius=length(v.local);if radius>1.0{discard;}
  var alpha=(1.0-smoothstep(0.65,1.0,radius))*f.grains.z;
  if f.direction.w>0.5{alpha*=exp(-radius*radius*3.0);}
- let energy=sqrt(max(sample_field(v.uv).x,0.0));let t=select(v.shade,energy*3.0,f.color.x>0.5);
+ let energy=sqrt(max(sample_field(v.uv).x,0.0));let t=select(v.shade,energy*3.0,f.color.x>0.5 && f.color.x<1.5);
  let glow=1.0+f.grains.w*(1.0-radius);return vec4f(tone(palette(t)*f.surface.y*glow),alpha*palette_alpha(t));
 }
