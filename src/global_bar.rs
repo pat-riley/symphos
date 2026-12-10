@@ -24,7 +24,13 @@ pub(crate) const DOCK_CONTROL_HEIGHT: f32 = 30.0;
 
 /// Dock navigation stays beside Help; performance readouts sit by capture meters.
 pub(crate) fn dock_bounds(bounds: Rect) -> Rect {
-    let width = if bounds.width() < 600.0 { 64.0 } else { 224.0 };
+    // Reserve Help, the compact FPS selector and the two 12-point gutters.
+    let available = bounds.width() - capture_width(bounds) - 36.0 - 70.0 - 24.0;
+    let width = if available >= 328.0 {
+        328.0
+    } else {
+        available.clamp(0.0, 96.0)
+    };
     Rect::from_min_size(
         egui::pos2(
             bounds.left() + 36.0,

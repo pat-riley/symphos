@@ -46,6 +46,7 @@ pub enum Icon {
     #[cfg(feature = "development")]
     Clock,
     AudioMappings,
+    Controller,
     Knob,
     Levels,
     Eyedropper,
@@ -165,6 +166,30 @@ pub fn paint(ui: &egui::Ui, rect: Rect, icon: Icon, color: Color32) {
         Icon::Clock => {
             painter.circle_stroke(p(10.0, 10.0), 8.0, stroke);
             line(&[(10.0, 4.0), (10.0, 10.0), (14.0, 12.0)]);
+        }
+        Icon::Controller => {
+            line(&[
+                (2., 13.),
+                (3., 8.),
+                (5., 5.),
+                (8., 5.),
+                (10., 6.),
+                (12., 5.),
+                (15., 5.),
+                (17., 8.),
+                (18., 13.),
+                (17., 15.),
+                (15., 15.),
+                (12., 12.),
+                (8., 12.),
+                (5., 15.),
+                (3., 15.),
+                (2., 13.),
+            ]);
+            line(&[(4.5, 9.), (8.5, 9.)]);
+            line(&[(6.5, 7.), (6.5, 11.)]);
+            painter.circle_filled(p(14., 8.), 1., color);
+            painter.circle_filled(p(15.5, 10.), 1., color);
         }
         Icon::Knob => {
             let points = (0..=32)

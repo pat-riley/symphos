@@ -692,6 +692,14 @@ The bundled projectM library has its own LGPL license. See
 
 ### Signal input routing (experimental)
 
+On macOS, open **Controller** beside Signals and Macros to see a live gamepad
+diagram or manage MIDI inputs. Connect a PlayStation controller by USB or pair
+it in **System Settings → Bluetooth**. Select a visualizer pane. The left stick
+orbits its camera and the right stick pans. The diagram shows both stick
+positions, button presses, and trigger pressure. To override an input,
+right-click a numeric inspector parameter and choose **Assign gamepad control**.
+Bindings save with that pane in the project. Closing the dock keeps controls active.
+
 The Signals mixer combines **System audio**, LFO, MIDI and detector channels.
 Right-click to add a System audio channel with a live spectrum preview; use its
 inspector for shared gain/filtering and sketch connections. Control channels

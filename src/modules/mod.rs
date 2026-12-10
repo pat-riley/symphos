@@ -281,6 +281,7 @@ impl ModuleKind {
 }
 
 pub struct ModulePane {
+    pub(crate) gamepad: Vec<crate::controller::Binding>,
     /// Runtime copy of the owning scene background, also used by recording.
     pub background: crate::background::Background,
     pub audio_input: crate::signals::audio::Connection,
@@ -422,6 +423,8 @@ impl ModuleSettings {
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PaneState {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) gamepad: Vec<crate::controller::Binding>,
     #[serde(default, skip_serializing_if = "external::ExternalPanes::is_empty")]
     pub(crate) external: external::ExternalPanes,
     #[serde(default)]
@@ -787,6 +790,7 @@ impl ModulePane {
 
     pub fn snapshot(&self) -> PaneState {
         PaneState {
+            gamepad: self.gamepad.clone(),
             external: self.external.clone(),
             audio_input: self.audio_input,
             instance_id: self.instance_id.clone(),
@@ -820,6 +824,7 @@ impl ModulePane {
         }
         self.kind = state.kind;
         self.external.clone_from(&state.external);
+        self.gamepad.clone_from(&state.gamepad);
         self.macros = state.macros.clone().unwrap_or_default();
         self.milkdrop.presets = state.milkdrop_presets.clone();
     }
@@ -854,6 +859,7 @@ impl ModulePane {
         }
         self.kind = state.kind;
         self.external.clone_from(&state.external);
+        self.gamepad.clone_from(&state.gamepad);
         self.reset();
     }
 
@@ -894,6 +900,7 @@ impl ModulePane {
         Self {
             background: Default::default(),
             audio_input: Default::default(),
+            gamepad: Vec::new(),
             input_revision: None,
             silent_input: None,
             instance_id: new_instance_id(),
@@ -1394,6 +1401,32 @@ impl ModulePane {
         ui.data_mut(|d| {
             d.remove::<(ModuleKind, SettingsSection)>(egui::Id::new(VISUAL_INSPECTOR));
         });
+    }
+
+    pub(crate) fn gamepad_visualizer_id(&self) -> &str {
+        if self.kind == ModuleKind::External {
+            self.external.active.as_deref().unwrap_or("")
+        } else {
+            &crate::visualizer_catalog::builtin()
+                .descriptor(self.kind)
+                .id
+        }
+    }
+
+    pub(crate) fn has_gamepad_camera(&mut self) -> bool {
+        self.kind == ModuleKind::Waterfall || self.controlled_camera().is_some()
+    }
+
+    pub(crate) fn navigate_gamepad(&mut self, orbit: egui::Vec2, pan: egui::Vec2) {
+        if self.kind == ModuleKind::Waterfall {
+            self.waterfall.navigate_gamepad(orbit, pan);
+            return;
+        }
+        let index = self.kind as usize;
+        let motion = self.camera_runtime[index].take_visible_motion();
+        if let Some(module) = self.controlled_camera() {
+            module.camera().navigate_gamepad(orbit, pan, motion);
+        }
     }
 
     fn controlled_camera(&mut self) -> Option<&mut dyn camera::Controlled> {

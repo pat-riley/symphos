@@ -5,6 +5,7 @@ mod background;
 mod capture_history;
 mod color_picker;
 mod colors;
+mod controller;
 #[cfg(feature = "development")]
 mod development;
 mod dropdown;

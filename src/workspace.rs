@@ -391,7 +391,9 @@ fn valid_pane(pane: &PaneState) -> bool {
     if pane.instance_id.is_empty() || pane.instance_id.len() > 120 {
         return false;
     }
-    pane.external.valid(pane.kind)
+    pane.gamepad.len() <= 256
+        && pane.gamepad.iter().all(|b| b.parameter.valid())
+        && pane.external.valid(pane.kind)
         && pane.audio_input.valid()
         && pane.milkdrop_presets.len() <= crate::milkdrop::preset::MAX_PRESETS
         && pane.milkdrop_presets.iter().all(|p| p.validate().is_ok())
