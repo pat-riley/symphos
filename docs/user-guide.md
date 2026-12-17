@@ -2,11 +2,11 @@
 
 ## Current features
 
-- [Dedicated Output Window](output-performance.md): a clean, pinned visualizer
+- [Dedicated Output Window](output-performance.md): a featured pane or layer mix
   on a separate native window, independent canvas resolution/cadence, fullscreen
   with F/Esc, and shared editor/recording preview. View → Output Window (Cmd+Shift+O).
 - [A/B performance looks](output-performance.md#ab-performance-looks) capture
-  mapped macro values and morph between them while audio modulation continues.
+  mapped macro values and layer transforms and morph between them while audio modulation continues.
 - [Imagined worlds](imagined-worlds.md): Cathedral, Asterion and Undertow,
   with nine distinct sculptural forms, measured audio response and bounded GPU quality.
 - Refined Cymatics with melting nodal patterns, smoother grain motion, five starting
@@ -35,8 +35,15 @@
   inspector’s **Component actions** menu.
 - [Creative Undo/Redo, MIDI Learn, and visual signal processing](workflow-foundations.md)
   support grouped edits, absolute controller mappings, and a floating signal editor.
-- [Live visualizer recording](live-recording.md) captures one component with
-  incoming audio on macOS at a chosen resolution and 30, 60, or 120 FPS target.
+- [Export](live-recording.md) records the clean output with stereo audio as MP4
+  on macOS at a 30, 60 or 120 FPS target. Use [Layers](output-performance.md#layers)
+  to mix up to four panes and keep one take running through scene changes.
+- **Fine-tune response** in the artistic sketch inspector shows two seconds of
+  input and visual drive. Balanced and Punch offer sensitivity. In Punch, gold
+  marks show hits. Increase hit attack to soften sharp onsets or increase release
+  for a longer tail. Direct bypasses adjustment. The measurement visualizers keep
+  calibrated levels. Spectrum Tunnel shows wave energy from the far end toward
+  the camera when Axial ripples is on.
 - [Performance diagnostics](performance-2026-10-21.md) under Help show frame
   timing and component CPU preparation without adding persistent workspace UI.
 - [Application Settings](application-settings.md): movable, categorized window
@@ -160,6 +167,13 @@ Parameters are grouped into tabs and collapsible sections. The fullscreen icon
 in the pane header fills the app window with that visualization and hides its
 header. Escape returns to the workspace. F11 toggles native application fullscreen.
 
+A new **3D Waterfall** starts with 128 time slices, light frequency smoothing
+and the surface mesh overlay hidden. **Appearance → Smooth surface** interpolates
+the 96 measured bands into 191 points per row and blends adjacent captures in
+time. This adds display detail without changing the FFT. Existing projects keep
+their saved detail. To update an older pane, enable **Smooth surface** and set
+**Geometry → Time & detail → Time slices** to 128.
+
 Drag the waterfall to orbit fully around either axis, including over and under
 the grid. Right-drag, middle-drag, or Shift + left-drag pans the view. Rotation
 keeps the view's scale stable. Scroll to zoom (0.5×–10×, also adjustable under
@@ -183,8 +197,8 @@ and does not mark saved presets as edited while running.
 X represents frequency, Y time, and Z level; angle fields use degrees.
 The gizmos use colored lines and plain axis labels without endpoint circles;
 axis clicking and dragging still work.
-History is live only, without timeline playback. File → Record Visualizer can
-capture the rendered performance and incoming audio as a movie.
+History is live only, without timeline playback. On macOS, **Cmd+Shift+R**
+starts or stops a movie with the rendered performance and incoming audio.
 Waterfall frequency, gain, smoothing, and decay controls reprocess the retained
 history immediately. Under **Signal Response**, **Time smooth** softens changes
 between frames, while **Freq. smooth** blends neighboring display bands (0 is off,
@@ -420,6 +434,24 @@ notarization. See [Mac setup and validation](macos-development.md).
 
 ## Signals and visualizers
 
+### Getting motion from music
+
+Select an input in **Settings → Audio**. New artistic sketches listen immediately.
+Under **Driven by**, the inspector offers three response levels.
+
+- **Punch** follows the music’s recent level and gives sudden attacks an extra lift.
+- **Balanced** evens out differences in source level with gentler movement.
+- **Direct** follows the original input level. Older saved panes open in this mode.
+
+Response changes only the selected sketch. The five analysis instruments keep
+their measurement scales. Signals, macro sources and recorded audio keep their
+original levels. Each scene saves the response with its pane and input routing.
+
+Try **Filament → Silk currents** for pleated strands, with **Glass beads** under
+Appearance. Try **Flux** for a braided knot. Lower **Orbit magnetism** to let the
+particles spread into a cloud. **Reset pane settings** restores the new starting
+look and response for an existing sketch, replacing its current adjustments.
+
 ### Signals and portable projects
 
 Use **Signals** to prepare reusable intensity, band-energy, hit, spectral-change
@@ -627,18 +659,19 @@ The bundled projectM library has its own LGPL license. See
 
 ### Signal input routing (experimental)
 
-On macOS, open **Controller** beside Signals and Macros to see a live gamepad
-diagram or manage MIDI inputs. Connect a PlayStation controller by USB or pair
+Open **Settings → Controller** for the live gamepad diagram and assignments.
+MIDI inputs are in **Settings → MIDI**. On macOS connect a PlayStation controller by USB or pair
 it in **System Settings → Bluetooth**. Select a visualizer pane. The left stick
 orbits its camera and the right stick pans. The diagram shows both stick
 positions, button presses, and trigger pressure. To override an input,
 right-click a numeric inspector parameter and choose **Assign gamepad control**.
-Bindings save with that pane in the project. Closing the dock keeps controls active.
+Bindings save with that pane in the project. Closing Settings keeps controls active.
 
-The Signals mixer combines **System audio**, LFO, MIDI and detector channels.
-Right-click to add a System audio channel with a live spectrum preview; use its
-inspector for shared gain/filtering and sketch connections. Control channels
-retain their modulation curves. Sketch audio-response controls live in Signals. See
+Use **Signals** for optional controls. **+ LFO** adds an oscillator with rate
+and depth on its row. You can also choose **+ New LFO** directly in a macro’s
+source menu to create and connect one in a single step. **+ Audio** offers
+detectors such as Bass Hits, Loudness and Stereo Balance. Click a source name
+to edit it. Open **Advanced** for the full mixer, insert chains and routing. See
 [signal input routing](signal-input-routing.md) for a testing walkthrough.
 
 ### Particle Waves
@@ -649,6 +682,36 @@ drift and spring return, palettes, glow and depth of field. Drag to rotate freel
 or enable auto-rotation. Numeric controls support scene macros, Signals and MIDI;
 recording uses the requested output resolution. See the [controls and rendering
 notes](particle-waves.md).
+
+### Spectrum Tunnel
+
+Open **+ → 3D Visualizations → Spectrum Tunnel**. In **Geometry**, switch
+**Spectrum placement** between Surround, Overhead, Side walls and Double helix.
+Use **Geometry → Spectrum motion** to choose how sound travels.
+
+- **Wrapped spectrum** mixes the live input into each passing gate. This is
+  the default for new tunnels and projects saved before this option existed.
+- **Axial ripples** shows the live spectrum at the far end. Each wave carries
+  that sound toward you. **Travel time (s)** controls how quickly it arrives.
+  Lower **Band detail** for smooth rings colored by the sound's frequency
+  balance, or raise it to see each frequency bar travel down the tunnel.
+
+Bass drives forward speed. Set **Flow & Motion → Flight speed** to zero to
+hold the camera while the ripples keep coming. Use **Camera → Straight flight**
+to remove the gentle bend. Drag to look around and double-click to face forward.
+
+### Holographic Knot
+
+Open **+ → Surfaces & Patterns → Holographic Knot**. Try **Geometry → View →
+Field + sections** for a volume and two synchronized cross-sections. Equator
+cuts across Z and Meridian across Y. **Slice position** moves the cut through
+the field. The sections stay in object coordinates when you orbit the volume.
+
+Switch **Form** between Trefoil, Chladni lattice, Vortex rose, Twin nuclei,
+Honeycomb and Orbital shell. Wave number controls the spacing of interference
+patterns. Torsion winds them through depth and Phase speed animates them.
+The two sides of the Iridescence gradient distinguish positive and negative
+wave amplitudes. This is an artistic interference model.
 
 ### Cymatics
 

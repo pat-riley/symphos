@@ -14,6 +14,7 @@ use crate::{
 use egui::{self, Rect};
 use std::sync::Mutex;
 pub(crate) mod audio_channel;
+mod compact;
 mod guided;
 mod history;
 mod inserts;
@@ -25,9 +26,10 @@ mod processor;
 pub(crate) const MASTER_ID: u64 = 0;
 
 pub type Shared = Arc<Mutex<Panel>>;
-pub const MIN_DOCK_HEIGHT: f32 = 320.0;
+pub const MIN_DOCK_HEIGHT: f32 = 180.0;
 pub const CONTEXT_KEY: &str = "shared-musical-signals";
 pub struct Panel {
+    advanced: bool,
     pub bank: Bank,
     pub snapshot: Arc<Snapshot>,
     pub midi_snapshot: Arc<crate::midi::Snapshot>,
@@ -114,6 +116,7 @@ impl RangeLearning {
 impl Default for Panel {
     fn default() -> Self {
         Self {
+            advanced: false,
             bank: Bank::default(),
             snapshot: Arc::new(Snapshot::default()),
             midi_snapshot: Arc::new(crate::midi::Snapshot::default()),
@@ -225,6 +228,10 @@ impl Panel {
         page.set_clip_rect(rect.intersect(ui.clip_rect()));
         workspace_ui::sidebar_style(&mut page, theme);
         let ui = &mut page;
+        self.refresh_previews();
+        self.show_mixer(ui, rect, frame, inspector_open, theme);
+    }
+    fn refresh_previews(&mut self) {
         self.bank.sync_slots();
         self.observe_history();
         self.midi_history.retain(|id, _| {
@@ -241,6 +248,15 @@ impl Panel {
                 })
                 .update(&definition.midi, &self.midi_snapshot, self.snapshot.time);
         }
+    }
+    fn show_mixer(
+        &mut self,
+        ui: &mut egui::Ui,
+        rect: Rect,
+        frame: &AnalysisFrame,
+        inspector_open: bool,
+        theme: &AppTheme,
+    ) {
         let width = if inspector_open {
             self.inspector_width
                 .clamp(236.0, 440.0)
@@ -853,12 +869,9 @@ impl Panel {
             }
             StripAction::AddGuided(kind, boundary) => {
                 if let Some(id) = self.bank.add_source(Input::System) {
-                    self.bank
-                        .channels
-                        .iter_mut()
-                        .find(|d| d.id == id)
-                        .unwrap()
-                        .set_signal_kind(kind);
+                    let channel = self.bank.channels.last_mut().unwrap();
+                    channel.set_signal_kind(kind);
+                    channel.name = kind.label().to_owned();
                     self.bank.sync_audio_channels();
                     self.bank.sync_slots();
                     self.bank
@@ -2128,6 +2141,10 @@ pub(crate) fn modulation_source_options(
     selected: &mut Option<u64>,
 ) {
     ui.selectable_value(selected, None, "No modulation");
+    source_choices(ui, bank, selected);
+}
+
+fn source_choices(ui: &mut egui::Ui, bank: &mut Bank, selected: &mut Option<u64>) {
     for source in &mut bank.channels {
         if source.has_control_output() {
             ui.selectable_value(selected, Some(source.id), &source.name);
@@ -2163,8 +2180,17 @@ pub(crate) fn modulation_source_options(
             } else { "This channel has reached its insert limit. Add a detector in Signals after making room." });
         }
     }
-    if bank.channels.is_empty() {
-        ui.weak("Add an Audio, LFO, or MIDI channel in Signals.");
+    ui.separator();
+    if ui
+        .add_enabled(
+            bank.channels.len() < MAX_SIGNALS,
+            egui::Button::new("+ New LFO"),
+        )
+        .clicked()
+        && let Some(id) = bank.add_source(Input::Lfo)
+    {
+        *selected = Some(id);
+        ui.close();
     }
 }
 
@@ -2173,15 +2199,14 @@ pub fn mapping_editor(ui: &mut egui::Ui, route: &mut Route, _kind: Visualizer) -
         return false;
     };
     let mut panel = shared.lock().unwrap_or_else(|e| e.into_inner());
-    // The one intentional local extractor is Strata's automatically distributed layer bank.
-    let local = route.signal.is_none() && route.target.layered() && route.layer == 0;
+    let local = route.local();
     ui.label("Signal");
     let selected = route
         .signal
         .and_then(|id| panel.bank.channels.iter().find(|d| d.id == id))
         .map_or(
             if local {
-                "Automatic layer bands"
+                "Follow sketch audio"
             } else {
                 "Choose a source"
             },
@@ -2192,16 +2217,31 @@ pub fn mapping_editor(ui: &mut egui::Ui, route: &mut Route, _kind: Visualizer) -
         .selected_text(selected)
         .width(ui.available_width())
         .show_ui(ui, |ui| {
-            modulation_source_options(ui, &mut panel.bank, &mut route.signal);
-            if route.target.layered() {
-                ui.selectable_value(&mut route.signal, None, "Automatic layer bands");
+            if ui
+                .selectable_label(!route.enabled && route.signal.is_none(), "No modulation")
+                .clicked()
+            {
+                route.enabled = false;
+                route.signal = None;
+                route.follow_input = false;
+                ui.close();
+                return;
+            }
+            source_choices(ui, &mut panel.bank, &mut route.signal);
+            if ui
+                .selectable_label(local && route.enabled, "Follow sketch audio")
+                .clicked()
+            {
+                route.signal = None;
+                route.follow_input = true;
+                route.enabled = true;
+                ui.close();
+            } else if route.signal != previous_signal {
+                route.follow_input = false;
+                route.enabled = route.signal.is_some();
             }
         });
-    if route.signal != previous_signal {
-        route.enabled = route.signal.is_some();
-    }
-    if route.signal.is_none() && route.target.layered() && route.layer == 0 {
-        ui.small("Local band bank: bass at the bottom, treble at the top. Re-divides when layer count changes.");
+    if route.local() {
         return false;
     }
     if route.signal.is_none() {
@@ -2359,7 +2399,7 @@ mod tests {
             .shapes
             .iter()
             .find_map(|shape| match &shape.shape {
-                egui::Shape::Text(text) if text.galley.job.text == "12 LFO" => Some((
+                egui::Shape::Text(text) if text.galley.job.text == "12 LFO 12" => Some((
                     shape.clip_rect,
                     Rect::from_min_size(text.pos, text.galley.size()),
                 )),

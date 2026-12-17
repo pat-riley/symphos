@@ -20,8 +20,8 @@ static void report(char *error, size_t size, NSString *message) {
 char *symphos_record_choose(void) {
     NSSavePanel *panel = [NSSavePanel savePanel];
     panel.title = @"Record Visualizer";
-    panel.allowedContentTypes = @[UTTypeQuickTimeMovie];
-    panel.nameFieldStringValue = @"Symphos performance.mov";
+    panel.allowedContentTypes = @[UTTypeMPEG4Movie];
+    panel.nameFieldStringValue = @"Symphos performance.mp4";
     panel.canCreateDirectories = YES;
     if ([panel runModal] != NSModalResponseOK) return NULL;
     return strdup(panel.URL.path.UTF8String);
@@ -30,7 +30,10 @@ void *symphos_record_open(const char *path, int width, int height, int fps, int 
     @autoreleasepool {
         SymphosRecorder *r = [SymphosRecorder new];
         NSError *failure = nil;
-        r.writer = [[AVAssetWriter alloc] initWithURL:[NSURL fileURLWithPath:[NSString stringWithUTF8String:path]] fileType:AVFileTypeQuickTimeMovie error:&failure];
+        NSURL *url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:path]];
+        AVFileType type = [url.pathExtension.lowercaseString isEqualToString:@"mp4"] ? AVFileTypeMPEG4 : AVFileTypeQuickTimeMovie;
+        r.writer = [[AVAssetWriter alloc] initWithURL:url fileType:type error:&failure];
+        r.writer.shouldOptimizeForNetworkUse = YES;
         if (!r.writer) { report(error,size,failure.localizedDescription); return NULL; }
         r.width = width; r.height = height; r.rate = rate;
         NSDictionary *video = @{AVVideoCodecKey:AVVideoCodecTypeH264, AVVideoWidthKey:@(width), AVVideoHeightKey:@(height),
@@ -53,7 +56,7 @@ void *symphos_record_open(const char *path, int width, int height, int fps, int 
         return (__bridge_retained void *)r;
     }
 }
-int symphos_record_video(void *handle, const uint8_t *bytes, double seconds, char *error, size_t size) {
+int symphos_record_video(void *handle, const uint8_t *bytes, size_t sourceStride, double seconds, char *error, size_t size) {
     @autoreleasepool {
         SymphosRecorder *r = (__bridge SymphosRecorder *)handle;
         if (r.writer.status == AVAssetWriterStatusFailed) { report(error,size,r.writer.error.localizedDescription); return -1; }
@@ -61,10 +64,18 @@ int symphos_record_video(void *handle, const uint8_t *bytes, double seconds, cha
         CVPixelBufferRef pixel = NULL;
         CVReturn result = CVPixelBufferPoolCreatePixelBuffer(NULL, r.pixels.pixelBufferPool, &pixel);
         if (result != kCVReturnSuccess) { report(error,size,@"Could not allocate encoder frame"); return -1; }
-        CVPixelBufferLockBaseAddress(pixel, 0);
+        if (CVPixelBufferLockBaseAddress(pixel, 0) != kCVReturnSuccess) {
+            CVPixelBufferRelease(pixel);
+            report(error,size,@"Could not lock encoder frame");
+            return -1;
+        }
         uint8_t *dest = CVPixelBufferGetBaseAddress(pixel);
         size_t stride = CVPixelBufferGetBytesPerRow(pixel);
-        for (int y=0; y<r.height; ++y) memcpy(dest+y*stride, bytes+(size_t)y*r.width*4, (size_t)r.width*4);
+        if (stride == sourceStride) {
+            memcpy(dest, bytes, stride * r.height);
+        } else {
+            for (int y=0; y<r.height; ++y) memcpy(dest+y*stride, bytes+y*sourceStride, (size_t)r.width*4);
+        }
         CVPixelBufferUnlockBaseAddress(pixel,0);
         BOOL ok = [r.pixels appendPixelBuffer:pixel withPresentationTime:CMTimeMakeWithSeconds(seconds,600000)];
         CVPixelBufferRelease(pixel);

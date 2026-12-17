@@ -46,6 +46,7 @@ impl SymphosApp {
                 | ThemeSettings
                 | AudioSettings
                 | MidiSettings
+                | ControllerSettings
                 | AnalysisSettings
                 | About
         ) {
@@ -65,8 +66,13 @@ impl SymphosApp {
             }
             OutputSettings => true,
             Recording => {
-                checked = self.recording.active();
+                checked = self.recording.open && !panel_fullscreen;
                 true
+            }
+            ToggleRecording => {
+                checked = self.recording.active();
+                checked
+                    || (!self.recording.busy() && !ids.is_empty() && self.recording.valid_canvas())
             }
             CopySettings | ResetComponent | CloseComponent => selected,
             PasteSettings => {
@@ -162,7 +168,20 @@ impl SymphosApp {
         }
     }
 
+    pub(super) fn toggle_export(&mut self) {
+        self.recording.open = !self.recording.open;
+        if self.recording.open {
+            self.panel_fullscreen = None;
+            self.scene_macros.open = false;
+            self.signal_ui
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .show_signals = false;
+            self.inspecting_signal = false;
+        }
+    }
     pub(super) fn toggle_macros(&mut self) {
+        self.recording.open = false;
         if self.panel_fullscreen.is_some() {
             self.fullscreen_macros = !self.fullscreen_macros;
             if self.fullscreen_macros {
@@ -180,6 +199,7 @@ impl SymphosApp {
         }
     }
     pub(super) fn toggle_signals(&mut self) {
+        self.recording.open = false;
         let mut panel = self.signal_ui.lock().unwrap_or_else(|e| e.into_inner());
         panel.show_signals = !panel.show_signals;
         if panel.show_signals {
@@ -200,6 +220,7 @@ impl SymphosApp {
             ThemeSettings => Some(settings::Category::Theme),
             AudioSettings => Some(settings::Category::Audio),
             MidiSettings => Some(settings::Category::Midi),
+            ControllerSettings => Some(settings::Category::Controller),
             AnalysisSettings => Some(settings::Category::Analysis),
             About => Some(settings::Category::Help),
             _ => None,
@@ -216,7 +237,14 @@ impl SymphosApp {
             Undo => self.undo_edit(false),
             Redo => self.undo_edit(true),
             Performance => self.performance.open = true,
-            Recording => self.recording.open = true,
+            Recording => {
+                self.recording.open = false;
+                self.toggle_export();
+            }
+            ToggleRecording => {
+                let rate = self.engine.analysis().snapshot.load().sample_rate;
+                self.recording.toggle_capture(rate);
+            }
             OutputSettings => self.output.settings_open = true,
             Output => self.output.toggle(&self.panes[self.selected_pane]),
             DesignSystem => {

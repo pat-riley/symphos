@@ -178,6 +178,12 @@ struct V { @builtin(position) position:vec4f,@location(0) uv:vec2f,@location(1) 
     let halo=exp(-r*r*2.8)*f.light.x*0.3;
     let a=clamp((disk+halo)*v.color.a,0.0,1.0);
     var rgb=v.color.rgb;
+    if shape==0u && v.strand<0.5 {
+        // Soft glass pinpoints keep a sharp core as the out-of-focus halo blooms.
+        let delta=v.uv-vec2f(-0.25,0.28);
+        let shine=exp(-dot(delta,delta)*14.0)*(1.0-v.blur);
+        rgb=rgb*(1.1-0.38*min(r*r,1.0))+vec3f(shine*f.light.x*0.32*max(rgb.r,max(rgb.g,rgb.b)));
+    }
     if f.output.z>0.5 {rgb=pow(rgb,vec3f(2.2));}
     return vec4f(rgb*a,a);
 }

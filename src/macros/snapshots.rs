@@ -1,5 +1,5 @@
 //! Two persistent performance looks, addressed by stable component/parameter IDs.
-//! Only mapped numeric controls are captured; audio routes, media, modes and
+//! Mapped controls and layer transforms are captured. Audio routes, media, modes and
 //! simulation history remain live. A morph always reads its immutable endpoints.
 use super::{ParameterContext, ParameterSpec, Slot};
 use crate::modules::{ModulePane, PaneState};
@@ -14,6 +14,37 @@ pub struct Snapshots {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Look {
     pub values: Vec<Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub layers: Vec<LayerLook>,
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LayerLook {
+    pub pane: String,
+    opacity: f32,
+    scale: f32,
+    x: f32,
+    y: f32,
+}
+impl LayerLook {
+    fn apply(&self, other: &Self, t: f32, panes: &mut [ModulePane]) {
+        if let Some(layer) = panes
+            .iter_mut()
+            .find(|p| p.instance_id() == self.pane)
+            .and_then(|p| p.layer.as_mut())
+        {
+            let mix = |a: f32, b: f32| egui::lerp(a..=b, t);
+            layer.opacity = mix(self.opacity, other.opacity);
+            layer.scale = mix(self.scale, other.scale);
+            layer.x = mix(self.x, other.x);
+            layer.y = mix(self.y, other.y);
+        }
+    }
+    fn valid(&self) -> bool {
+        (0.0..=1.).contains(&self.opacity)
+            && (0.1..=3.).contains(&self.scale)
+            && (-1.0..=1.).contains(&self.x)
+            && (-1.0..=1.).contains(&self.y)
+    }
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Value {
@@ -61,8 +92,21 @@ impl Snapshots {
                 });
             }
         }
-        if !values.is_empty() {
-            self.looks[index] = Some(Look { values });
+        let layers: Vec<_> = panes
+            .iter()
+            .filter_map(|p| {
+                let l = p.layer?;
+                Some(LayerLook {
+                    pane: p.instance_id().into(),
+                    opacity: l.opacity,
+                    scale: l.scale,
+                    x: l.x,
+                    y: l.y,
+                })
+            })
+            .collect();
+        if !values.is_empty() || !layers.is_empty() {
+            self.looks[index] = Some(Look { values, layers });
             self.position = index as f32;
         }
     }
@@ -71,7 +115,14 @@ impl Snapshots {
             && (0.0..=1.0).contains(&self.position)
             && self.looks.iter().flatten().all(|look| {
                 let mut keys = std::collections::HashSet::new();
-                !look.values.is_empty()
+                let mut layer_ids = std::collections::HashSet::new();
+                (!look.values.is_empty() || !look.layers.is_empty())
+                    && look.layers.len() <= crate::layers::MAX_LAYERS
+                    && look.layers.iter().all(|l| {
+                        l.valid()
+                            && layer_ids.insert(&l.pane)
+                            && panes.iter().any(|p| p.instance_id == l.pane)
+                    })
                     && look.values.len() <= 12
                     && look.values.iter().all(|v| {
                         v.parameter.valid()
@@ -100,7 +151,8 @@ impl Snapshots {
                 saved
                     .values
                     .retain(|v| ids.contains(&v.target.pane.as_str()));
-                if saved.values.is_empty() {
+                saved.layers.retain(|l| ids.contains(&l.pane.as_str()));
+                if saved.values.is_empty() && saved.layers.is_empty() {
                     *look = None;
                 }
             }
@@ -114,9 +166,16 @@ impl Snapshots {
             .iter()
             .filter(|v| b.values.iter().any(|w| compatible(v, w)))
             .count()
+            + a.layers
+                .iter()
+                .filter(|l| b.layers.iter().any(|w| w.pane == l.pane))
+                .count()
     }
     pub fn recall(&mut self, index: usize, panes: &mut [ModulePane]) {
         if let Some(look) = &self.looks[index] {
+            for l in &look.layers {
+                l.apply(l, 0., panes);
+            }
             apply(
                 &look.values.iter().map(|v| (v, v.value)).collect::<Vec<_>>(),
                 panes,
@@ -132,6 +191,11 @@ impl Snapshots {
             return;
         };
         self.position = position.clamp(0.0, 1.0);
+        for l in &a.layers {
+            if let Some(other) = b.layers.iter().find(|w| w.pane == l.pane) {
+                l.apply(other, self.position, panes);
+            }
+        }
         let t = f64::from(self.position);
         let values = a
             .values
@@ -253,6 +317,43 @@ mod tests {
         s.retain(&[]);
         assert_eq!(s.looks, [None, None]);
     }
+    #[test]
+    fn layer_only_looks_morph_by_identity_without_overwriting_blend_or_order() {
+        use crate::layers::{Blend, Layer};
+        let mut panes = [
+            ModulePane::new(ModuleKind::Tunnel),
+            ModulePane::new(ModuleKind::Hologram),
+        ];
+        let slots = std::array::from_fn(|_| Slot::default());
+        panes[0].layer = Some(Layer::default());
+        let mut looks = Snapshots::default();
+        looks.capture(0, &slots, &panes);
+        panes[0].layer = Some(Layer {
+            opacity: 0.,
+            scale: 2.,
+            x: -0.5,
+            blend: Blend::Normal,
+            ..Default::default()
+        });
+        looks.capture(1, &slots, &panes);
+        assert_eq!(looks.matched(), 1);
+        assert!(looks.valid(&panes.each_ref().map(ModulePane::snapshot)));
+        panes.swap(0, 1);
+        looks.morph(0.5, &mut panes);
+        let layer = panes[1].layer.unwrap();
+        assert_eq!(
+            (layer.opacity, layer.scale, layer.x, layer.blend),
+            (0.5, 1.5, -0.25, Blend::Normal)
+        );
+        looks.recall(0, &mut panes);
+        assert_eq!(panes[1].layer.unwrap().opacity, 1.);
+        panes[1].layer = None;
+        looks.recall(1, &mut panes);
+        assert!(panes[1].layer.is_none());
+        looks.retain(&[panes[0].instance_id()]);
+        assert_eq!(looks.looks, [None, None]);
+    }
+
     #[test]
     fn old_scene_macro_documents_default_to_empty_snapshots() {
         let bank: super::super::scene::SceneMacros = serde_json::from_str("{}").unwrap();

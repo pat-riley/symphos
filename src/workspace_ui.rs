@@ -387,11 +387,13 @@ pub enum BrowserTab {
     #[default]
     Visualizers,
     Media,
+    Layers,
 }
 
 pub struct ToolRailResponse {
     pub visualizers: egui::Response,
     pub media: egui::Response,
+    pub layers: egui::Response,
 }
 
 /// Persistent tools share a single resizable drawer.
@@ -441,6 +443,13 @@ pub fn tool_rail(
             browser_open && tab == BrowserTab::Media,
             "Project media · Imported images and textures",
             "Project media",
+        ),
+        layers: tool(
+            2,
+            Icon::Strata,
+            browser_open && tab == BrowserTab::Layers,
+            "Layers · Compose panes for output and recording",
+            "Layers",
         ),
     }
 }

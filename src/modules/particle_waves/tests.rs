@@ -154,6 +154,8 @@ fn sixteen_component_projects_upgrade_without_changing_existing_settings() {
             && v.get("Cathedral").is_none()
             && v.get("Asterion").is_none()
             && v.get("Undertow").is_none()
+            && v.get("Tunnel").is_none()
+            && v.get("Hologram").is_none()
     });
     let restored: PaneState = serde_json::from_value(json).unwrap();
     assert_eq!(original, restored);
@@ -266,6 +268,8 @@ fn seventeen_component_projects_gain_bloom_without_changing_saved_settings() {
             && v.get("Cathedral").is_none()
             && v.get("Asterion").is_none()
             && v.get("Undertow").is_none()
+            && v.get("Tunnel").is_none()
+            && v.get("Hologram").is_none()
     });
     let restored: PaneState = serde_json::from_value(json).unwrap();
     assert_eq!(original, restored);

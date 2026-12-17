@@ -51,6 +51,7 @@ pub(crate) struct FluxSettings {
     depth: f32,
     speed: f32,
     attraction: f32,
+    #[serde(default)]
     orbit_magnetism: f32,
     swirl: f32,
     turbulence: f32,
@@ -100,18 +101,18 @@ impl Default for FluxSettings {
             brightness: 1.0,
             expansion: 1.0,
             impact: 0.65,
-            orbit_shape: 0.0,
-            color_drift: 0.10,
+            orbit_shape: 0.5,
+            color_drift: 0.035,
             performance_open: true,
-            count: 6000,
-            cores: 5,
+            count: 8800,
+            cores: 1,
             seed: 41,
             radius: 1.0,
             depth: 1.0,
             speed: 1.0,
-            attraction: 1.1,
-            orbit_magnetism: 0.0,
-            swirl: 1.2,
+            attraction: 2.45,
+            orbit_magnetism: 0.9,
+            swirl: 0.64,
             turbulence: 0.65,
             drag: 0.85,
             diffusion: 0.3,
@@ -126,26 +127,26 @@ impl Default for FluxSettings {
             high_scatter: 0.7,
             stereo: 0.35,
             transients: 1.2,
-            size: 1.0,
+            size: 0.94,
             size_variation: 0.65,
             opacity: 0.72,
-            trails: 0.45,
-            glow: 0.45,
-            twinkle: 0.35,
-            show_cores: true,
+            trails: 0.22,
+            glow: 0.7,
+            twinkle: 0.72,
+            show_cores: false,
             core_size: 3.0,
-            palette: Palette::Spectrum,
-            color_mode: ColorMode::Current,
+            palette: Palette::MoonDust,
+            color_mode: ColorMode::Depth,
             saturation: 0.9,
             depth_fade: 0.5,
             yaw: -25.0,
-            elevation: 18.0,
+            elevation: 45.0,
             roll: 0.0,
-            zoom: 1.0,
+            zoom: 0.92,
             perspective: 0.45,
             auto_orbit: true,
             orbit_speed: 3.0,
-            labels: true,
+            labels: false,
         }
     }
 }
@@ -871,7 +872,12 @@ impl Flux {
                     (self.phase * 2.7 + f64::from(p.variation * 48.0)).sin() as f32 * 0.5 + 0.5;
                 // A quieter resting cloud leaves headroom for audible peaks. Band-specific
                 // illumination and a small size bloom make changes visible at tiny dot sizes.
-                let drive = 0.0;
+                let band = if s.cores == 1 {
+                    (p.variation * 3.) as usize % 3
+                } else {
+                    p.group % 3
+                };
+                let drive = self.energy[band].clamp(0.0, 1.0);
                 let light = (brightness
                     * (0.35
                         + drive * 0.60
@@ -1316,6 +1322,8 @@ mod tests {
             .into_iter()
             .map(|magnetism| {
                 let mut cloud = small_cloud();
+                // Measure contraction normal to a planar ring, independent of the launch form.
+                cloud.settings.orbit_shape = 0.;
                 cloud.settings.orbit_magnetism = magnetism;
                 cloud.settings.core_motion = 0.0;
                 cloud.energy = [0.7, 0.5, 0.3, 0.8];
@@ -1396,7 +1404,10 @@ mod tests {
         assert_eq!(old.orbit_magnetism, 0.0);
         settings.orbit_magnetism = f32::NAN;
         settings.sanitize();
-        assert_eq!(settings.orbit_magnetism, 0.0);
+        assert_eq!(
+            settings.orbit_magnetism,
+            FluxSettings::default().orbit_magnetism
+        );
         settings.orbit_magnetism = 4.0;
         settings.sanitize();
         assert_eq!(settings.orbit_magnetism, 1.0);

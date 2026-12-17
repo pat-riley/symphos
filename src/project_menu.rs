@@ -46,6 +46,7 @@ pub enum Action {
     ThemeSettings,
     AudioSettings,
     MidiSettings,
+    ControllerSettings,
     AnalysisSettings,
     Shortcuts,
     Issues,
@@ -53,6 +54,8 @@ pub enum Action {
     About,
     Performance,
     Recording,
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    ToggleRecording,
     Output,
     OutputSettings,
     #[cfg_attr(not(feature = "development"), allow(dead_code))]
@@ -106,6 +109,7 @@ impl Action {
             Self::ThemeSettings => 61,
             Self::AudioSettings => 62,
             Self::MidiSettings => 63,
+            Self::ControllerSettings => 65,
             Self::AnalysisSettings => 64,
             Self::Shortcuts => 70,
             Self::Issues => 71,
@@ -113,6 +117,7 @@ impl Action {
             Self::About => 73,
             Self::Performance => 74,
             Self::Recording => 76,
+            Self::ToggleRecording => 79,
             Self::Output => 77,
             Self::OutputSettings => 78,
             Self::DesignSystem => 75,
@@ -208,6 +213,7 @@ pub fn menus() -> &'static [Entry] {
                         vec![
                             plain(AudioSettings, "Audio…"),
                             plain(MidiSettings, "MIDI…"),
+                            plain(ControllerSettings, "Controller…"),
                             plain(AnalysisSettings, "Analysis & Meters…"),
                             Sep,
                             plain(DisplaySettings, "Display & Layout…"),
@@ -224,7 +230,9 @@ pub fn menus() -> &'static [Entry] {
                     Sep,
                     item(Save, "Save Project", "s", CMD),
                     item(SaveAs, "Save Project As…", "s", CMD | SHIFT),
-                    plain(Recording, "Record Visualizer…"),
+                    plain(Recording, "Export Settings…"),
+                    #[cfg(target_os = "macos")]
+                    item(ToggleRecording, "Start / Stop Recording", "r", CMD | SHIFT),
                     Sep,
                     plain(Presets, "Scene Library…"),
                     Sep,

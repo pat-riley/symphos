@@ -35,6 +35,7 @@ const MIN_LENGTH: f32 = 0.25;
 const MAX_LENGTH: f32 = 10.0;
 const MIN_ZOOM: f32 = 0.5;
 const MAX_ZOOM: f32 = 10.0;
+const DEFAULT_SLICES: usize = 128;
 const DEFAULT_HISTORY_SECONDS: f32 = 2.0;
 const MIN_HISTORY_SECONDS: f32 = 0.1;
 const MAX_HISTORY_SECONDS: f32 = 30.0;
@@ -107,6 +108,7 @@ pub struct Waterfall {
     length_y: f32,
     height: f32,
     detail: usize,
+    smooth_surface: bool,
     yaw: f32,
     elevation: f32,
     zoom: f32,
@@ -157,6 +159,7 @@ struct MeshKey {
     settings: WaterfallSettings,
     plot: Rect,
     samples: Vec<Option<u64>>,
+    interpolation_time: Option<Instant>,
     theme: AppTheme,
     texture: egui::TextureId,
     camera_angles: (f32, f32),
@@ -170,6 +173,8 @@ length_x: f32 => length_x,
 length_y: f32 => length_y,
 height: f32 => height,
 detail: usize => detail,
+#[serde(default)]
+smooth_surface:bool=>smooth_surface,
 yaw: f32 => yaw,
 elevation: f32 => elevation,
 zoom: f32 => zoom,
@@ -222,18 +227,21 @@ image_flip_y: bool => image_flip_y,
 
 impl Default for Waterfall {
     fn default() -> Self {
+        let mut history = History::default();
+        history.data.settings.frequency_smoothing = 1;
         Self {
-            history: History::default(),
+            history,
             seconds: DEFAULT_HISTORY_SECONDS,
             length_x: 1.0,
             length_y: 1.0,
             height: 0.85,
-            detail: 72,
+            detail: DEFAULT_SLICES,
+            smooth_surface: true,
             yaw: -0.35,
             elevation: 0.65,
             zoom: 1.0,
             pan: Vec2::ZERO,
-            grid: true,
+            grid: false,
             floor_grid: true,
             guides: true,
             axes: true,
@@ -361,6 +369,7 @@ impl Waterfall {
     pub fn reset_settings(&mut self) {
         let mut history = std::mem::take(&mut self.history);
         history.data.settings = Default::default();
+        history.data.settings.frequency_smoothing = 1;
         *self = Self {
             history,
             ..Self::default()
@@ -676,7 +685,7 @@ impl Waterfall {
                     .logarithmic(true)
                     .text("History s"),
             ).help_text("How many seconds of recent audio are displayed. Does not change the waterfall's physical length.");
-                ui.add(crate::parameter::Parameter::new(&mut self.detail, 24..=128, 72).key("detail").bounds(8.0..=256.0).text("Time slices"))
+                ui.add(crate::parameter::Parameter::new(&mut self.detail, 24..=192, DEFAULT_SLICES).key("detail").bounds(8.0..=256.0).text("Time slices"))
                 .help_text("Number of displayed time slices. More slices add detail and rendering work; history duration is unchanged.");
             });
         });
@@ -693,6 +702,7 @@ impl Waterfall {
                 ui.add_space(4.0);
                 match self.mode {
                     RenderMode::Surface => {
+                        ui.checkbox(&mut self.smooth_surface,"Smooth surface").help_text("Interpolate captured spectra in time and round the terrain between frequency bands. Does not change audio analysis.");
                         ui.checkbox(&mut self.grid, "Surface mesh").help_text("Draw subtle grid lines over the terrain. Also hidden when Show guides is off.");
                         ui.checkbox(&mut self.surface_walls, "Base walls").help_text("Close the terrain's perimeter down to the fixed floor. Turn off for a floating sheet.");
                         ui.checkbox(&mut self.surface_floor, "Base floor").help_text("Fill the bottom of the terrain with a flat surface at zero height. Independent of Base walls and the reference Floor grid; visible from underneath or through an open perimeter.");
@@ -843,7 +853,12 @@ impl Waterfall {
                 .sample_row(now, row as f32 / (self.detail - 1) as f32 * self.seconds)
                 .map(|sample| sample.sequence)
         });
+        let interpolation_time = (self.mode == RenderMode::Surface
+            && self.smooth_surface
+            && self.history.rows.len() > 1)
+            .then_some(now);
         if let Some((previous, mesh)) = &self.mesh_cache
+            && previous.interpolation_time == interpolation_time
             && previous.settings == settings
             && previous.plot == plot
             && previous.theme == *theme
@@ -863,10 +878,31 @@ impl Waterfall {
             plot,
             theme: theme.clone(),
             samples: samples.collect(),
+            interpolation_time,
         };
         let mesh = std::sync::Arc::new(self.build_mesh(camera, now, theme));
         self.mesh_cache = Some((key, mesh.clone()));
         mesh
+    }
+
+    // The rendered surface is denser than the captured rows. Interpolate in
+    // display space, never across dropouts, and keep discrete styles untouched.
+    fn smooth_row(&self, now: Instant, age: f32) -> Option<[f32; BANDS]> {
+        let time = now.checked_sub(std::time::Duration::from_secs_f32(age))?;
+        let rows = &self.history.rows;
+        let index = rows.partition_point(|row| row.time <= time);
+        let left = rows.get(index.saturating_sub(1))?;
+        let Some(right) = rows.get(index) else {
+            return self.history.sample(now, age).copied();
+        };
+        let span = right.time.duration_since(left.time).as_secs_f32();
+        if span == 0. || span >= 0.12 {
+            return self.history.sample(now, age).copied();
+        }
+        let t = time.duration_since(left.time).as_secs_f32() / span;
+        Some(std::array::from_fn(|i| {
+            left.levels[i] + t * (right.levels[i] - left.levels[i])
+        }))
     }
 
     fn build_mesh(&self, camera: &Camera, now: Instant, theme: &AppTheme) -> egui::Mesh {
@@ -874,20 +910,47 @@ impl Waterfall {
         // CPU projection feeds a single GPU mesh. Surface cells use a ground-plane
         // visibility order; steep heights must not change which cell is in front.
         let settings = &self.history.data.settings;
+        let smooth = self.mode == RenderMode::Surface && self.smooth_surface;
+        let columns = if smooth { BANDS * 2 - 1 } else { BANDS };
+        let age = |row: usize| row as f32 / (self.detail - 1) as f32 * self.seconds;
+        let interpolated: Vec<_> = if smooth {
+            (0..self.detail)
+                .map(|row| self.smooth_row(now, age(row)))
+                .collect()
+        } else {
+            Vec::new()
+        };
         let slices: Vec<_> = (0..self.detail)
             .map(|row| {
-                let age = row as f32 / (self.detail - 1) as f32 * self.seconds;
-                self.history.sample(now, age)
+                if smooth {
+                    interpolated[row].as_ref()
+                } else {
+                    self.history.sample(now, age(row))
+                }
             })
             .collect();
         let material = self.material();
-        let mut vertices = Vec::with_capacity(self.detail * BANDS);
+        let mut vertices = Vec::with_capacity(self.detail * columns);
         for (row, levels) in slices.iter().enumerate() {
             let z = 1.0 - row as f32 / (self.detail - 1) as f32 * 2.0;
-            for band in 0..BANDS {
-                let intensity = levels.map_or(0.0, |values| settings.intensity(values[band]));
+            for band in 0..columns {
+                let intensity = levels.map_or(0.0, |values| {
+                    if !smooth {
+                        return settings.intensity(values[band]);
+                    }
+                    let i = band / 2;
+                    let a = settings.intensity(values[i]);
+                    if band % 2 == 0 {
+                        return a;
+                    }
+                    // Catmull-Rom midpoint limited to its neighbors to avoid overshoot.
+                    let b = settings.intensity(values[i + 1]);
+                    let l = settings.intensity(values[i.saturating_sub(1)]);
+                    let r = settings.intensity(values[(i + 2).min(BANDS - 1)]);
+                    ((9. * (a + b) - l - r) / 16.).clamp(a.min(b), a.max(b))
+                });
                 let (pos, depth) = camera.project(self.geometry_point([
-                    -1.4 + band as f32 / (BANDS - 1) as f32 * 2.8,
+                    -1.4 + band as f32 / (columns - 1) as f32 * 2.8,
                     intensity * self.height,
                     z,
                 ]));
@@ -899,7 +962,7 @@ impl Waterfall {
                             egui::Color32::WHITE
                         } else {
                             image.sample(self.image_uv(
-                                band as f32 / (BANDS - 1) as f32,
+                                band as f32 / (columns - 1) as f32,
                                 row as f32 / (self.detail - 1) as f32,
                                 intensity,
                             ))
@@ -908,6 +971,7 @@ impl Waterfall {
                         self.palette
                             .color_with_contrast(intensity, self.contrast, theme)
                     },
+                    intensity,
                 ));
             }
         }
@@ -944,7 +1008,7 @@ impl Waterfall {
                     .map(|(index, vertex)| (index, *vertex))
                     .collect();
                 points.sort_unstable_by(|a, b| a.1.1.total_cmp(&b.1.1));
-                for (index, (position, _, color)) in points {
+                for (index, (position, _, color, _)) in points {
                     if self.mode == RenderMode::Stems {
                         let base = project(
                             -1.4 + (index % BANDS) as f32 / (BANDS - 1) as f32 * 2.8,
@@ -1024,24 +1088,29 @@ impl Waterfall {
             RenderMode::Surface => {
                 for row in 0..self.detail {
                     let z = 1.0 - row as f32 / (self.detail - 1) as f32 * 2.0;
-                    for band in 0..BANDS {
+                    for band in 0..columns {
                         let (position, depth) = camera.project(self.geometry_point([
-                            -1.4 + band as f32 / (BANDS - 1) as f32 * 2.8,
+                            -1.4 + band as f32 / (columns - 1) as f32 * 2.8,
                             0.0,
                             z,
                         ]));
-                        let color = mix(theme.background, vertices[row * BANDS + band].2, 0.6);
-                        vertices.push((position, depth, color));
+                        let color = mix(theme.background, vertices[row * columns + band].2, 0.6);
+                        vertices.push((position, depth, color, vertices[row * columns + band].3));
                     }
                 }
                 let cell_view = Vec2::new(
-                    -camera.yaw.sin() * camera.elevation.cos() * (BANDS - 1) as f32
+                    -camera.yaw.sin() * camera.elevation.cos() * (columns - 1) as f32
                         / (2.8 * self.length_x),
                     camera.yaw.cos() * camera.elevation.cos() * (self.detail - 1) as f32
                         / (2.0 * self.length_y),
                 );
                 let valid: Vec<_> = slices.iter().map(Option::is_some).collect();
+                // Share vertices across adjacent faces, preserving painter order
+                // and keeping guide strokes interleaved with their triangles.
+                let mut indices = vec![u32::MAX; vertices.len()];
+                let grid_color = mix(theme.background, theme.foreground, 0.16);
                 for face in surface_faces(
+                    columns,
                     &valid,
                     cell_view,
                     self.guides && self.grid,
@@ -1049,36 +1118,34 @@ impl Waterfall {
                     self.surface_floor
                         .then_some(self.view_direction()[1] >= 0.0),
                 ) {
-                    let grid_color = mix(theme.background, theme.foreground, 0.22);
                     for (triangle, edge) in face.triangles() {
-                        let offset = mesh.vertices.len() as u32;
-                        for index in triangle {
-                            let (pos, _, color) = vertices[index];
-                            if let Some(image) = &material {
-                                let sample = index % (self.detail * BANDS);
-                                let band = sample % BANDS;
-                                let row = sample / BANDS;
-                                let level = slices[row]
-                                    .map_or(0.0, |values| settings.intensity(values[band]));
-                                let uv = self.image_uv(
-                                    band as f32 / (BANDS - 1) as f32,
-                                    row as f32 / (self.detail - 1) as f32,
-                                    level,
-                                );
-                                mesh.vertices.push(egui::epaint::Vertex {
-                                    pos,
-                                    uv: image.uv(uv),
-                                    color: if index < self.detail * BANDS {
-                                        egui::Color32::WHITE
-                                    } else {
-                                        egui::Color32::from_gray(153)
-                                    },
-                                });
-                            } else {
-                                mesh.colored_vertex(pos, color);
+                        let [a, b, c] = triangle.map(|index| {
+                            if indices[index] == u32::MAX {
+                                let (pos, _, color, level) = vertices[index];
+                                indices[index] = mesh.vertices.len() as u32;
+                                if let Some(image) = &material {
+                                    let sample = index % (self.detail * columns);
+                                    let uv = self.image_uv(
+                                        (sample % columns) as f32 / (columns - 1) as f32,
+                                        (sample / columns) as f32 / (self.detail - 1) as f32,
+                                        level,
+                                    );
+                                    mesh.vertices.push(egui::epaint::Vertex {
+                                        pos,
+                                        uv: image.uv(uv),
+                                        color: if index < self.detail * columns {
+                                            egui::Color32::WHITE
+                                        } else {
+                                            egui::Color32::from_gray(153)
+                                        },
+                                    });
+                                } else {
+                                    mesh.colored_vertex(pos, color);
+                                }
                             }
-                        }
-                        mesh.add_triangle(offset, offset + 1, offset + 2);
+                            indices[index]
+                        });
+                        mesh.add_triangle(a, b, c);
                         if let Some([a, b]) = edge {
                             mesh_line(&mut mesh, vertices[a].0, vertices[b].0, grid_color);
                         }
@@ -1319,6 +1386,7 @@ impl SurfaceFace {
 /// direction through their shared diagonal. Grid edges travel with their own
 /// triangle, and each cell's facing walls come after its top, away walls before.
 fn surface_faces(
+    columns: usize,
     valid: &[bool],
     cell_view: Vec2,
     grid: bool,
@@ -1329,9 +1397,10 @@ fn surface_faces(
     if detail < 2 {
         return Vec::new();
     }
-    let floor = detail * BANDS;
-    let mut faces =
-        Vec::with_capacity((detail - 1) * (BANDS - 1) * if floor_above.is_some() { 2 } else { 1 });
+    let floor = detail * columns;
+    let mut faces = Vec::with_capacity(
+        (detail - 1) * (columns - 1) * if floor_above.is_some() { 2 } else { 1 },
+    );
     let order = |row: usize, band: usize, phase| {
         [
             if cell_view.y >= 0.0 {
@@ -1342,7 +1411,7 @@ fn surface_faces(
             if cell_view.x >= 0.0 {
                 band
             } else {
-                BANDS - 2 - band
+                columns - 2 - band
             },
             phase,
         ]
@@ -1359,11 +1428,14 @@ fn surface_faces(
         if !valid[row] || !valid[row + 1] {
             continue;
         }
-        for band in 0..BANDS - 1 {
-            let a = row * BANDS + band;
+        for band in 0..columns - 1 {
+            let a = row * columns + band;
             faces.push(SurfaceFace {
-                indices: [a, a + 1, a + BANDS + 1, a + BANDS],
-                grid_edges: [grid && row % 3 == 0, grid && band % 4 == 0],
+                indices: [a, a + 1, a + columns + 1, a + columns],
+                grid_edges: [
+                    grid && row % 3 == 0,
+                    grid && band % (if columns > BANDS { 8 } else { 4 }) == 0,
+                ],
                 reverse_triangles: cell_view.x + cell_view.y > 0.0,
                 order: order(row, band, 1),
             });
@@ -1375,8 +1447,8 @@ fn surface_faces(
                     indices: [
                         floor + a,
                         floor + a + 1,
-                        floor + a + BANDS + 1,
-                        floor + a + BANDS,
+                        floor + a + columns + 1,
+                        floor + a + columns,
                     ],
                     grid_edges: [false; 2],
                     reverse_triangles: false,
@@ -1393,7 +1465,7 @@ fn surface_faces(
                 );
             }
             if walls && (row + 2 == detail || !valid[row + 2]) {
-                let b = a + BANDS;
+                let b = a + columns;
                 wall(
                     &mut faces,
                     [b, b + 1, floor + b + 1, floor + b],
@@ -1404,20 +1476,20 @@ fn surface_faces(
             }
         }
         if walls {
-            let a = row * BANDS;
+            let a = row * columns;
             wall(
                 &mut faces,
-                [a, a + BANDS, floor + a + BANDS, floor + a],
+                [a, a + columns, floor + a + columns, floor + a],
                 row,
                 0,
                 cell_view.x < 0.0,
             );
-            let b = a + BANDS - 1;
+            let b = a + columns - 1;
             wall(
                 &mut faces,
-                [b, b + BANDS, floor + b + BANDS, floor + b],
+                [b, b + columns, floor + b + columns, floor + b],
                 row,
-                BANDS - 2,
+                columns - 2,
                 cell_view.x >= 0.0,
             );
         }
@@ -1547,6 +1619,34 @@ module_palette!(Waterfall, palette);
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn smooth_surface_interpolates_real_rows_and_never_bridges_a_dropout() {
+        let now = Instant::now();
+        let mut waterfall = Waterfall::default();
+        assert!(waterfall.smooth_surface && waterfall.detail == 128 && !waterfall.grid);
+        for (i, (age, db)) in [(400, -80.), (40, -60.), (0, -20.)].into_iter().enumerate() {
+            waterfall
+                .history
+                .rows
+                .push_back(super::super::frequency::HistoryRow {
+                    time: now - Duration::from_millis(age),
+                    sequence: i as u64 + 1,
+                    levels: [db; BANDS],
+                    magnitudes: vec![].into(),
+                });
+        }
+        assert!((waterfall.smooth_row(now, 0.02).unwrap()[0] + 40.).abs() < 0.001);
+        assert!(waterfall.smooth_row(now, 0.2).is_none());
+        let mut saved = serde_json::to_value(waterfall.settings_snapshot()).unwrap();
+        saved.as_object_mut().unwrap().remove("smooth_surface");
+        saved["detail"] = 72.into();
+        waterfall.apply_settings(&serde_json::from_value(saved).unwrap());
+        assert!(!waterfall.smooth_surface && waterfall.detail == 72);
+        waterfall.reset_settings();
+        assert!(waterfall.smooth_surface && waterfall.detail == DEFAULT_SLICES);
+        assert_eq!(waterfall.history_len(), 3);
+    }
 
     #[test]
     fn image_material_maps_the_surface_without_changing_audio_history_or_geometry() {
@@ -2165,8 +2265,14 @@ mod tests {
                     );
                     for walls in [false, true] {
                         for floor_above in [None, Some(above)] {
-                            let faces =
-                                surface_faces(&vec![true; detail], view, false, walls, floor_above);
+                            let faces = surface_faces(
+                                BANDS,
+                                &vec![true; detail],
+                                view,
+                                false,
+                                walls,
+                                floor_above,
+                            );
                             assert_eq!(
                                 depth_order_errors(&faces, &vertices),
                                 0,
@@ -2207,7 +2313,14 @@ mod tests {
         let valid = [true, true, false, true, true];
         let floor_offset = valid.len() * BANDS;
         for above in [false, true] {
-            let faces = surface_faces(&valid, Vec2::new(1.0, -1.0), false, false, Some(above));
+            let faces = surface_faces(
+                BANDS,
+                &valid,
+                Vec2::new(1.0, -1.0),
+                false,
+                false,
+                Some(above),
+            );
             let bottoms: Vec<_> = faces
                 .iter()
                 .filter(|f| f.indices.iter().all(|i| *i >= floor_offset))
@@ -2269,7 +2382,7 @@ mod tests {
     fn surface_order_retains_gaps_and_attaches_grid_edges_to_their_triangles() {
         let valid = [true, true, false, true, true];
         for view in [Vec2::new(1.0, 1.0), Vec2::new(-1.0, -1.0)] {
-            let faces = surface_faces(&valid, view, true, false, None);
+            let faces = surface_faces(BANDS, &valid, view, true, false, None);
             assert_eq!(faces.len(), 2 * (BANDS - 1));
             for face in faces {
                 for (triangle, edge) in face.triangles() {
@@ -2300,6 +2413,7 @@ mod tests {
     fn populated_waterfall(now: Instant) -> Waterfall {
         let mut waterfall = Waterfall {
             detail: 24,
+            grid: true,
             seconds: 0.1,
             ..Waterfall::default()
         };
@@ -3469,6 +3583,7 @@ mod tests {
 
         let mut waterfall = Waterfall {
             detail: 128,
+            grid: true,
             palette: Palette::Heatmap,
             show_gizmo: true,
             ..Waterfall::default()
@@ -3603,7 +3718,11 @@ mod tests {
                     .count();
                 assert_eq!(floor_and_axes, if floor_grid { 27 } else { 9 });
                 let mesh = meshes[0];
-                assert!(mesh.vertices.len() > 40_000 && mesh.vertices.len() < 120_000);
+                // Indexed surfaces now reuse vertices across triangles.
+                assert!(mesh.indices.len() > 40_000 && mesh.vertices.len() < 120_000);
+                if mode == RenderMode::Surface {
+                    assert!(mesh.indices.len() > 140_000 && mesh.vertices.len() < 75_000);
+                }
                 assert!(mesh.is_valid());
                 assert!(
                     mesh.vertices

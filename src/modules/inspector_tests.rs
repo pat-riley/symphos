@@ -314,7 +314,7 @@ fn every_axis_navigator_defaults_off_and_explicit_saved_choices_survive_restore(
             "{kind:?} reset also disables the navigator"
         );
     }
-    assert_eq!(camera_count, 15);
+    assert_eq!(camera_count, 17);
 }
 
 #[test]

@@ -19,6 +19,7 @@ module_palette!(Filament, settings.palette);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum Form {
+    Silk,
     Loops,
     Spindles,
     Folds,
@@ -27,7 +28,8 @@ enum Form {
     Orbital,
 }
 impl Form {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 7] = [
+        Self::Silk,
         Self::Loops,
         Self::Spindles,
         Self::Folds,
@@ -40,6 +42,7 @@ impl Form {
     }
     fn label(self) -> &'static str {
         match self {
+            Self::Silk => "Silk currents",
             Self::Loops => "Sculpted loops",
             Self::Spindles => "Spindles",
             Self::Folds => "Folded ribbons",
@@ -100,6 +103,7 @@ pub(crate) struct Settings {
     circulation: f32,
     spiral_turns: f32,
     central_pull: f32,
+    #[serde(default = "legacy_response")]
     audio_response: AudioResponse,
     spectrum_mapping: SpectrumMapping,
     spectrum_reach: f32,
@@ -113,6 +117,7 @@ pub(crate) struct Settings {
     dash_count: usize,
     line_width: f32,
     fine_strands: bool,
+    beads: bool,
     dense_weave: bool,
     highlights: f32,
     opacity: f32,
@@ -130,11 +135,14 @@ pub(crate) struct Settings {
     camera_motion: super::camera_motion::Settings,
     show_gizmo: bool,
 }
+fn legacy_response() -> AudioResponse {
+    AudioResponse::Sculptural
+}
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            form: Form::Loops,
-            shells: 3,
+            form: Form::Silk,
+            shells: 2,
             strands: 44,
             detail: 128,
             spread: 0.55,
@@ -143,38 +151,39 @@ impl Default for Settings {
             fold: 0.32,
             twist: 1.2,
             taper: 0.75,
-            drift: 0.12,
+            drift: 0.38,
             circulation: 0.45,
             spiral_turns: 2.5,
             central_pull: 0.6,
-            audio_response: AudioResponse::Sculptural,
+            audio_response: AudioResponse::Blend,
             spectrum_mapping: SpectrumMapping::Strands,
-            spectrum_reach: 0.85,
+            spectrum_reach: 0.32,
             spectrum_visibility: 0.7,
-            attack_ms: 25.0,
-            audio_bend: 0.32,
+            attack_ms: 12.0,
+            audio_bend: 0.5,
             audio_expand: 0.18,
-            response_ms: 140.0,
+            response_ms: 85.0,
             frequency: FrequencySettings {
                 floor: -72.0,
                 frequency_smoothing: 2,
                 ..Default::default()
             },
-            breaks: 0.18,
+            breaks: 0.0,
             dash_count: 7,
             line_width: 1.25,
             fine_strands: false,
+            beads: true,
             dense_weave: false,
-            highlights: 0.5,
+            highlights: 0.68,
             opacity: 0.9,
             brightness: 1.15,
             color_shift: 0.0,
-            color_spread: 0.65,
-            palette: Palette::Kiln,
+            color_spread: 1.0,
+            palette: Palette::Porcelain,
             yaw: -0.45,
             elevation: 0.45,
             roll: -0.3,
-            zoom: 1.0,
+            zoom: 1.14,
             pan: Vec2::ZERO,
             auto_orbit: false,
             orbit_speed: 8.0,
@@ -628,6 +637,9 @@ impl Filament {
         });
         settings_panel(ui, "Appearance", |ui| {
             settings_group(ui, "Threads", |ui| {
+                if s.form == Form::Silk {
+                    ui.checkbox(&mut s.beads,"Glass beads").help_text("Small polished beads travel along the accent threads. Their size follows the corresponding frequency band.");
+                }
                 ui.checkbox(&mut s.fine_strands, "Fine strands")
                     .help_text("Draw threads and their highlights at 45% width for a finer ink-like finish. Preserves your thread width setting.");
                 ui.checkbox(&mut s.dense_weave, "Dense weave")

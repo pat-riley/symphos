@@ -156,7 +156,7 @@ impl Default for Settings {
             frequency: super::super::frequency::FrequencySettings {
                 floor: -72.0,
                 ceiling: -6.0,
-                smoothing: 0.45,
+                smoothing: 0.28,
                 frequency_smoothing: 1,
                 ..Default::default()
             },
@@ -201,8 +201,8 @@ impl Default for Settings {
             motion_speed: 1.0,
             audio_scatter: 1.5,
             threshold: 0.18,
-            attack_ms: 25.0,
-            release_ms: 260.0,
+            attack_ms: 10.0,
+            release_ms: 164.0,
             ripple: 0.15,
             ripple_scale: 3.0,
             ripple_speed: 1.0,
@@ -214,7 +214,7 @@ impl Default for Settings {
             yaw: -0.55,
             elevation: 0.48,
             roll: -0.12,
-            zoom: 1.3,
+            zoom: 1.03,
             pan_x: 0.0,
             pan_y: 0.0,
             camera_distance: 8.5,
@@ -264,7 +264,7 @@ numeric!(Settings {
     yaw:-0.55,-std::f32::consts::PI,std::f32::consts::PI,"Camera","Yaw","Horizontal camera angle. Drag the canvas for unrestricted trackball rotation, including roll.";
     elevation:0.48,-std::f32::consts::PI,std::f32::consts::PI,"Camera","Elevation","Vertical camera angle. You can rotate above, below, or completely around the particle layers.";
     roll:-0.12,-std::f32::consts::PI,std::f32::consts::PI,"Camera","Roll","Rotate around the viewing axis independently of the particle geometry.";
-    zoom:1.3,0.25,4.0,"Camera","Zoom","Magnification. Scroll over the view to zoom without changing its focus distance.";
+    zoom:1.03,0.25,4.0,"Camera","Zoom","Magnification. Scroll over the view to zoom without changing its focus distance.";
     pan_x:0.0,-2.0,2.0,"Camera","Pan X","Horizontal camera framing. Shift-drag or right-drag over the view to pan.";
     pan_y:0.0,-2.0,2.0,"Camera","Pan Y","Vertical camera framing. Panning does not move the particle layers or affect the audio.";
     camera_distance:8.5,2.0,25.0,"Camera","Camera distance","Distance from the camera to the origin. Move closer for stronger perspective and large foreground particles.";
@@ -341,7 +341,7 @@ impl Default for Bloom {
             strand_width: 0.65,
             cloud_size: 2.3,
             cloud_light: 1.6,
-            idle_light: 0.015,
+            idle_light: 0.07,
             feedback_enabled: true,
             persistence: 0.35,
             expansion: 0.06,
@@ -363,7 +363,7 @@ numeric!(Bloom {
     strand_width:0.65,0.1,3.0,"Sculpture","Strand width","Width of connected filaments relative to particle radius. Thin strands preserve the multicolored frequency bars.";
     cloud_size:2.3,0.2,6.0,"Sculpture","Cloud particle size ×","Size multiplier for the dissolved grains only. Raise this for luminous clusters beneath the fine spectrum filaments.";
     cloud_light:1.6,0.0,4.0,"Sculpture","Cloud brightness ×","Light emitted by dissolved grains relative to the connected strands. Shape and measured frequency levels remain unchanged.";
-    idle_light:0.015,0.0,1.0,"Sculpture","Idle light","Light remaining in silent frequency columns. Zero fades the sculpture away without audio; a small value leaves a faint resting silhouette.";
+    idle_light:0.07,0.0,1.0,"Sculpture","Idle light","Light remaining in silent frequency columns. Zero fades the sculpture away without audio; a small value leaves a faint resting silhouette.";
     persistence:0.35,0.03,3.0,"Feedback","Echo lifetime s","Time for old rendered light to fade to about 37 percent. This is real image feedback, measured in seconds independently of display FPS. Disable feedback for the clean live sculpture.";
     expansion:0.06,-0.5,0.5,"Feedback","Echo expansion","Scale old light away from the center per second. Negative values pull echoes inward. Small values create delicate receding copies.";
     rotation:0.025,-0.8,0.8,"Feedback","Echo rotation","Rotate the previous image in radians per second. This affects lingering light rather than the 3D camera or current spectrum.";
@@ -385,13 +385,13 @@ impl Settings {
             }),
             width: 5.0,
             depth: 2.8,
-            height: 4.5,
+            height: 3.6,
             spacing: 0.2,
             size: 1.15,
             size_variation: 0.4,
             density: 1.0,
             opacity: 0.7,
-            brightness: 1.1,
+            brightness: 1.85,
             color_a: [72, 175, 255],
             color_b: [255, 124, 156],
             color_c: [244, 243, 213],
@@ -405,7 +405,8 @@ impl Settings {
             yaw: -0.5,
             elevation: 0.25,
             roll: 0.0,
-            zoom: 1.1,
+            zoom: 0.88,
+            pan_y: 0.14,
             ..Self::default()
         }
     }

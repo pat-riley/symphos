@@ -34,8 +34,12 @@ pub(super) struct Draw<'a> {
     pub live: bool,
 }
 
-pub(crate) const FACTORIES: &[&Registration] =
-    &[&super::dream::UNDERTOW, &super::filament::REGISTRATION];
+pub(crate) const FACTORIES: &[&Registration] = &[
+    &super::dream::UNDERTOW,
+    &super::dream::TUNNEL,
+    &super::dream::HOLOGRAM,
+    &super::filament::REGISTRATION,
+];
 
 enum State {
     Dormant(Box<ModuleSettings>),

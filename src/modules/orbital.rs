@@ -55,7 +55,7 @@ macro_rules! parameters {
             pub auto_orbit:bool,
         }
         impl Default for OrbitalSettings {
-            fn default()->Self { Self {camera_motion:super::camera_motion::Settings::y_up_default(),$($field:$default,)*color_alpha:[255;2],orb_color_alpha:[255;7],quality:1,attractors:4,orb_arrangement:0,particle_motion:1,field_mode:Some(2),particle_shape:0,palette:Some(crate::colors::Palette::Spectrum),color_palette:0,color_mode:0,color_start:[20,220,255],color_end:[255,40,150],orb_style:0,orb_color_mode:0,orb_palette:2,orb_color_start:[20,220,255],orb_color_end:[255,40,150],orb_colors:[[40,200,255],[255,70,140],[255,190,40],[120,255,90],[150,90,255]],orb_field_enabled:true,orb_solid:true,show_paths:false,show_grid:false,show_axes:false,show_gizmo:false,grid_plane:0,projection:0,auto_orbit:false} }
+            fn default()->Self { Self {camera_motion:super::camera_motion::Settings::y_up_default(),$($field:$default,)*color_alpha:[255;2],orb_color_alpha:[255;7],quality:1,attractors:4,orb_arrangement:0,particle_motion:1,field_mode:Some(2),particle_shape:0,palette:Some(crate::colors::Palette::Spectrum),color_palette:0,color_mode:1,color_start:[20,220,255],color_end:[255,40,150],orb_style:0,orb_color_mode:3,orb_palette:2,orb_color_start:[20,220,255],orb_color_end:[255,40,150],orb_colors:[[255,60,40],[255,163,55],[255,74,141],[151,126,255],[255,217,152]],orb_field_enabled:true,orb_solid:true,show_paths:false,show_grid:false,show_axes:false,show_gizmo:false,grid_plane:0,projection:0,auto_orbit:false} }
         }
         impl OrbitalSettings {
             fn sanitize(&mut self) {
@@ -92,7 +92,7 @@ parameters! {
     orb_gravity: 14.0, 0.0, 60.0, "Cluster physics", "Center spring", "Elastic attraction toward the center in Gravity cluster mode. Higher values pull the balls into a tighter knot; zero lets them drift.";
     orb_damping: 1.2, 0.0, 6.0, "Cluster physics", "Orb damping", "Dissipate orb momentum. Low damping gives longer elastic rebounds; high damping settles the cluster faster. Particle drag is independent.";
     orb_restitution: 0.78, 0.0, 1.0, "Cluster physics", "Orb bounce", "Elasticity of collisions between balls. Zero absorbs the collision; one preserves the relative impact speed. Audio expansion changes the collision radius as well as the visible sphere.";
-    orb_audio_kick: 1.4, 0.0, 4.0, "Cluster physics", "Audio impulse", "Kick the balls outward on rising energy in their bass-to-treble territories. Center spring draws them back. Zero retains size-driven collisions without an extra impulse.";
+    orb_audio_kick: 2.2, 0.0, 4.0, "Cluster physics", "Audio impulse", "Kick the balls outward on rising energy in their bass-to-treble territories. Center spring draws them back. Zero retains size-driven collisions without an extra impulse.";
     particle_ejection: 4.0, 0.0, 12.0, "Cluster physics", "Particle release", "In Orbital flow, launch particles from moving orb surfaces and push nearby trails outward with audio and collision surges. Center gravity instead returns particles inward and uses field bounce and expansion boost for outward kicks.";
     cohesion: 0.35, 0.0, 4.0, "Flocking", "Cohesion", "Pull nearby particles toward one another, gathering them into groups. Higher values make tighter schools; lower values let streams spread out.";
     alignment: 0.65, 0.0, 4.0, "Flocking", "Alignment", "Encourage nearby particles to travel in the same direction. Higher values create organized currents; lower values let individual directions differ.";
@@ -131,10 +131,10 @@ parameters! {
     orb_pulse_rate: 0.5, 0.0, 4.0, "Orb pulse", "Pulse rate Hz", "Cycles per second for orb size pulsing. Each orb has an offset phase.";
     orb_audio_size: 1.2, 0.0, 2.0, "Audio orb size", "Audio size", "Expand the orb radius with audio. Gravity cluster gives each ball its own bass-to-treble territory; Geometric orbit uses smoothed overall level. Collision and particle-field radii follow the visible expansion.";
     orb_opacity: 1.0, 0.0, 1.0, "Orb appearance", "Orb opacity", "Scale the orb's additive light contribution. Zero hides it without disabling attraction. These are luminous surfaces, not opaque occluding meshes.";
-    orb_ambient: 0.5, 0.0, 2.0, "Orb lighting", "Ambient light", "Base surface illumination for shaded, wireframe, bands and plasma styles.";
-    orb_specular: 0.0, 0.0, 4.0, "Orb lighting", "Highlight strength", "Add a directional specular highlight to shaded and patterned surfaces.";
-    orb_roughness: 0.4, 0.05, 1.0, "Orb lighting", "Roughness", "Low values make tight highlights; high values make broad highlights. Requires nonzero Highlight strength.";
-    orb_rim: 3.0, 0.0, 6.0, "Orb lighting", "Rim light", "Light around the edges of shaded and patterned spheres.";
+    orb_ambient: 0.25, 0.0, 2.0, "Orb lighting", "Ambient light", "Base surface illumination for shaded, wireframe, bands and plasma styles.";
+    orb_specular: 1.75, 0.0, 4.0, "Orb lighting", "Highlight strength", "Add a directional specular highlight to shaded and patterned surfaces.";
+    orb_roughness: 0.25, 0.05, 1.0, "Orb lighting", "Roughness", "Low values make tight highlights; high values make broad highlights. Requires nonzero Highlight strength.";
+    orb_rim: 2.1, 0.0, 6.0, "Orb lighting", "Rim light", "Light around the edges of shaded and patterned spheres.";
     orb_rim_power: 3.0, 0.5, 12.0, "Orb lighting", "Rim focus", "Higher values concentrate rim light nearer the edge.";
     orb_light_azimuth: -26.565, -180.0, 180.0, "Orb lighting", "Light azimuth °", "Horizontal direction of the orb's light in camera space.";
     orb_light_elevation: 28.22, -89.0, 89.0, "Orb lighting", "Light elevation °", "Vertical direction of the orb's light in camera space.";
@@ -151,9 +151,9 @@ parameters! {
     bloom: 0.7, 0.0, 3.0, "Scene rendering", "Bloom", "Quarter-resolution separable HDR glow around bright particles and orbs.";
     exposure: 1.0, 0.1, 3.0, "Scene rendering", "Exposure", "Tone-mapping exposure. Reduce it to retain detail in dense clouds.";
     trails: 0.09, 0.0, 0.8, "Paths and trails", "Trail half-life s", "Screen-space feedback half-life in seconds. Zero clears every frame; long trails accumulate light.";
-    audio_force: 0.65, 0.0, 2.0, "Audio movement and light", "Audio force", "Built-in main-audio RMS response adds force and repulsion. Set to zero for exclusively manual or macro-driven motion.";
+    audio_force: 0.97, 0.0, 2.0, "Audio movement and light", "Audio force", "Built-in main-audio RMS response adds force and repulsion. Set to zero for exclusively manual or macro-driven motion.";
     audio_light: 0.7, 0.0, 2.0, "Audio movement and light", "Audio light", "Built-in main-audio response brightens particles and orbs. Signals can also drive any exposed continuous parameter through scene macros.";
-    response_ms: 120.0, 0.0, 1000.0, "Audio smoothing", "Response ms", "Smooth main-audio energy; disconnected input fades to zero. Flocking continues without audio.";
+    response_ms: 54.0, 0.0, 1000.0, "Audio smoothing", "Response ms", "Smooth main-audio energy; disconnected input fades to zero. Flocking continues without audio.";
     neighbor_radius: 1.75, 0.5, 1.75, "Flocking", "Neighborhood reach", "How far a particle looks for flockmates, in spatial-grid cells. Small values form independent local streams; large values coordinate more of the flock. This is an approximate neighborhood, not an exact pairwise search.";
     rear_awareness: 1.0, 0.0, 1.0, "Flocking", "Rear awareness", "How much a particle responds to neighbors behind it. One sees in every direction; zero mostly follows what is ahead, like a school of fish.";
     separation_radius: 0.6, 0.1, 2.0, "Flocking", "Personal space", "The distance over which nearby groups push each other apart. Increase it for a looser flock, or reduce it for tightly packed streams. Separation controls how strongly they push.";
@@ -180,7 +180,7 @@ parameters! {
     orb_ray_density: 48.0, 8.0, 128.0, "Corona and rays", "Ray density", "Number of fine radial strands around each orb. Higher values make a delicate corona; lower values produce broader spokes. Fractional values blend neighboring densities smoothly.";
     orb_corona_spin: 8.0, -90.0, 90.0, "Corona and rays", "Corona drift °/s", "Slowly rotate the irregular ray pattern. Each orb has its own phase. Zero freezes the pattern; negative reverses the drift. This does not rotate the camera or change particle forces.";
     orb_burst: 0.65, 0.0, 4.0, "Transient flares", "Burst strength", "Brighten the rim, halo and rays on sharp increases in main-audio energy. This is transient detection, not a tempo clock. Zero disables automatic bursts; use Burst drive for your own signal mapping.";
-    orb_burst_decay: 350.0, 40.0, 2000.0, "Transient flares", "Burst release ms", "How quickly a burst fades after an audio attack. Short releases feel percussive; long releases give slow breathing flares. Does not change the main audio smoothing control.";
+    orb_burst_decay: 220.0, 40.0, 2000.0, "Transient flares", "Burst release ms", "How quickly a burst fades after an audio attack. Short releases feel percussive; long releases give slow breathing flares. Does not change the main audio smoothing control.";
     orb_burst_sensitivity: 1.5, 0.25, 4.0, "Transient flares", "Burst sensitivity", "How readily sharp increases in audio energy trigger a flare. Increase for quieter attacks; reduce if the corona flickers too frequently. Sustained steady sound should settle rather than repeatedly fire.";
     orb_burst_size: 0.2, 0.0, 1.0, "Transient flares", "Burst expansion", "Expand orbs during a burst, as a fraction of their resting radius. Zero changes light only. The optional surface field follows the changing radius so the swarm moves around the expanded orb.";
     orb_burst_drive: 0.0, 0.0, 1.0, "Transient flares", "Burst drive", "Manual flare envelope. Map a kick, MIDI pad, LFO or other Signal here to control the flash directly. This combines with automatic bursts and works even when no main audio is connected.";

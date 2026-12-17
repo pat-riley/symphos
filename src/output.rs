@@ -1,4 +1,4 @@
-//! Clean audience output. One bounded GPU target, shared with the editor preview.
+//! Audience output and editor monitors share one scene render.
 //! No CPU readback, copied simulation, encoder, or persistent window-on-start state.
 use crate::{analysis::AnalysisFrame, modules::ModulePane, theme::AppTheme};
 use eframe::egui_wgpu;
@@ -11,6 +11,11 @@ const SIZES: [[u32; 2]; 4] = [[1280, 720], [1920, 1080], [2560, 1440], [3840, 21
 #[derive(Default)]
 pub struct Window {
     pub settings_open: bool,
+    pub follow: bool,
+    pub fade_seconds: f32,
+    pub previewing: bool,
+    pub preview_size: [u32; 2],
+    format: Option<([u32; 2], u32)>,
     open: bool,
     target: Option<String>,
     state: Option<egui_wgpu::RenderState>,
@@ -27,14 +32,18 @@ impl Window {
     pub fn new(state: Option<egui_wgpu::RenderState>) -> Self {
         Self {
             state,
+            follow: true,
             resolution: 1,
             fps_index: 1,
             ..Default::default()
         }
     }
+    pub fn canvas(&self) -> [u32; 2] {
+        SIZES[self.resolution]
+    }
     pub fn target_fps(&self) -> u32 {
         if self.open {
-            [30, 60][self.fps_index]
+            [30, 60, 120][self.fps_index]
         } else {
             0
         }
@@ -53,7 +62,9 @@ impl Window {
         if self.open {
             self.close();
         } else {
-            self.target = Some(pane.instance_id().to_owned());
+            if !self.previewing || self.target.is_none() {
+                self.target = Some(pane.instance_id().to_owned());
+            }
             self.open = self.state.is_some();
             if !self.open {
                 self.notice = Some("GPU output is unavailable.".into());
@@ -61,18 +72,104 @@ impl Window {
             }
         }
     }
+    pub fn select_default(&mut self, selected: Option<&ModulePane>) {
+        if self.target.is_none() {
+            self.target = selected.map(|p| p.instance_id().into());
+        }
+    }
+    pub fn transition(&mut self) {
+        if !self.follow {
+            self.close();
+            self.target = None;
+            return;
+        }
+        self.target = None;
+        self.next = None;
+        if let Some(render) = &mut self.render {
+            render.transition(self.fade_seconds);
+        }
+    }
+    pub fn routing(
+        &mut self,
+        ui: &mut egui::Ui,
+        panes: &[ModulePane],
+        ids: &[usize],
+        selected: usize,
+        locked: bool,
+    ) {
+        let before = (self.follow, self.target.clone());
+        ui.add_enabled_ui(!locked, |ui| {
+            ui.checkbox(&mut self.follow, "Follow active scene").on_hover_text(
+                "Use each scene’s Layers mix or featured visualizer. Turn off to pin a single pane until you leave this scene.",
+            );
+            let width = (ui.available_width() - 98.).clamp(92., 220.);
+            egui::Grid::new("output-routes")
+                .num_columns(2)
+                .min_col_width(66.)
+                .spacing([12.,5.])
+                .show(ui, |ui| {
+                    if self.follow {
+                        let label = |seconds:f32| if seconds==0. { "Cut".into() } else { format!("Fade · {seconds} s") };
+                        ui.label("Transition");
+                        crate::dropdown::ComboBox::from_id_salt("scene-transition")
+                            .selected_text(label(self.fade_seconds))
+                            .width(width)
+                            .show_ui(ui, |ui| {
+                                for t in [0.,0.25,0.5,1.,2.] {
+                                    ui.selectable_value(&mut self.fade_seconds,t,label(t));
+                                }
+                            });
+                    } else {
+                        self.select_default(ids.contains(&selected).then(|| &panes[selected]));
+                        let label = |i:usize|format!("{} · {}",i+1,panes[i].kind.label());
+                        let current = self.current_source(panes,ids).map(label)
+                            .unwrap_or_else(||"Choose source".to_owned());
+                        ui.label("Source");
+                        crate::dropdown::ComboBox::from_id_salt("output-source")
+                            .selected_text(current)
+                            .width(width)
+                            .show_ui(ui, |ui| {
+                                for &i in ids {
+                                    ui.selectable_value(&mut self.target, Some(panes[i].instance_id().to_owned()),label(i));
+                                }
+                            });
+                    }
+                    ui.end_row();
+                });
+            if !self.follow {
+                ui.weak("Leaving this scene ends pinned output and recording.");
+            }
+        });
+        if before != (self.follow, self.target.clone()) {
+            self.next = None;
+        }
+    }
+    pub fn current_source(&self, panes: &[ModulePane], ids: &[usize]) -> Option<usize> {
+        ids.iter()
+            .copied()
+            .find(|i| Some(panes[*i].instance_id()) == self.target.as_deref())
+    }
     pub fn source_index(&mut self, panes: &[ModulePane], ids: &[usize]) -> Option<usize> {
-        if !self.open {
+        if !self.open && !self.previewing {
             self.render = None;
+            if self.follow {
+                self.target = None;
+            }
             self.image = None;
             return None;
         }
-        let index = ids
-            .iter()
-            .copied()
-            .find(|i| Some(panes[*i].instance_id()) == self.target.as_deref());
-        if index.is_none() {
+        let index = self.current_source(panes, ids);
+        if self.follow {
+            let selected = crate::layers::source(panes, ids, index.unwrap_or(usize::MAX));
+            if selected != index {
+                self.target = selected.map(|i| panes[i].instance_id().to_string());
+                self.next = None;
+            }
+            return selected;
+        }
+        if index.is_none() && self.target.is_some() {
             self.close();
+            self.target = None;
             self.notice = Some("Output closed because its source is no longer in this scene. Choose a source to reopen it.".into());
             self.settings_open = true;
         }
@@ -80,7 +177,7 @@ impl Window {
     }
     pub fn render(
         &mut self,
-        pane: &mut ModulePane,
+        scene: &mut crate::recording::render::Scene<'_>,
         frame: &AnalysisFrame,
         theme: &AppTheme,
         live: bool,
@@ -93,8 +190,18 @@ impl Window {
             return;
         }
         let now = Instant::now();
-        let fps = [30, 60][self.fps_index];
-        let size = SIZES[self.resolution];
+        let (size, fps) = if self.open && !self.previewing {
+            (SIZES[self.resolution], [30, 60, 120][self.fps_index])
+        } else {
+            (
+                self.preview_size,
+                if self.open { self.target_fps() } else { 60 },
+            )
+        };
+        if self.format != Some((size, fps)) {
+            self.render = None;
+            self.format = Some((size, fps));
+        }
         if self.render.is_none() {
             let Some(state) = self.state.clone() else {
                 return;
@@ -106,7 +213,7 @@ impl Window {
         if self.next.is_none_or(|next| now >= next) {
             let renderer = self.render.as_mut().unwrap();
             renderer.draw_preview(
-                pane,
+                scene,
                 frame,
                 theme,
                 live,
@@ -121,19 +228,15 @@ impl Window {
         self.image = self.render.as_ref().map(|r| (r.id, size));
     }
     pub fn preview(&mut self, ui: &mut egui::Ui, rect: Rect, target: &str) -> bool {
-        if !self.open || self.target.as_deref() != Some(target) {
-            return false;
+        self.render
+            .as_mut()
+            .is_some_and(|renderer| renderer.preview_pane(ui, rect, target))
+    }
+    pub fn monitor(&self, ui: &mut egui::Ui, rect: Rect) {
+        ui.painter().rect_filled(rect, 3., Color32::BLACK);
+        if let Some((id, size)) = self.image {
+            paint(ui, id, fit(rect, size));
         }
-        let Some((id, size)) = self.image else {
-            return false;
-        };
-        let dest = fit(rect, size);
-        if let Some(renderer) = &mut self.render {
-            renderer.preview_input(ui, dest);
-        }
-        ui.painter().rect_filled(rect, 0.0, Color32::BLACK);
-        paint(ui, id, dest);
-        true
     }
     pub fn show(&mut self, ctx: &egui::Context) {
         if !self.open {
@@ -179,6 +282,7 @@ impl Window {
         panes: &[ModulePane],
         ids: &[usize],
         selected: usize,
+        locked: bool,
     ) {
         if !self.settings_open {
             return;
@@ -190,29 +294,20 @@ impl Window {
         egui::Window::new("Output").open(&mut open).default_width(350.0).resizable(false).show(ctx, |ui| {
             ui.label("A clean window for your display, projector or screen capture.");
             ui.add_space(8.0);
-            let before = (self.target.clone(),self.resolution,self.fps_index);
-            egui::Grid::new("output-configuration").num_columns(2).spacing([16.0,8.0]).show(ui, |ui| {
-                ui.label("Source");
-                let label = ids.iter().find(|i| Some(panes[**i].instance_id()) == self.target.as_deref())
-                    .map_or("Choose source".to_owned(), |i| format!("{} · {}",i+1,panes[*i].kind.label()));
-                crate::dropdown::ComboBox::from_id_salt("output-source").selected_text(label).width(210.0).show_ui(ui, |ui| {
-                    for i in ids {
-                        ui.selectable_value(&mut self.target,Some(panes[*i].instance_id().to_owned()),format!("{} · {}",i+1,panes[*i].kind.label()));
-                    }
-                });
-                ui.end_row();
+            self.routing(ui,panes,ids,selected,locked);
+            egui::Grid::new("output-configuration").num_columns(2).min_col_width(66.).spacing([12.0,5.0]).show(ui, |ui| {
                 ui.label("Canvas");
-                crate::dropdown::ComboBox::from_id_salt("output-size").selected_text(format!("{} × {}",SIZES[self.resolution][0],SIZES[self.resolution][1])).width(210.0).show_ui(ui, |ui| {
+                crate::dropdown::ComboBox::from_id_salt("output-size").selected_text(format!("{} × {}",SIZES[self.resolution][0],SIZES[self.resolution][1])).width(220.0).show_ui(ui, |ui| {
                     for (i,size) in SIZES.iter().enumerate() { ui.selectable_value(&mut self.resolution,i,format!("{} × {}",size[0],size[1])); }
                 });
                 ui.end_row();
                 ui.label("Frame rate");
-                crate::dropdown::ComboBox::from_id_salt("output-fps").selected_text(format!("{} FPS",[30,60][self.fps_index])).width(210.0).show_ui(ui, |ui| {
-                    for (i,fps) in [30,60].iter().enumerate() { ui.selectable_value(&mut self.fps_index,i,format!("{fps} FPS")); }
+                crate::dropdown::ComboBox::from_id_salt("output-fps").selected_text(format!("{} FPS",[30,60,120][self.fps_index])).width(220.0).show_ui(ui, |ui| {
+                    for (i,fps) in [30,60,120].iter().enumerate() { ui.selectable_value(&mut self.fps_index,i,format!("{fps} FPS")); }
                 });
                 ui.end_row();
             });
-            if before != (self.target.clone(),self.resolution,self.fps_index) { self.render = None; self.image = None; }
+
             ui.add_space(10.0);
             ui.horizontal(|ui| {
                 if ui.add_enabled(self.state.is_some() && !ids.is_empty(),egui::Button::new(if self.open {"Close output"} else {"Open output"})).clicked() {
@@ -224,21 +319,21 @@ impl Window {
                 }
             });
             ui.add_space(6.0);
-            ui.small("Move output to your display. F enters fullscreen; Esc returns to a window. The source stays pinned while you edit.");
+            ui.small("Move output to your display. F enters fullscreen. Esc returns to a window. Output and Export share the same source.");
             if self.open { ui.small("Recording this source uses the recording canvas and frame rate."); }
             if let Some(notice) = &self.notice { ui.label(notice); }
         });
         self.settings_open = open;
     }
 }
-fn fit(rect: Rect, size: [u32; 2]) -> Rect {
+pub fn fit(rect: Rect, size: [u32; 2]) -> Rect {
     let scale = (rect.width() / size[0] as f32).min(rect.height() / size[1] as f32);
     Rect::from_center_size(
         rect.center(),
         Vec2::new(size[0] as f32 * scale, size[1] as f32 * scale),
     )
 }
-fn paint(ui: &egui::Ui, id: egui::TextureId, dest: Rect) {
+pub fn paint(ui: &egui::Ui, id: egui::TextureId, dest: Rect) {
     ui.painter().image(
         id,
         dest,
@@ -268,6 +363,26 @@ mod tests {
         assert!(output.notice.is_some());
     }
 
+    #[test]
+    fn follow_survives_empty_scenes_and_recalls_the_featured_pane() {
+        let mut panes = vec![
+            ModulePane::new(crate::modules::ModuleKind::Tunnel),
+            ModulePane::new(crate::modules::ModuleKind::Hologram),
+        ];
+        let mut window = Window::new(None);
+        window.open = true;
+        window.select_default(Some(&panes[0]));
+        assert_eq!(window.source_index(&panes, &[0, 1]), Some(0));
+        crate::layers::feature(&mut panes, 1);
+        assert_eq!(window.source_index(&panes, &[0, 1]), Some(1));
+        window.transition();
+        assert_eq!(window.source_index(&panes, &[]), None);
+        assert!(window.is_open());
+        assert_eq!(window.source_index(&panes, &[0, 1]), Some(1));
+        window.follow = false;
+        window.transition();
+        assert!(!window.is_open());
+    }
     #[test]
     fn output_letterboxes_without_cropping_at_window_sizes() {
         for size in [

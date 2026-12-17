@@ -9,6 +9,40 @@ struct Segment {
     depth: f32,
     color: Color32,
     light: f32,
+    bead_radius: f32,
+}
+
+// Offset concentric rings make a lacquered sphere with a crisp reflected softbox.
+fn bead(mesh: &mut egui::Mesh, center: Pos2, radius: f32, tint: Color32, gloss: f32) {
+    let [r, g, b, a] = tint.to_srgba_unmultiplied();
+    let rings = [
+        (0., 1.0, 1.0),
+        (0.19, 1.22, 0.75),
+        (0.28, 1.18, 0.12),
+        (0.57, 0.94, 0.),
+        (0.85, 0.26, 0.),
+        (1., 0.68, 0.12),
+    ];
+    let start = mesh.vertices.len() as u32;
+    const N: u32 = 24;
+    for (i, (size, luma, shine)) in rings.into_iter().enumerate() {
+        let channel = |x: u8| (x as f32 * luma + shine * gloss * 255.).min(255.) as u8;
+        let col = Color32::from_rgba_unmultiplied(channel(r), channel(g), channel(b), a);
+        let offset = Vec2::new(-0.35, -0.48) * (1. - size) * radius;
+        let row = start + i as u32 * N;
+        for j in 0..N {
+            let p = center + offset + Vec2::angled(j as f32 * TAU / N as f32) * radius * size;
+            mesh.colored_vertex(p, col);
+            if i > 0 {
+                let k = row + j;
+                let next = row + (j + 1) % N;
+                mesh.add_triangle(k - N, k, next);
+                if i > 1 {
+                    mesh.add_triangle(k - N, next, next - N);
+                }
+            }
+        }
+    }
 }
 impl Filament {
     pub(super) fn point(&self, shell: usize, t: f32, theta: f32) -> [f32; 3] {
@@ -29,6 +63,44 @@ impl Filament {
         let motion =
             (self.flow_time * std::f64::consts::TAU).rem_euclid(std::f64::consts::TAU) as f32;
         let (radius, z) = match s.form {
+            Form::Silk => {
+                // Twist a pleated cross-section around each flowing spine. The
+                // edges open in counterphase while the middle threads interlace.
+                let u = theta / TAU;
+                let edge = 2. * t - 1.;
+                let offset = shell as f32 - (s.shells - 1) as f32 * 0.5;
+                let phase = offset * 2.5 + self.phase;
+                let reach = if s.audio_response.reaches() {
+                    s.spectrum_reach * strand_level.unwrap_or_else(|| self.spectrum_level(t, theta))
+                } else {
+                    0.
+                };
+                let bend = if s.audio_response == AudioResponse::Spectrum {
+                    0.
+                } else {
+                    s.audio_bend * band
+                };
+                let wave = theta + phase;
+                let envelope = (PI * u).sin().max(0.).powf(s.taper);
+                let twist = s.twist * (theta - PI) + phase + 0.6 * wave.sin() + bend;
+                let ribbon = edge * (0.08 + envelope * (0.68 + 0.25 * (2. * wave).cos() + reach));
+                let pleat = s.fold
+                    * envelope
+                    * (0.35 * (s.lobes as f32 * theta + phase + t * 4.).sin()
+                        + 0.08 * (t * TAU * 6. + wave).cos());
+                let pulse = 1. + s.audio_expand * self.energy;
+                return [
+                    (u - 0.5) * (3.85 + reach) + 0.32 * wave.sin() * envelope,
+                    pulse
+                        * ((0.58 + bend * 0.46) * wave.sin()
+                            + ribbon * twist.cos()
+                            + pleat * twist.sin()
+                            + offset * s.spread),
+                    s.depth
+                        * (wave.cos() + ribbon * twist.sin() - pleat * twist.cos()
+                            + bend * (2. * wave).sin()),
+                ];
+            }
             Form::Loops => (
                 (0.22 + phi.sin().powf(s.taper)) * (1.0 + s.fold * fold),
                 (2.0 * t - 1.0) * s.depth + 0.18 * s.fold * (2.0 * theta + self.phase).sin(),
@@ -118,7 +190,11 @@ impl Filament {
         } else {
             s.detail
         };
-        let samples = detail.min(budget / (s.shells * strands)).max(32);
+        let glass = s.form == Form::Silk && s.beads;
+        let reserve = if glass { s.shells * 3 * 12 } else { 0 };
+        let samples = detail
+            .min((budget - reserve) / (s.shells * strands))
+            .max(32);
         let width_scale = if s.fine_strands { 0.45 } else { 1.0 };
         let width = s.line_width * width_scale;
         let axes =
@@ -133,12 +209,49 @@ impl Filament {
         };
         let mut segments = Vec::with_capacity(s.shells * strands * samples);
         for shell in 0..s.shells {
+            if glass {
+                for (i, t) in [0.05, 0.42, 0.9].into_iter().enumerate() {
+                    let angle = self.phase + (i + shell * 3) as f32 * 2.4;
+                    let theta = PI * (1. + 0.84 * angle.cos());
+                    let (v, p) = project(self.point(shell, t, theta));
+                    let level = self.band(t);
+                    let radius = scale * (0.044 + 0.024 * i as f32) * (1. + level * 0.9);
+                    let color = s.palette.color(
+                        (s.color_shift + 0.17 * s.color_spread).rem_euclid(1.),
+                        theme,
+                    );
+                    segments.push(Segment {
+                        a: p,
+                        b: p,
+                        depth: v[2] + radius / scale,
+                        color,
+                        light: 1.,
+                        bead_radius: radius,
+                    });
+                }
+            }
             for strand in 0..strands {
                 let t = (strand as f32 + 0.5) / strands as f32;
                 let palette_t = (shell as f32 / s.shells as f32 * (1.0 - s.color_spread)
                     + t * s.color_spread
                     + s.color_shift)
                     .rem_euclid(1.0);
+                // Reserve the lower stops for sparse metallic leader threads.
+                let palette_t = if s.form == Form::Silk {
+                    let index = if strand % 13 == 0 {
+                        0.12
+                    } else if strand % 7 == 0 {
+                        0.34
+                    } else {
+                        0.53 + 0.46 * t
+                    };
+                    (s.color_shift
+                        + index * s.color_spread
+                        + (1. - s.color_spread) * (0.45 + 0.45 * shell as f32 / s.shells as f32))
+                        .rem_euclid(1.)
+                } else {
+                    palette_t
+                };
                 let color = s.palette.color(palette_t, theme);
                 let travel = if s.form.spirals() {
                     self.flow_time.rem_euclid(1.0) as f32
@@ -165,12 +278,20 @@ impl Filament {
                         let light = (0.65
                             + 0.35 * delta.normalized().dot(Vec2::new(-0.6, -0.8)).abs())
                         .clamp(0.0, 1.0);
+                        let light = if s.form == Form::Silk {
+                            let luster = (u * TAU * 2. - self.phase + 3. * t + shell as f32).cos();
+                            light * (0.91 + 0.2 * luster)
+                                + s.highlights * luster.max(0.).powi(12) * 0.34
+                        } else {
+                            light
+                        };
                         segments.push(Segment {
                             a: last.1,
                             b: next.1,
                             depth: (last.0[2] + next.0[2]) * 0.5,
                             color,
                             light,
+                            bead_radius: 0.,
                         });
                     }
                     last = next;
@@ -190,7 +311,21 @@ impl Filament {
                     alpha as u8,
                 )
             };
-            let edge = color(0.4 * depth);
+            if segment.bead_radius > 0. {
+                bead(
+                    &mut mesh,
+                    segment.a,
+                    segment.bead_radius,
+                    color(1.),
+                    s.highlights * s.brightness,
+                );
+                continue;
+            }
+            let edge = color(if s.form == Form::Silk {
+                0.65 * depth
+            } else {
+                0.4 * depth
+            });
             mesh_segment(
                 &mut mesh,
                 segment.a,

@@ -225,7 +225,8 @@ impl SceneMacros {
         for look in &mut self.snapshots.looks {
             if let Some(saved) = look {
                 saved.values.retain(|v| v.target.pane != id);
-                if saved.values.is_empty() {
+                saved.layers.retain(|l| l.pane != id);
+                if saved.values.is_empty() && saved.layers.is_empty() {
                     *look = None;
                 }
             }

@@ -16,8 +16,9 @@ itself starts closed.
 | Category | Controls |
 | --- | --- |
 | Display & Layout | Global display target up to 120 FPS, optional macOS keep-awake during playback, performance diagnostics, interface zoom (60–200%), default zoom, application fullscreen, component inspector, Info View, balance pane sizes |
-| Theme & Colors | App skin previews and selection |
+| Theme & Colors | App skin previews, per-sketch colors and starting palette override |
 | Audio | Capture source, connection status, format, signal level, retry capture, platform capture guidance |
+| Controller | Gamepad selection, live diagram and bindings for the selected sketch |
 | MIDI | Hardware/virtual inputs, held-value reset, direct controller mappings for the current scene |
 | Analysis & Meters | FFT size/window/channel, update rate, meter layout/channel, reset peak and clip hold, dropped samples, FFT diagnostics |
 | Help & About | Keyboard shortcuts, issue log, version/build, platform, current theme |

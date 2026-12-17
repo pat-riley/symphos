@@ -210,6 +210,8 @@ impl SymphosApp {
             .collect();
         self.scene_macros.remove_component(&destination_id);
         state.instance_id = destination_id.clone();
+        state.layer = self.panes[id].layer;
+        state.featured = self.panes[id].featured;
         if let Some(macros) = &mut state.macros {
             for slot in macros.banks.iter_mut().flatten() {
                 if let Some(target) = &mut slot.target

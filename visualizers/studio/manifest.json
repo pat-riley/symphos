@@ -19,6 +19,14 @@
       "entrypoint": "Waterfall"
     },
     {
+      "id": "io.symphos.studio.tunnel",
+      "name": "Spectrum Tunnel",
+      "summary": "Fly through the frequency spectrum",
+      "category": "three_dimensional",
+      "settings_version": 1,
+      "entrypoint": "Tunnel"
+    },
+    {
       "id": "io.symphos.studio.sphere",
       "name": "3D Sphere",
       "summary": "Spherical frequency history",
@@ -113,6 +121,14 @@
       "category": "surfaces",
       "settings_version": 1,
       "entrypoint": "Cymatics"
+    },
+    {
+      "id": "io.symphos.studio.hologram",
+      "name": "Holographic Knot",
+      "summary": "Volumetric cymatics and wave sections",
+      "category": "surfaces",
+      "settings_version": 1,
+      "entrypoint": "Hologram"
     },
     {
       "id": "io.symphos.studio.milkdrop",

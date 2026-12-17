@@ -55,6 +55,8 @@ fn thirteen_component_projects_upgrade_without_changing_existing_settings() {
             && s.get("Cathedral").is_none()
             && s.get("Asterion").is_none()
             && s.get("Undertow").is_none()
+            && s.get("Tunnel").is_none()
+            && s.get("Hologram").is_none()
     });
     value["sections"].as_array_mut().unwrap().truncate(13);
     value["macros"]["banks"]

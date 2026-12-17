@@ -18,6 +18,7 @@ unsafe extern "C" {
     fn symphos_record_video(
         handle: *mut c_void,
         bytes: *const u8,
+        stride: usize,
         seconds: f64,
         error: *mut c_char,
         size: usize,
@@ -52,7 +53,7 @@ pub fn choose() -> Option<PathBuf> {
 pub struct Encoder {
     handle: *mut c_void,
     last: f64,
-    frame_bytes: usize,
+    size: [u32; 2],
 }
 fn message(error: &[c_char]) -> String {
     unsafe {
@@ -89,12 +90,27 @@ impl Encoder {
             Ok(Self {
                 handle,
                 last: 0.0,
-                frame_bytes: size[0] as usize * size[1] as usize * 4,
+                size,
             })
         }
     }
+    #[cfg(test)]
     pub fn video(&mut self, bytes: &[u8], time: f64) -> Result<bool, String> {
-        if bytes.len() != self.frame_bytes || !time.is_finite() || time < 0.0 {
+        self.video_strided(bytes, 0, time)
+    }
+    pub fn video_strided(
+        &mut self,
+        bytes: &[u8],
+        stride: usize,
+        time: f64,
+    ) -> Result<bool, String> {
+        let width = self.size[0] as usize * 4;
+        let stride = if stride == 0 { width } else { stride };
+        if stride < width
+            || stride.checked_mul(self.size[1] as usize) != Some(bytes.len())
+            || !time.is_finite()
+            || time < 0.0
+        {
             return Err("Invalid video frame size or timestamp.".into());
         }
         let mut error = [0; 1024];
@@ -102,6 +118,7 @@ impl Encoder {
             symphos_record_video(
                 self.handle,
                 bytes.as_ptr(),
+                stride,
                 time,
                 error.as_mut_ptr(),
                 error.len(),
@@ -179,7 +196,7 @@ mod tests {
         let mut writer = Encoder {
             handle: std::ptr::null_mut(),
             last: 0.0,
-            frame_bytes: 64 * 64 * 4,
+            size: [64, 64],
         };
         assert!(writer.video(&[0; 16], 0.0).is_err());
         assert!(writer.video(&vec![0; 64 * 64 * 4], f64::NAN).is_err());

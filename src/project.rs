@@ -831,7 +831,7 @@ mod tests {
             let mut settings = pane.copy_settings();
             for r in &settings.modulation_mut().unwrap().routes {
                 assert!(r.signal.is_none());
-                assert!(!r.enabled || (r.target.layered() && r.layer == 0));
+                assert!(r.enabled && r.local());
             }
         }
         let id = bank.add(crate::signals::Method::Band).unwrap();

@@ -1,64 +1,89 @@
-# Live visualizer recording
+# Record a performance
 
-Choose a component in the workspace, then **File > Record Visualizer**. Select
-landscape 1080p, portrait 1080 × 1920, square, 4K, or custom dimensions, and a
-30, 60, or 120 FPS target. Choose the destination and wait for **Recording
-performance** before performing. **Stop & save** finalizes the movie. Closing
-the recording window keeps capture running; reopen it from File to stop.
+Open **Export** beside **Macros**, or choose **File → Export Settings…** on macOS.
+The movie contains the clean visual output and the selected stereo audio source.
+Notifications, the cursor, the editor and other windows stay out of the movie.
+A sketch's own guides and axes are part of its image. Turn them off in the
+inspector if you want an uninterrupted canvas.
 
-The first implementation records one selected component and the incoming stereo
-audio to an H.264/AAC QuickTime movie on macOS. It does not record application
-chrome. A component's own grid, labels, or camera guides remain part of that
-component's image. Its camera can still be manipulated in the preview. Output
-dimensions are independent of the workspace pane size; the workspace preview
-is letterboxed to show the recording aspect ratio.
+1. Play a track. In development builds, select **Settings → Audio → Use system
+   audio** if the demo generator is active. Check that the
+   level next to **Export** moves. If no samples arrive, Export warns you that
+   the take is video only. A connected but silent source can still produce a
+   silent audio track.
+2. Use **Layers** on the left to pick one pane or combine up to four. Check the
+   preview. **Follow active scene** keeps the same movie running through scene
+   switches. Use a cut or fade from the last frame of the previous scene. To
+   record just one pane, turn follow off, select the pane and stay in that scene.
+3. Choose landscape, portrait, square or custom dimensions. **1080p at 120 FPS**
+   is the default. For a vertical clip use **Portrait · phone**. Select
+   **Record…**, choose a destination and wait for **Recording performance**.
+4. Switch to **Macros** to perform. The red dot on Export indicates capture.
+   Return to **Export** and press **Stop & save** to finalize the MP4.
+   **Show in Finder** reveals the saved movie.
 
-Custom dimensions must be even, between 64 and 4096 pixels per axis, with at most
-4096 × 2160 total pixels. The GPU visualizers retain their selected quality
-settings. Their normal preview-size cap does not constrain recording output.
-The global display target remains a local preference; recording can temporarily
-request a faster update cadence without changing the saved preference.
+**Cmd+Shift+R** starts or stops a recording with the current Export settings
+without leaving Macros. The first press opens a save dialog. The second press
+ends the take. Open Export afterward to check frame counts and audio drops.
 
-## Timing and audio
+The recorder uses H.264 video and 256 kb/s stereo AAC. The estimated space per
+minute is based on the target bitrate. File size varies with the image. The
+previous file at a destination is replaced only after the new movie finishes.
+Custom sizes must be even, between 64 and 4096 pixels per side, with at most
+4096 × 2160 pixels total. Changing the window size leaves the recording canvas
+alone. By default the recorder respects each sketch’s render quality.
+**Full-resolution shaders** renders Spectrum Tunnel, Holographic Knot and the
+Imagined Worlds effects at the exact movie dimensions. It keeps the sketch’s
+sampling settings. Leave it off for maximum frame rate, or try it for sharper
+detail and check the measured frame rate before recording a full take.
 
-This is live capture, not an offline export guarantee. Video timestamps follow
-the requested frame grid, while actual rendering uses the current live state.
-If rendering or encoding falls behind, capture reports missed frames instead of
-blocking the audio callback or silently lowering visual quality. Slower frames
-remain visible until the next captured frame. Audio follows sample-count timing,
-with real gaps retained when the source disconnects.
+## Get smoother captures
 
-Audio is tapped on the analysis worker before FFT gain and smoothing. Signal
-influence, modulation amount, and visualizer audio response do not change the
-recorded audio level. The app still generates no audio. Choose the audio source
-and sample rate before starting a recording. If the sample rate changes, capture
-stops and saves the existing performance. No input produces a silent movie.
+Check **FPS captured** and **Missed frames** during a short rehearsal. 120 FPS
+allows 8.33 ms per frame. Display scheduling, competing applications, shader
+compilation, sketch quality and the encoder can all limit live throughput. If
+frames are missed, try 720p at 120 FPS or 1080p at 60 FPS. For intricate motion
+on a 60 Hz display, check the measured capture rate before committing to a long
+take. Opening the audience window is optional. For finer timing on fast
+transients, choose **Settings → Analysis & Meters → Analysis rate → 120 Hz**.
+This changes how often Symphos analyzes the sound. Export controls the movie
+frame rate independently.
 
-Capturing a different scene or deleting the recorded component ends that capture;
-opening the Library or hiding its pane temporarily does not. Closing the app
-stops capture and waits for finalization. An existing destination movie is only
-replaced after its replacement has finalized successfully.
+Recording uses the shared program render. The app temporarily requests at least
+the capture cadence and keeps the editor preference intact. The GPU composites
+the layers before readback. Up to three pending readbacks and a three-frame
+encoder queue bound the work. The worker copies mapped rows directly into the
+encoder's pixel pool, including padded rows. Timestamps stay on the requested
+frame grid. A late frame holds the previous image until the next sample.
+Offline rendering from an audio file remains future work.
 
-## Implementation
+Audio comes from the analysis worker before FFT gain, visual sensitivity and
+modulation. These controls leave recorded levels alone. The encoder timestamps
+continuous audio by sample count and preserves gaps after disconnects. A sample
+rate change ends the take and saves what was captured. Opening a different
+project, starting a new project, quitting or removing a pinned source also ends
+the take. With follow enabled, an empty scene shows the scene background.
 
-- `recording/render.rs` renders the component into a private egui context and a
-  full-resolution BGRA texture, which is also reused for the workspace preview.
-- Three reusable readback buffers and a bounded three-frame encoding queue keep
-  memory and GPU work bounded. Readbacks are delivered in submission order even
-  when GPU callbacks complete out of order.
-- The analysis worker publishes stereo PCM through a bounded queue. Device
-  callbacks perform no new allocation, locking, logging, or encoding.
-- `recording/encoder.m` uses AVAssetWriter on a dedicated worker. The normal UI
-  path never waits for compression. Preparation excludes encoder initialization
-  and the first shader/texture setup from the performance clock.
+## Verify locally
 
-Full-scene composition, offline audio-file rendering, lossless codecs, and Linux
-encoding remain follow-up work. The offscreen output path is reusable groundwork
-for scene composition and a later scene-wide post-processing stage.
+Run the dedicated Metal and AVFoundation test in isolation with
+`cargo test --locked --features development --bin symphos live_scene_ -- --ignored --nocapture --test-threads=1`.
+It synthesizes a short stereo score, analyzes those samples, alternates single
+and layered output, and writes temporary landscape and portrait MP4s.
+The test prints the path, frame count, misses and audio drops. It exercises the renderer and encoder directly.
+The editor event loop, display and actual audio device can produce different
+results. Use `ffprobe -v error -show_streams <movie>` to inspect the streams.
 
-## Verification
+A separate editor test follows the development audio generator through the
+analysis worker and performs two scene switches while the Macros dock is open.
+Run it on macOS with
+`cargo test --locked --features development --bin symphos record_across_editor_scene_switches -- --ignored --nocapture --test-threads=1`.
+Both tests use the global audio tap and must be run serially.
 
-Ignored hardware tests exercise native stereo encoding, odd-row-stride texture
-readback across all 16 components, 1080 × 1920 at 60 FPS, and 1280 × 720 at 120
-FPS. See [the performance report](performance-2026-10-21.md) for measurements and
-the distinction between output-path timings and whole-application frame rate.
+To generate an editable project for the same performance, run
+`cargo test --locked --features development --bin symphos export_performance_project -- --ignored --nocapture`.
+Open the printed JSON path with **File → Open Project**. The project starts on
+Parallax. Use the Layers monitor, then sweep **A ↔ B** in Macros to change the
+size of the knot. **Cmd+Option+Left/Right** steps through the four scenes.
+The last scene fades to black as you move to B. The project uses your current
+audio source. The test score stays in the movie.

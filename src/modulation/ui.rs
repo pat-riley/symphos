@@ -22,10 +22,7 @@ impl Modulator {
                 ))
             })
             .is_none()
-            || settings
-                .routes
-                .iter()
-                .any(|r| r.signal.is_none() && r.target.layered())
+            || settings.routes.iter().any(Route::local)
         {
             ui.checkbox(&mut settings.adaptive, "Adaptive sensitivity")
                 .help_text("Track each band's recent peak. The noise floor still rejects silence.");
@@ -42,7 +39,7 @@ impl Modulator {
                 ui.push_id(r.id, |ui| {
                     ui.horizontal(|ui| {
                         ui.checkbox(&mut r.enabled, "");
-                        let label = if r.target.layered() && r.layer == 0 {
+                        let label = if r.local() {
                             format!("{} · auto", r.target.label())
                         } else {
                             r.target.label().into()

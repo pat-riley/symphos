@@ -18,7 +18,7 @@ Three validated manifests own catalog identity, names, summaries and categories:
 | Package | Content | Current distribution |
 | --- | --- | --- |
 | `io.symphos.core` | Spectrum, Waveform, Spectrogram, Stereometer, Oscilloscope | Bundled, free |
-| `io.symphos.studio` | Fourteen existing artistic/3D visualizers | Bundled, free |
+| `io.symphos.studio` | Sixteen artistic and 3D visualizers, including Spectrum Tunnel and Holographic Knot | Bundled, free |
 | `io.symphos.season-one` | Cathedral, Asterion, Undertow | Bundled, free |
 
 The browser reads these manifests instead of a second hand-maintained component
@@ -33,7 +33,7 @@ cargo run -p symphos-visualizer-sdk --bin symphos-visualizer-check -- visualizer
 
 ## Install the free Season 1 pilot
 
-The normal launch includes all 22 built-ins. Launch with `--core-suite` to
+The normal launch includes all 24 built-ins. Launch with `--core-suite` to
 start with five sound tools and activate installed seasons. From a source
 checkout, run these commands in order. The export command creates a new file.
 
@@ -71,7 +71,8 @@ arbitrary shaders, package signing, remote catalogs and commerce remain future w
 
 ## Persistence and runtime
 
-Undertow and Filament use registered, pane-local instances. Saving, offstage
+Undertow, Filament, Spectrum Tunnel and Holographic Knot use registered,
+pane-local instances. Saving, offstage
 macro edits and snapshot recall address settings even when the renderer has
 been released. Other renderers retain their existing pane fields.
 
