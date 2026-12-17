@@ -206,6 +206,8 @@ impl Default for Envelope {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Route {
+    /// Built-in detector listening to this pane, independent of the shared signal bank.
+    pub follow_input: bool,
     pub signal: Option<u64>,
     pub invert: bool,
     pub id: u64,
@@ -227,9 +229,15 @@ pub struct Route {
     /// Zero distributes the band over every layer; positive values select a single layer (bottom = 1).
     pub layer: usize,
 }
+impl Route {
+    pub(crate) fn local(&self) -> bool {
+        self.signal.is_none() && (self.follow_input || (self.target.layered() && self.layer == 0))
+    }
+}
 impl Default for Route {
     fn default() -> Self {
         Self {
+            follow_input: false,
             signal: None,
             invert: false,
             id: 1,
@@ -273,7 +281,10 @@ impl Default for ModulationSettings {
 impl ModulationSettings {
     pub fn for_visualizer(kind: Visualizer) -> Self {
         use Target::*;
-        let mut settings = Self::default();
+        let mut settings = Self {
+            adaptive: true,
+            ..Self::default()
+        };
         let entries: &[(Target, f32, f32, f32)] = match kind {
             Visualizer::Flux | Visualizer::Veroni => &[
                 (Expansion, 20.0, 250.0, 1.0),
@@ -309,6 +320,11 @@ impl ModulationSettings {
                 amount: 0.35,
                 ..Route::default()
             });
+        }
+        for route in &mut settings.routes {
+            route.follow_input = true;
+            route.envelope.attack = 12.0;
+            route.envelope.release = 185.0;
         }
         settings
     }
@@ -622,10 +638,8 @@ impl Modulator {
                 }
                 continue;
             }
-            // An unassigned artistic mapping must not silently extract local
-            // audio when the shared signal system is active. Strata's scientific
-            // automatic layer bank remains an explicit local mode.
-            if frame.signals.is_some() && !(r.target.layered() && r.layer == 0) {
+            // Only explicitly local routes may read the pane input alongside shared sources.
+            if frame.signals.is_some() && !r.local() {
                 continue;
             }
             let count = if r.target.layered() && r.layer == 0 {
@@ -777,6 +791,21 @@ mod tests {
         assert_eq!(f.band(250.0, 4000.0), 0.5);
         assert!((f.band(4000.0, 20000.0) - 1e-4).abs() < 1e-7);
         assert_eq!(f.band(100.0, 200.0), 0.0);
+    }
+    #[test]
+    fn built_in_routes_follow_the_pane_with_an_empty_signal_bank() {
+        for kind in [Visualizer::Flux, Visualizer::Veroni, Visualizer::Strata] {
+            let settings = ModulationSettings::for_visualizer(kind);
+            let mut frame = tone(80., 0.018);
+            frame.signals = Some(std::sync::Arc::default());
+            let mut modulator = Modulator::default();
+            settle(&mut modulator, &frame, &settings);
+            assert!(modulator.value(Target::Brightness) > 0.5);
+            let mut quiet = tone(80., 0.);
+            quiet.signals = Some(std::sync::Arc::default());
+            settle(&mut modulator, &quiet, &settings);
+            assert!(modulator.value(Target::Brightness) < 0.001);
+        }
     }
     #[test]
     fn unassigned_macro_with_shared_signals_cannot_fall_back_to_system_audio() {

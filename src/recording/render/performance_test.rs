@@ -1,0 +1,353 @@
+//! Run in a dedicated test process. This exercises the same bounded video
+//! queues, audio tap, scene transitions, GPU and encoder used by Export.
+use super::{tests::block_on, *};
+use crate::{
+    analysis::{AnalysisSettings, Analyzer},
+    layers::Blend,
+    modules::{ModuleKind, ModuleSettings},
+    recording::{Recorder, audio},
+    theme::AppTheme,
+};
+use std::time::{Duration, Instant};
+
+// Deterministic stereo test score with bass hits, bright plucks and a moving pad.
+fn sample(n: usize) -> [f32; 2] {
+    use std::f32::consts::TAU;
+    let t = n as f32 / 48000.;
+    let beat = t % 0.5;
+    let step = t % 0.125;
+    let pitch = [146.83, 174.61, 220., 261.63][(t as usize / 2) % 4];
+    let note = pitch * [2., 3., 4., 6., 5., 4., 3., 6.][(t * 8.) as usize % 8];
+    let hit = (TAU * (48. * beat + 2.6 * (1. - (-42. * beat).exp()))).sin() * (-13. * beat).exp();
+    let bass = (TAU * pitch * 0.5 * beat).sin() * (-4. * beat).exp();
+    let env = (1. - (-850. * step).exp()) * (-28. * step).exp();
+    let bell = env * ((TAU * note * step).sin() + 0.3 * (TAU * 2.01 * note * step).sin());
+    let pad = (TAU * pitch * t).sin() + (TAU * pitch * 1.5 * t).sin();
+    let pan = 0.4 * (TAU * t / 3.).sin();
+    let body =
+        0.37 * hit + 0.2 * bass + 0.06 * pad * (std::f32::consts::PI * (t % 2.) / 2.).sin().powi(2);
+    let volume = ((8. - t) * 4.).clamp(0., 1.);
+    [
+        body + 0.14 * bell * (1. + pan),
+        body + 0.14 * bell * (1. - pan),
+    ]
+    .map(|v| v * volume)
+}
+
+#[test]
+#[ignore = "Metal and AVFoundation, uses the process-wide audio tap"]
+fn live_scene_mix_to_mp4() {
+    movie([1920, 1080], "mix", false);
+}
+
+#[test]
+#[ignore = "Metal and AVFoundation, uses the process-wide audio tap"]
+fn live_scene_portrait_to_mp4() {
+    movie([1080, 1920], "portrait", false);
+}
+
+#[test]
+#[ignore = "Metal and AVFoundation, uses the process-wide audio tap"]
+fn live_scene_native_to_mp4() {
+    movie([1920, 1080], "native", true);
+}
+
+fn movie(size: [u32; 2], name: &str, native: bool) {
+    let state = block_on(egui_wgpu::RenderState::create(
+        &Default::default(),
+        &wgpu::Instance::default(),
+        None,
+        Default::default(),
+    ))
+    .unwrap();
+    let scope = state.device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut recorder = Recorder::new(Some(state.clone()));
+    let fps = 120;
+    recorder.fps = fps;
+    recorder.size = size;
+    recorder.native_effects = native;
+    let path = std::env::temp_dir().join(format!("symphos-live-{name}-{}.mp4", std::process::id()));
+    let theme = AppTheme::default();
+    let mut panes = demo_panes();
+    let settings = AnalysisSettings {
+        fft_size: 4096,
+        ..Default::default()
+    };
+    let mut analyzer = Analyzer::new(settings.fft_size, settings.window);
+    let mut ring = vec![[0., 0.]; settings.fft_size];
+    let mut cursor = 0;
+    let frame = crate::analysis::test_audio_frame(&[(80., 0.22), (330., 0.15)]);
+    recorder.start(path.clone(), 48000).unwrap();
+    let session = recorder.session.as_mut().unwrap();
+    let background = Background::default();
+    let mut scene = Scene {
+        panes: &mut panes,
+        single: Some(0),
+        layers: &[],
+        background,
+    };
+    let timeout = Instant::now() + Duration::from_secs(10);
+    while !session.armed {
+        assert!(Instant::now() < timeout);
+        session.last_ui_frame = None;
+        Recorder::render_session(session, fps, 0, &mut scene, &frame, &theme, true);
+        std::thread::yield_now();
+    }
+    let tap = audio::current().unwrap();
+    let start = session.started;
+    let frames = fps * 8;
+    for i in 1..=frames {
+        let chunk: Vec<_> = ((i as usize - 1) * 400..i as usize * 400)
+            .map(sample)
+            .collect();
+        for &v in &chunk {
+            ring[cursor] = v;
+            cursor = (cursor + 1) % ring.len();
+        }
+        let frame = analyzer.analyze(&ring, cursor, 48000, 2, &settings, i as u64 + 1, 0);
+        let deadline = start + Duration::from_secs_f64(i as f64 / fps as f64);
+        std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
+        tap.submit(chunk, 48000);
+        if i == frames {
+            break;
+        }
+        for pane in &mut panes {
+            pane.ingest_input(&[], &frame);
+        }
+        let t = i as f32 / fps as f32;
+        if i == fps * 2 || i == fps * 6 {
+            session.output.transition(0.5);
+        }
+        let ending = ((8.0 - t) * 2.0).clamp(0., 1.);
+        let front = panes[1].layer.as_mut().unwrap();
+        front.scale = if t < 4. {
+            0.55 + 0.26 * (t - 2.)
+        } else {
+            1.1 - 0.14 * (t - 6.)
+        };
+        front.opacity = ending;
+        panes[0].layer.as_mut().unwrap().opacity = 0.65 * ending;
+        let (single, layers): (Option<usize>, &[usize]) = match i / fps {
+            0 | 1 => (Some(0), &[]),
+            4 | 5 => (Some(2), &[]),
+            _ => (None, &[0, 1]),
+        };
+        let mut scene = Scene {
+            panes: &mut panes,
+            single,
+            layers,
+            background,
+        };
+        Recorder::render_session(session, fps, u64::from(i), &mut scene, &frame, &theme, true);
+        session.output.poll();
+    }
+    let stats = session.stats.clone();
+    recorder.stop();
+    state
+        .device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .unwrap();
+    let result = recorder
+        .session
+        .as_ref()
+        .unwrap()
+        .result
+        .recv_timeout(Duration::from_secs(35))
+        .unwrap()
+        .unwrap();
+    eprintln!("{result}");
+    assert!(block_on(scope.pop()).is_none());
+    assert!(stats.frames.load(Ordering::Relaxed) > 0);
+    assert_eq!(stats.audio_frames.load(Ordering::Relaxed), 48000 * 8);
+    assert_eq!(stats.audio_dropped.load(Ordering::Relaxed), 0);
+    assert!(path.metadata().unwrap().len() > 50000);
+}
+
+#[test]
+#[ignore = "needs a GPU for transition pixel readback"]
+fn frozen_scene_fades_to_live_color_and_cuts_cleanly() {
+    use crate::background::Mode;
+    let state = block_on(egui_wgpu::RenderState::create(
+        &Default::default(),
+        &wgpu::Instance::default(),
+        None,
+        Default::default(),
+    ))
+    .unwrap();
+    let mut output = Output::new(state.clone(), [82, 64], 120);
+    let frame = crate::analysis::test_audio_frame(&[]);
+    let theme = AppTheme::default();
+    let stats = Arc::new(Stats::default());
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    let draw = |output: &mut Output, color: [u8; 3]| {
+        let mut scene = Scene {
+            panes: &mut [],
+            single: None,
+            layers: &[],
+            background: Background {
+                mode: Mode::Color,
+                start: color,
+                ..Default::default()
+            },
+        };
+        output.draw_scene(&mut scene, &frame, &theme, true, 0., Some(&tx), &stats);
+        state
+            .device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .unwrap();
+        let video = rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        let pixels = video.pixels.packed(82);
+        assert_eq!(pixels.len(), 82 * 64 * 4);
+        // The final pixel also checks the padding on non-aligned readbacks.
+        let [b, g, r, a] = pixels.as_chunks::<4>().0.last().copied().unwrap();
+        assert_eq!(a, 255);
+        [r, g, b]
+    };
+    assert_eq!(draw(&mut output, [246, 0, 0]), [246, 0, 0]);
+    output.transition(100.);
+    output.fade.as_mut().unwrap().start = Instant::now() - Duration::from_secs(50);
+    let midway = draw(&mut output, [0, 0, 222]);
+    assert!(
+        midway[0].abs_diff(123) < 3 && midway[1] == 0 && midway[2].abs_diff(111) < 3,
+        "{midway:?}"
+    );
+    output.fade.as_mut().unwrap().start = Instant::now() - Duration::from_secs(101);
+    assert_eq!(draw(&mut output, [0, 190, 0]), [0, 190, 0]);
+    assert!(output.fade.is_none());
+    output.transition(1.);
+    output.transition(0.);
+    assert_eq!(draw(&mut output, [23, 45, 67]), [23, 45, 67]);
+}
+
+fn demo_panes() -> Vec<ModulePane> {
+    let mut panes = [
+        ModuleKind::Tunnel,
+        ModuleKind::Hologram,
+        ModuleKind::Hologram,
+    ]
+    .into_iter()
+    .map(ModulePane::new)
+    .collect::<Vec<_>>();
+    let mut tunnel = panes[0].copy_settings();
+    if let ModuleSettings::Tunnel(s) = &mut tunnel {
+        s.tunnel_motion.axial = true;
+        s.tunnel_motion.travel_seconds = 1.3;
+    }
+    assert!(panes[0].paste_settings(&tunnel));
+    let mut section = panes[2].copy_settings();
+    if let ModuleSettings::Hologram(s) = &mut section {
+        s.sections.view = 1;
+        s.zoom = 1.04;
+    }
+    assert!(panes[2].paste_settings(&section));
+    panes[0].layer = Some(Layer::default());
+    panes[1].layer = Some(Layer {
+        blend: Blend::Screen,
+        order: 1,
+        ..Layer::default()
+    });
+    panes
+}
+
+/// Portable counterpart to the recording. Keep the demo editable and verify
+/// that featured sources and the two performance looks work after reopening.
+#[test]
+#[ignore = "writes the editable performance example to the temporary directory"]
+fn export_performance_project() {
+    use crate::{
+        project::{Project, SceneState},
+        scenes::Book,
+        workspace::{Axis, Tile},
+    };
+    let mut mix = demo_panes();
+    let (pair, rest) = mix.split_at_mut(2);
+    let slice = &mut rest[0];
+    let state = |panes: &[&ModulePane], macros: crate::macros::scene::SceneMacros| SceneState {
+        background: Background::default(),
+        macros: Some(macros),
+        signals: Default::default(),
+        panes: panes.iter().map(|p| p.snapshot()).collect(),
+        layout: Some(if panes.len() == 1 {
+            Tile::Pane(0)
+        } else {
+            Tile::split(Axis::Horizontal, 0.5, Tile::Pane(0), Tile::Pane(1))
+        }),
+        selected_pane: 0,
+        analysis: AnalysisSettings {
+            fft_size: 4096,
+            analysis_fps: 120,
+            ..Default::default()
+        },
+    };
+    let tunnel = &mut pair[0];
+    tunnel.featured = true;
+    let layer = tunnel.layer.take();
+    let mut scenes = Book::new(state(&[tunnel], Default::default()));
+    scenes.rename(1, "Approach");
+    scenes.current_mut().unwrap().note =
+        "Each ring carries the spectrum from the far end toward the camera.".into();
+    tunnel.layer = layer;
+    tunnel.layer.as_mut().unwrap().opacity = 0.65;
+    pair[1].layer.as_mut().unwrap().scale = 0.55;
+    let mix = pair;
+    let mut macros = crate::macros::scene::SceneMacros {
+        open: true,
+        ..Default::default()
+    };
+    macros.snapshots.capture(0, &macros.slots, mix);
+    mix[1].layer.as_mut().unwrap().scale = 1.1;
+    macros.snapshots.capture(1, &macros.slots, mix);
+    macros.snapshots.morph(0.56, mix);
+    let id = scenes
+        .insert(
+            "Parallax".into(),
+            state(&[&mix[0], &mix[1]], macros.clone()),
+        )
+        .unwrap();
+    scenes.current_mut().unwrap().note =
+        "Open Layers for the combined view. Sweep A to B in Macros to bring the knot forward."
+            .into();
+    slice.featured = true;
+    scenes
+        .insert("Equator".into(), state(&[slice], Default::default()))
+        .unwrap();
+    scenes.current_mut().unwrap().note =
+        "A cross section through the knot. Change Slice position in Geometry.".into();
+    macros.snapshots.capture(0, &macros.slots, mix);
+    for pane in mix.iter_mut() {
+        pane.layer.as_mut().unwrap().opacity = 0.;
+    }
+    macros.snapshots.capture(1, &macros.slots, mix);
+    macros.snapshots.recall(0, mix);
+    scenes
+        .insert("Afterimage".into(), state(&[&mix[0], &mix[1]], macros))
+        .unwrap();
+    scenes.current_mut().unwrap().note =
+        "Move A to B to fade both layers to black. Return to A to bring them back.".into();
+    scenes.switch(id).unwrap();
+    let project = Project {
+        format: "symphos-project".to_owned(),
+        version: 2,
+        scenes,
+    };
+    let path = std::env::temp_dir().join(format!("parallax-{}.symphos.json", std::process::id()));
+    project.save(&path).unwrap();
+    let reopened = Project::open(&path).unwrap();
+    assert_eq!(reopened.scenes.scenes.len(), 4);
+    assert!(reopened.scenes.scenes[0].state.panes[0].featured);
+    for index in [1, 3] {
+        let scene = &reopened.scenes.scenes[index].state;
+        let mut snapshots = scene.macros.as_ref().unwrap().snapshots.clone();
+        assert_eq!(snapshots.matched(), 2);
+        for (pane, saved) in mix.iter_mut().zip(&scene.panes) {
+            pane.restore(saved);
+        }
+        snapshots.morph(1., mix);
+        if index == 1 {
+            assert_eq!(mix[1].layer.unwrap().scale, 1.1);
+        } else {
+            assert!(mix.iter().all(|p| p.layer.unwrap().opacity == 0.));
+        }
+    }
+    eprintln!("{}", path.display());
+}

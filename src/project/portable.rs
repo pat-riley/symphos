@@ -390,7 +390,11 @@ mod tests {
         let expected = old.scenes.current().unwrap();
         assert_eq!(
             runtime.copy_settings(),
-            *expected.state.panes[0].settings.last().unwrap()
+            *expected.state.panes[0]
+                .settings
+                .iter()
+                .find(|s| s.kind() == ModuleKind::Undertow)
+                .unwrap()
         );
         assert_eq!(scene.macros, expected.state.macros);
         doc["scenes"][0]["panes"][0]["settings"][0]["settings_version"] = json!(999);

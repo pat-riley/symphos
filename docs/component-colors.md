@@ -30,18 +30,14 @@ Milkdrop presets paint their own opaque full-frame canvas and keep that behavior
 ## Palette browser
 
 **Settings → Theme & Colors → Default visualizer colors** sets the starting
-palette for newly added visualizers, independently of the GUI theme. It starts
-at **Classic LED** and supports factory and saved/custom gradients. Adding a pane
-or dragging a component into an existing pane uses this preference. Existing
-scenes, component presets, and inspector overrides retain their stored colors.
-The preference is local to this installation and is not a scene-wide color link.
-It covers all sixteen visualizers with the shared Palette control; MilkDrop
-presets and sketches with dedicated particle/material colors keep those systems.
+palette for newly added visualizers, independently of the GUI theme. Choose **Use each sketch’s palette** for individual starting looks. You can
+still choose **Classic LED**, another factory palette or a custom gradient for
+all new visualizers. The upgrade treats the previous Classic LED launch setting
+as the old default. Existing panes and presets keep their saved colors.
+MilkDrop continues to use its own preset artwork.
 
-Choose **Appearance**, then open **Palette**. There are twenty
-factory gradient previews: Spectrum, Ocean, Ember, Heatmap, Viridis, Magma,
-Inferno, Plasma, Aurora, Ice, Electric lime, Pearl, Classic LED, Pixel fire,
-Phosphor green, Amber CRT, Neon nights, Candy sunset, Ultraviolet, and Monochrome.
+Choose **Appearance**, then open **Palette**. The 25 factory gradients include
+Moon dust, Porcelain, Tidal glass, Iridescence and Afterglow.
 **Default colors** follows
 the automatic platform/development palette independently of the GUI skin. Existing Solar, Ion, Kiln, and Glacier presets remain compatible.
 The browser also lists your saved palettes. The strip below the picker previews

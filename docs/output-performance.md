@@ -4,41 +4,53 @@
 
 Select a component, then choose **View → Output Window** (**Cmd+Shift+O** on
 macOS, Ctrl+Shift+O on other desktops). This creates a separate native window.
-Its source stays pinned while you select other components or open an inspector.
-Move the window to the intended display, press **F** to enter fullscreen, and
-press **Esc** to return to a window. Native window buttons remain available in
-windowed mode. Closing output leaves the editor running.
+Move the window to the intended display. Press **F** to enter fullscreen and
+**Esc** to return to a window. Closing output leaves the editor and any active
+recording running.
 
-**View → Output Settings…** selects the source, canvas resolution (720p, 1080p,
-1440p, or 4K) and 30/60 FPS target. The editor preview and audience window use the
-same rendered image. Resizing either window scales that image with aspect ratio
-preserved; it does not change the canvas or crop the sculpture. Black bars fill
-unused space. Configure scene backgrounds, guides and camera framing in the
-normal inspector. Headers, inspector controls, waiting/paused badges and help
-text do not appear over the clean output. Scientific axes remain part of the
-visualizer until disabled in its inspector.
+**View → Output Settings…** selects a 720p, 1080p, 1440p or 4K canvas and
+a 30, 60 or 120 FPS target. **Follow active scene** is on at launch. A scene
+uses its layer mix, its remembered pane, or the pane selected when output starts.
+Inspecting another pane leaves that choice alone. With follow off, choose a
+single pinned source. Leaving its scene or removing it ends pinned output.
+Opening a different project closes output.
 
-When recording the same source, the output uses the recording's canvas and
-cadence. Both previews share that image, avoiding a second simulation. Recording
-another component is independent. Output does no pixel readback or encoding;
-recording retains its bounded readback/encoder queues. Active recording opts
-into offscreen rendering even when all native windows are hidden; ordinary
-hidden playback retains idle throttling when no output is visible.
+Choose **Cut** for immediate switches or a fade from the previous scene's last
+frame over 0.25 to 2 seconds. The new scene moves during the fade. The old scene
+can release its simulation and GPU resources immediately. A scene without panes
+or with every layer hidden shows its background.
 
-Changing scenes/projects closes output deliberately. Deleting its source also
-closes it and explains why; it never silently changes to the newly selected
-component. Opening output is an explicit action each launch. The app must remain
-running. Use the existing **Keep awake during playback** preference for unattended
-use; output does not change system sleep settings by itself.
+## Layers
 
-This first version outputs one pinned component. Full-layout composition,
-layered scene output, Syphon/NDI, and offline export are separate roadmap work.
-Physical display hot-plug, mixed scaling, projector cadence, and extended-session
-behavior are release checks, not guaranteed by the single-display smoke test.
+Open the stacked icon below Media. Choose the featured pane under **Scene output**
+or add existing panes to a mix. Layer settings travel with the project and scene
+presets. The top row is frontmost. Click the name to inspect a sketch, the
+chevrons to reorder, the checkbox to hide it or the × to remove it from the mix.
+**Clear mix** leaves every source pane intact.
+
+- **Screen** combines light on a dark background and softens bright overlaps.
+- **Add** sums the light from both layers. Lower opacity to keep highlight detail.
+- **Normal** uses the sketch's own transparency. An opaque effect covers what
+  is behind it at full opacity.
+- **Transform** changes scale and horizontal or vertical placement in the final
+  canvas. A shift of 0.5 moves by half a canvas width or height.
+
+For a first mix, try Spectrum Tunnel at 75% with a smaller Holographic Knot
+above it using Screen. Edit each pane in the workspace while checking the
+combined monitor. The output window and [Export](live-recording.md) use the same
+source. While Export is open its canvas previews the framing. During recording
+the audience window follows the movie's dimensions and cadence. Unused space
+is letterboxed. Pane headers and editor controls stay off the canvas.
 
 ## A/B performance looks
 
-Open **Macros**. Map the numeric controls you want to perform by dragging their
+Open **Macros**. Capture A and B with different layer opacity, scale and
+positions. Move **A ↔ B** to interpolate them while performing. For a
+crossfade, keep both layers visible, then reverse their opacity values between
+A and B. Changes to order, visibility and blending remain live. Removing a layer
+prevents a recall from bringing it back.
+
+You can also map numeric controls by dragging their
 inspector labels to macro slots. **Capture A** records their base values. Adjust
 the look and **Capture B**. **Recall A/B** restores either captured look;
 **A ↔ B** interpolates the parameters present in both captures.

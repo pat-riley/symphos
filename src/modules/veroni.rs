@@ -74,11 +74,11 @@ impl Default for VeroniSettings {
             stereo_motion: 0.30,
             palette: Palette::Lime,
             edge_width: 1.25,
-            edge_opacity: 0.60,
+            edge_opacity: 0.46,
             edge_pulse: 0.55,
-            cell_fill: 0.025,
+            cell_fill: 0.085,
             point_size: 2.2,
-            point_pulse: 1.4,
+            point_pulse: 0.88,
             glow: 0.55,
             link_opacity: 0.16,
             link_reach: 1.3,
@@ -199,7 +199,12 @@ impl Veroni {
         let values = Self::macro_values(&self.settings);
         std::array::from_fn(|i| {
             let c = controls[i];
-            let modulation = self.modulator.value(c.target);
+            let modulation = self.modulator.value(c.target)
+                * match c.target {
+                    Target::Brightness | Target::Size | Target::Motion => 0.38,
+                    Target::Expansion | Target::Turbulence | Target::Swirl => 0.52,
+                    _ => 1.,
+                };
             if i == 0 && values[i] == 0.0 {
                 0.0
             } else {
@@ -598,7 +603,8 @@ impl Veroni {
                         path,
                         Stroke::new(
                             width,
-                            theme.foreground.gamma_multiply(s.brightness * opacity),
+                            super::mix(accent, theme.foreground, 0.35)
+                                .gamma_multiply(s.brightness * opacity),
                         ),
                     ));
                 }

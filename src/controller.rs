@@ -154,8 +154,6 @@ impl Pad {
 
 #[derive(Default)]
 pub struct Controller {
-    pub open: bool,
-    midi_view: bool,
     pads: Vec<Pad>,
     chosen: Option<u64>,
     previous: Option<(Pad, String, String)>,
@@ -247,75 +245,51 @@ impl Controller {
         }
     }
 
-    pub fn show(
-        &mut self,
-        ui: &mut Ui,
-        pane: Option<&mut ModulePane>,
-        midi: Option<&mut crate::midi::Runtime>,
-    ) -> Option<usize> {
-        egui::ScrollArea::vertical()
-            .id_salt("controller-scroll")
-            .show(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.selectable_value(&mut self.midi_view, false, "Gamepad");
-                    ui.selectable_value(&mut self.midi_view, true, "MIDI");
-                });
-                ui.separator();
-                if self.midi_view {
-                    if let Some(midi) = midi {
-                        midi.settings(ui);
-                    } else {
-                        ui.label("MIDI unavailable");
-                    }
-                    return None;
-                }
-
-                let selection = match (self.chosen, self.selected()) {
-                    (None, _) => "Automatic".to_owned(),
-                    (Some(_), Some(pad)) => pad.name().into_owned(),
-                    _ => "Disconnected".to_owned(),
-                };
-                ui.horizontal_wrapped(|ui| {
-                    ui.label("Gamepad");
-                    crate::dropdown::ComboBox::from_id_salt("controller-device")
-                        .selected_text(selection)
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut self.chosen, None, "Automatic");
-                            for pad in &self.pads {
-                                ui.selectable_value(
-                                    &mut self.chosen,
-                                    Some(pad.id),
-                                    format!("{} · {}", pad.name(), pad.id),
-                                );
-                            }
-                        });
-                    if self.chosen.is_none()
-                        && let Some(pad) = self.selected()
-                    {
-                        ui.label(pad.name());
+    pub fn show(&mut self, ui: &mut Ui, pane: Option<&mut ModulePane>) -> Option<usize> {
+        let selection = match (self.chosen, self.selected()) {
+            (None, _) => "Automatic".to_owned(),
+            (Some(_), Some(pad)) => pad.name().into_owned(),
+            _ => "Disconnected".to_owned(),
+        };
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Gamepad");
+            crate::dropdown::ComboBox::from_id_salt("controller-device")
+                .selected_text(selection)
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut self.chosen, None, "Automatic");
+                    for pad in &self.pads {
+                        ui.selectable_value(
+                            &mut self.chosen,
+                            Some(pad.id),
+                            format!("{} · {}", pad.name(), pad.id),
+                        );
                     }
                 });
-                if self.selected().is_none() {
-                    let message = if cfg!(target_os = "macos") {
-                        "Connect a gamepad by USB or pair it in System Settings → Bluetooth."
-                    } else {
-                        "Gamepad input is available on macOS."
-                    };
-                    ui.weak(message);
-                }
-                let pad = self.selected().copied().unwrap_or(Pad::EMPTY);
-                if ui.available_width() >= 540.0 {
-                    ui.horizontal_top(|ui| {
-                        diagram::show(ui, &pad);
-                        ui.vertical(|ui| bindings_ui(ui, pane)).inner
-                    })
-                    .inner
-                } else {
-                    diagram::show(ui, &pad);
-                    bindings_ui(ui, pane)
-                }
+            if self.chosen.is_none()
+                && let Some(pad) = self.selected()
+            {
+                ui.label(pad.name());
+            }
+        });
+        if self.selected().is_none() {
+            let message = if cfg!(target_os = "macos") {
+                "Connect a gamepad by USB or pair it in System Settings → Bluetooth."
+            } else {
+                "Gamepad input is available on macOS."
+            };
+            ui.weak(message);
+        }
+        let pad = self.selected().copied().unwrap_or(Pad::EMPTY);
+        if ui.available_width() >= 540.0 {
+            ui.horizontal_top(|ui| {
+                diagram::show(ui, &pad);
+                ui.vertical(|ui| bindings_ui(ui, pane)).inner
             })
             .inner
+        } else {
+            diagram::show(ui, &pad);
+            bindings_ui(ui, pane)
+        }
     }
 }
 

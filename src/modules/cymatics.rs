@@ -612,6 +612,8 @@ mod tests {
                 && v.get("Cathedral").is_none()
                 && v.get("Asterion").is_none()
                 && v.get("Undertow").is_none()
+                && v.get("Tunnel").is_none()
+                && v.get("Hologram").is_none()
         });
         let upgraded: PaneState = serde_json::from_value(json).unwrap();
         assert_eq!(old, upgraded);

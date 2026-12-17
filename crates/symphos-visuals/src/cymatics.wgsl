@@ -80,6 +80,11 @@ struct V {@builtin(position) p:vec4f,@location(0) uv:vec2f,@location(1) local:ve
     let halfway=normalize(light+view_direction+vec3f(0.00001));
     let spec=pow(max(dot(facing_normal,halfway),0.0),mix(100.0,3.0,f.light.w));
     color=palette(select(amplitude*2.0,value.y*0.5+0.5,f.color.x>0.5 && f.color.x<1.5))*(f.light.x+f.light.y*diffuse)+vec3f(f.light.z*spec);
+    // A second, narrow reflection tracks the actual slope of the plate.
+    let horizon=1.0-clamp(dot(facing_normal,view_direction),0.0,1.0);
+    let reflection=reflect(-view_direction,facing_normal);
+    let glint=pow(max(dot(reflection,normalize(vec3f(-0.65,0.62,0.44))),0.0),mix(95.0,9.0,f.light.w));
+    color+=palette(0.85-0.25*reflection.z)*f.light.z*(0.45*glint+0.38*horizon*horizon);
     if f.geometry.z>1.5&&f.geometry.z<2.5 {let node=exp(-amplitude*amplitude/max(f.surface.z*f.surface.z,0.00001));let contour=pow(0.5+0.5*cos(amplitude*f.surface.w*6.283185),18.0)*0.3;color=mix(f.plate_color.rgb,palette(amplitude*2.0),clamp(node+contour,0.0,1.0)*clamp(f.camera.w*200.0,0.0,1.0));}
  }
  return vec4f(tone(color*f.surface.y),edge_alpha*opacity*select(1.0,palette_alpha(select(amplitude*2.0,value.y*0.5+0.5,f.color.x>0.5 && f.color.x<1.5)),f.geometry.z>0.5));

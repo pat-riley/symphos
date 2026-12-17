@@ -14,6 +14,8 @@ pub enum Icon {
     Cathedral,
     Asterion,
     Undertow,
+    Tunnel,
+    Hologram,
     Spectrogram,
     Oscilloscope,
     Veroni,
@@ -23,6 +25,9 @@ pub enum Icon {
     Browser,
     Media,
     Plus,
+    LayerUp,
+    LayerDown,
+    Export,
     Save,
     GridView,
     ListView,
@@ -129,6 +134,13 @@ pub fn paint(ui: &egui::Ui, rect: Rect, icon: Icon, color: Color32) {
                 painter.circle_filled(p(3.0, y), 1.0, color);
                 line(&[(7.0, y), (18.0, y)]);
             }
+        }
+        Icon::LayerUp => line(&[(4., 13.), (10., 7.), (16., 13.)]),
+        Icon::LayerDown => line(&[(4., 7.), (10., 13.), (16., 7.)]),
+        Icon::Export => {
+            line(&[(3., 11.), (3., 17.5), (17., 17.5), (17., 11.)]);
+            line(&[(10., 12.5), (10., 2.)]);
+            line(&[(5.5, 6.5), (10., 2.), (14.5, 6.5)]);
         }
         Icon::Save => {
             line(&[
@@ -286,6 +298,25 @@ pub fn paint(ui: &egui::Ui, rect: Rect, icon: Icon, color: Color32) {
                 }
             }
             painter.circle_filled(p(10.0, 10.0), rect.width() * 0.075, color);
+        }
+        Icon::Tunnel => {
+            for r in [3., 6., 9.] {
+                painter.circle_stroke(p(10., 10.), rect.width() * r / 20., stroke);
+            }
+            for i in 0..6 {
+                let (y, x) = (i as f32 * std::f32::consts::TAU / 6.).sin_cos();
+                line(&[(10. + 3. * x, 10. + 3. * y), (10. + 9. * x, 10. + 9. * y)]);
+            }
+        }
+        Icon::Hologram => {
+            let points = (0..120)
+                .map(|i| {
+                    let a = i as f32 * std::f32::consts::TAU / 120.;
+                    let r = 6. + 3. * (3. * a).cos();
+                    p(10. + r * (2. * a).cos(), 10. + r * (2. * a).sin())
+                })
+                .collect();
+            painter.add(egui::Shape::closed_line(points, stroke));
         }
         Icon::Undertow => {
             let points = (0..=80)

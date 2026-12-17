@@ -94,6 +94,7 @@ mod tests {
         for code in [
             include_str!("cymatics.wgsl"),
             include_str!("dream.wgsl"),
+            dream::STUDIO_SHADER,
             include_str!("particle_waves.wgsl"),
             include_str!("spectral_bloom_feedback.wgsl"),
             include_str!("particle_waves_blit.wgsl"),

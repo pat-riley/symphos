@@ -66,6 +66,8 @@ fn settings_round_trip_and_old_panes_gain_the_new_component_without_losing_data(
             && s.get("Cathedral").is_none()
             && s.get("Asterion").is_none()
             && s.get("Undertow").is_none()
+            && s.get("Tunnel").is_none()
+            && s.get("Hologram").is_none()
     });
     saved["sections"].as_array_mut().unwrap().truncate(18);
     saved["macros"]["banks"]
@@ -162,6 +164,7 @@ fn source_switch_clears_the_previous_signal_without_resetting_the_form_motion() 
 fn fine_and_dense_options_preserve_settings_and_produce_finer_more_numerous_threads() {
     let mut m = Filament::default();
     m.settings.breaks = 0.0;
+    m.settings.beads = false;
     m.settings.detail = 64;
     let rect = Rect::from_min_size(Pos2::ZERO, Vec2::splat(600.0));
     let theme = AppTheme::default();
@@ -262,6 +265,12 @@ fn centripetal_preset_and_new_options_roundtrip_and_older_sculptures_keep_their_
 #[test]
 fn spectrum_reach_is_localized_and_blend_retains_sculptural_bending() {
     let mut m = Filament::default();
+    let mut legacy = serde_json::to_value(&m.settings).unwrap();
+    legacy.as_object_mut().unwrap().remove("audio_response");
+    m.settings = serde_json::from_value(legacy).unwrap();
+    assert_eq!(m.settings.audio_response, AudioResponse::Sculptural);
+    m.settings.form = Form::Loops;
+    m.settings.spectrum_reach = 0.85;
     m.settings.audio_expand = 0.0;
     let t = 0.32;
     let theta = 1.2;
@@ -372,6 +381,8 @@ fn spectrum_response_modes_roundtrip_and_old_filament_settings_keep_their_look()
     ] {
         old.as_object_mut().unwrap().remove(field);
     }
+    assert_eq!(m.settings.audio_response, AudioResponse::Blend);
+    m.settings.audio_response = AudioResponse::Sculptural;
     assert_eq!(serde_json::from_value::<Settings>(old).unwrap(), m.settings);
     m.settings.audio_response = AudioResponse::Blend;
     m.settings.spectrum_mapping = SpectrumMapping::AlongStrands;

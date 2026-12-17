@@ -22,19 +22,18 @@ flowchart LR
 ## First use
 
 1. Choose system playback or your default input in Settings → Audio.
-2. Open **Signals** using the levels icon in the top toolbar. The default input
-   stays pinned at the far right, with a live spectrum and stereo meters. It
-   cannot be deleted and is not saved as a removable scene channel. Its
-   **Audio settings…** button opens capture settings. Right-click the blank
-   workspace to add **Audio**, **LFO**, or **MIDI** channels; add audio detectors
-   and control processors using **+ Insert** on a channel.
+2. Open **Signals** in the bottom toolbar to see the main input and a live
+   preview. Click **+ Audio**, **+ LFO**, or **+ MIDI** to add a source.
+   **Advanced** opens the mixer with its pinned input and **+ Insert** controls.
+   You can also add and assign an LFO directly from a macro’s source menu.
 3. Click a channel name. Its right inspector edits the frequency range,
    sensitivity, and response. Input and output meters help distinguish capture
    from shaping. The input meter shows measured activity before envelopes, so
    centered stereo can show input while its balance output remains zero. Bass hits has a hit indicator, threshold, and retrigger/hold.
-4. Right-click a visual pane and choose **Inspect**, open Flux, Veroni, or Strata's inspector, and select
-   Audio mappings. Choose a named signal and a destination. Depth, inversion,
-   and range belong to this mapping only.
+4. New Flux, Veroni and Strata instances follow their pane audio automatically.
+   In **Audio mappings**, choose **Follow sketch audio** to use the local
+   detector or pick a named shared signal. Depth, inversion and range belong to
+   that mapping only.
 5. **Edit signal** opens its shared configuration. To make an independent source,
    duplicate it in Signals, then assign the copy in Visualize.
 

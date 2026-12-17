@@ -7,7 +7,7 @@ use symphos_visuals::dream::{Frame, Gpu, Library};
 #[derive(Clone, Default)]
 pub(super) struct View(Arc<Mutex<Option<(wgpu::TextureFormat, Gpu)>>>);
 #[derive(Default)]
-struct Libraries(HashMap<wgpu::TextureFormat, Library>);
+struct Libraries(HashMap<(wgpu::TextureFormat, bool), Library>);
 impl View {
     pub fn show(&self, ui: &egui::Ui, rect: egui::Rect, frame: Frame, quality: usize) {
         let Some(format) =
@@ -17,7 +17,14 @@ impl View {
         };
         let pixels = rect.size() * ui.ctx().pixels_per_point();
         let cap = [640.0_f32, 960.0, 1440.0][quality.min(2)];
-        let scale = (cap / pixels.x.max(pixels.y).max(1.0)).min(1.0);
+        let native = ui
+            .data(|d| d.get_temp::<bool>(egui::Id::new("full-resolution-shaders")))
+            .unwrap_or(false);
+        let scale = if native {
+            1.
+        } else {
+            (cap / pixels.x.max(pixels.y).max(1.0)).min(1.0)
+        };
         let size = [
             (pixels.x * scale).round().max(1.0) as u32,
             (pixels.y * scale).round().max(1.0) as u32,
@@ -52,8 +59,17 @@ impl egui_wgpu::CallbackTrait for Draw {
             r.insert(Libraries::default());
         }
         let libraries = r.get_mut::<Libraries>().unwrap();
-        let l = libraries.0.entry(self.format).or_insert_with(|| {
-            Library::new(d, self.format, crate::visualizer_catalog::season::shader())
+        let studio = self.frame.clock[1] >= super::Kind::Tunnel as u32 as f32;
+        let l = libraries.0.entry((self.format, studio)).or_insert_with(|| {
+            Library::new(
+                d,
+                self.format,
+                if studio {
+                    symphos_visuals::dream::STUDIO_SHADER
+                } else {
+                    crate::visualizer_catalog::season::shader()
+                },
+            )
         });
         let mut state = self.view.0.lock().unwrap_or_else(|e| e.into_inner());
         if state
@@ -78,7 +94,8 @@ impl egui_wgpu::CallbackTrait for Draw {
             .unwrap_or_else(|e| e.into_inner())
             .as_ref()
         {
-            g.paint(&r.get::<Libraries>().unwrap().0[format], p);
+            let studio = self.frame.clock[1] >= super::Kind::Tunnel as u32 as f32;
+            g.paint(&r.get::<Libraries>().unwrap().0[&(*format, studio)], p);
         }
     }
 }

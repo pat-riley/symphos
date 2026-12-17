@@ -6,7 +6,11 @@ const TAU:f32=6.2831853;
 fn rot(p:vec2f,a:f32)->vec2f {let c=cos(a);let s=sin(a);return vec2f(c*p.x-s*p.y,s*p.x+c*p.y);}
 fn box(p:vec3f,b:vec3f)->f32 {let q=abs(p)-b;return length(max(q,vec3f(0)))+min(max(q.x,max(q.y,q.z)),0.0);}
 fn torus(p:vec3f,r:f32,w:f32)->f32 {return length(vec2f(length(p.xz)-r,p.y))-w;}
-fn band(t:f32)->f32 {let i=u32(clamp(t,0.0,0.999)*96.0);return f.bands[i/4u][i%4u];}
+fn band(t:f32)->f32 {
+ let x=clamp(t,0.0,1.0)*95.0;
+ let i=min(u32(x),94u);let j=i+1u;
+ return mix(f.bands[i/4u][i%4u],f.bands[j/4u][j%4u],smoothstep(0.0,1.0,x-f32(i)));
+}
 fn palette(t:f32)->vec4f {
  let n=u32(clamp(f.palette.x,2.0,8.0));let u=clamp(t*f.color.y+f.color.x,0.0,1.0);
  let x=select(u*f32(n-1u),fract(u)*f32(n),f.palette.y>0.5);let i=min(u32(x),n-1u);
@@ -131,8 +135,22 @@ struct V {@builtin(position) p:vec4f,@location(0) uv:vec2f}
    let lambert=max(dot(n,light),0.0);let rim=pow(1.0-max(dot(n,-rd),0.0),2.6);
    let half_vector=normalize(light-rd);let spec=pow(max(dot(n,half_vector),0.0),mix(90.0,5.0,f.light.y));
    let base=palette(data.y);
-   let shade=0.17+lambert*0.83;
-   radiance+=base.rgb*shade+palette(fract(data.y+0.25)).rgb*rim*f.color.z*(1.0+f.audio.z*1.2)+vec3f(spec*f.color.w);
+   // A short normal probe darkens the creases where the sculpture folds back on itself.
+   let clearance=smoothstep(0.0,0.085,abs(scene(p+n*0.09).x));
+   let shade=(0.14+0.88*lambert)*mix(0.46,1.0,clearance);
+   let reflected=reflect(rd,n);
+   let strip=smoothstep(0.76,0.98,reflected.y)*smoothstep(-0.85,0.42,reflected.x);
+   let reverse=pow(max(dot(n,normalize(vec3f(0.75,-0.3,-0.6))),0.0),3.0);
+   let glint=clamp(f.audio.z*f.motion.y,0.0,1.0);
+   let pearl=palette(0.72+0.25*reflected.y).rgb;
+   // A moving caustic follows the object in world space as the camera turns.
+   let phase=dot(p,vec3f(6.0,10.0,-4.0))+3.4*data.y-f.clock.x*f.motion.x*1.4;
+   let caustic=pow(max(cos(phase),0.0),12.0);
+   let bounce=palette(0.22+0.26*data.y).rgb*reverse;
+   radiance+=base.rgb*shade + bounce*0.42
+      + pearl*rim*f.color.z*(0.65+glint+caustic*0.65)
+      + (vec3f(spec)+strip*pearl*(1.0-f.light.y)*0.65)*f.color.w
+      + base.rgb*caustic*(0.08+glint*0.48)*f.color.z;
    alpha=max(alpha,base.a);
  }
  let color=(vec3f(1)-exp(-radiance*f.light.x));

@@ -159,7 +159,7 @@ impl Default for Waveform {
         Self {
             speed_ms: 250.0,
             amplitude: 1.0,
-            auto_scale: false,
+            auto_scale: true,
             trigger: false,
             rising: true,
             trigger_level: 0.0,

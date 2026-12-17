@@ -6,6 +6,64 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
     mpsc::SyncSender,
 };
+/// Transfer the mapped staging buffer to the worker. A row-aligned source
+/// can go straight to the encoder's pixel pool, including padded portrait
+/// rows. Dropping a late frame also returns its buffer to the same pool.
+pub(super) enum Pixels {
+    Mapped {
+        buffer: wgpu::Buffer,
+        stride: usize,
+        pool: Arc<Mutex<Vec<wgpu::Buffer>>>,
+    },
+    #[cfg(test)]
+    Packed(Vec<u8>),
+}
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+impl Pixels {
+    pub(super) fn with_bytes<T>(
+        &self,
+        f: impl FnOnce(&[u8], usize) -> Result<T, String>,
+    ) -> Result<T, String> {
+        match self {
+            Self::Mapped { buffer, stride, .. } => {
+                let view = buffer
+                    .slice(..)
+                    .get_mapped_range()
+                    .map_err(|_| "Could not read recording frame.")?;
+                f(&view, *stride)
+            }
+            #[cfg(test)]
+            Self::Packed(bytes) => f(bytes, 0),
+        }
+    }
+    #[cfg(test)]
+    fn packed(&self, width: usize) -> Vec<u8> {
+        self.with_bytes(|data, stride| {
+            Ok(if width == 0 || stride == 0 || width * 4 == stride {
+                data.to_vec()
+            } else {
+                data.chunks_exact(stride)
+                    .flat_map(|row| row[..width * 4].iter().copied())
+                    .collect()
+            })
+        })
+        .unwrap()
+    }
+}
+impl Drop for Pixels {
+    fn drop(&mut self) {
+        match self {
+            Self::Mapped { buffer, pool, .. } => {
+                buffer.unmap();
+                pool.lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push(buffer.clone());
+            }
+            #[cfg(test)]
+            Self::Packed(_) => {}
+        }
+    }
+}
 #[derive(Default)]
 struct ReadbackOrder {
     next: u64,
@@ -30,7 +88,44 @@ impl ReadbackOrder {
         }
     }
 }
+use super::composite::{Input, Mixer};
+use crate::{background::Background, layers::Layer, modules::ModulePane};
+
+pub struct Scene<'a> {
+    pub panes: &'a mut [ModulePane],
+    pub single: Option<usize>,
+    pub layers: &'a [usize],
+    pub background: Background,
+}
+impl<'a> Scene<'a> {
+    fn single(pane: &'a mut ModulePane) -> Self {
+        Self {
+            background: pane.background,
+            panes: std::slice::from_mut(pane),
+            single: Some(0),
+            layers: &[],
+        }
+    }
+}
+struct Plane {
+    render: Output,
+    input: Input,
+    settings: Layer,
+}
+struct Fade {
+    input: Input,
+    start: std::time::Instant,
+    duration: f32,
+}
 pub struct Output {
+    fps: u32,
+    target: Option<String>,
+    transparent: bool,
+    #[cfg(target_os = "macos")]
+    native_effects: bool,
+    mixer: Option<Mixer>,
+    planes: Vec<Plane>,
+    fade: Option<Fade>,
     state: egui_wgpu::RenderState,
     renderer: egui_wgpu::Renderer,
     ctx: egui::Context,
@@ -47,6 +142,13 @@ pub struct Output {
     order: Arc<Mutex<ReadbackOrder>>,
 }
 impl Output {
+    #[cfg(target_os = "macos")]
+    pub(super) fn set_native_effects(&mut self, enabled: bool) {
+        self.native_effects = enabled;
+        self.ctx
+            .data_mut(|data| data.insert_temp(egui::Id::new("full-resolution-shaders"), enabled));
+    }
+
     pub fn poll(&self) {
         let _ = self.state.device.poll(wgpu::PollType::Poll);
     }
@@ -92,6 +194,14 @@ impl Output {
             d.insert_temp(egui::Id::new("visual-target-fps"), fps);
         });
         Self {
+            fps,
+            target: None,
+            transparent: false,
+            #[cfg(target_os = "macos")]
+            native_effects: false,
+            mixer: None,
+            planes: Vec::new(),
+            fade: None,
             state,
             renderer,
             ctx,
@@ -162,21 +272,90 @@ impl Output {
             self.events.push(egui::Event::PointerGone);
         }
     }
+    pub fn preview_pane(&mut self, ui: &mut egui::Ui, rect: egui::Rect, target: &str) -> bool {
+        let render = if self.target.as_deref() == Some(target) {
+            self
+        } else {
+            let Some(plane) = self
+                .planes
+                .iter_mut()
+                .find(|plane| plane.render.target.as_deref() == Some(target))
+            else {
+                return false;
+            };
+            &mut plane.render
+        };
+        let dest = crate::output::fit(rect, render.size);
+        render.preview_input(ui, dest);
+        crate::output::paint(ui, render.id, dest);
+        true
+    }
+    fn new_readback(&self) -> wgpu::Buffer {
+        let stride = (self.size[0] * 4).div_ceil(256) * 256;
+        self.state.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("recording readback"),
+            size: u64::from(stride) * u64::from(self.size[1]),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        })
+    }
+    pub(super) fn prepare_mixer(&mut self) {
+        // Reserve staging space before frame zero. Only the recording output
+        // needs readback buffers, never previews or individual layers.
+        let mut pool = self.buffers.lock().unwrap_or_else(|e| e.into_inner());
+        while pool.len() < 3 {
+            pool.push(self.new_readback());
+        }
+
+        self.mixer
+            .get_or_insert_with(|| Mixer::new(&self.state.device));
+    }
+    /// Freeze only the last program frame. No second live scene or audio graph.
+    pub fn transition(&mut self, seconds: f32) {
+        self.fade = None;
+        if seconds <= 0. {
+            return;
+        }
+        let device = &self.state.device;
+        let previous = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Previous scene"),
+            size: self.texture.size(),
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: self.texture.format(),
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let mut encoder = device.create_command_encoder(&Default::default());
+        encoder.copy_texture_to_texture(
+            self.texture.as_image_copy(),
+            previous.as_image_copy(),
+            previous.size(),
+        );
+        self.state.queue.submit([encoder.finish()]);
+        let mixer = self.mixer.get_or_insert_with(|| Mixer::new(device));
+        self.fade = Some(Fade {
+            input: mixer.input(device, &previous.create_view(&Default::default())),
+            start: std::time::Instant::now(),
+            duration: seconds,
+        });
+    }
     pub fn draw_preview(
         &mut self,
-        pane: &mut crate::modules::ModulePane,
+        scene: &mut Scene<'_>,
         frame: &crate::analysis::AnalysisFrame,
         theme: &crate::theme::AppTheme,
         live: bool,
         time: f64,
     ) {
-        // No readback means no video queue, mapping, or per-frame pixel allocation.
-        self.draw(pane, frame, theme, live, time, None, &Arc::default());
+        self.draw_scene(scene, frame, theme, live, time, None, &Arc::default());
     }
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub(super) fn draw(
         &mut self,
-        pane: &mut crate::modules::ModulePane,
+        pane: &mut ModulePane,
         frame: &crate::analysis::AnalysisFrame,
         theme: &crate::theme::AppTheme,
         live: bool,
@@ -184,6 +363,91 @@ impl Output {
         send: Option<&SyncSender<Video>>,
         stats: &Arc<Stats>,
     ) {
+        self.draw_scene(
+            &mut Scene::single(pane),
+            frame,
+            theme,
+            live,
+            time,
+            send,
+            stats,
+        );
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn draw_scene(
+        &mut self,
+        scene: &mut Scene<'_>,
+        frame: &crate::analysis::AnalysisFrame,
+        theme: &crate::theme::AppTheme,
+        live: bool,
+        time: f64,
+        send: Option<&SyncSender<Video>>,
+        stats: &Arc<Stats>,
+    ) {
+        if self
+            .fade
+            .as_ref()
+            .is_some_and(|f| f.start.elapsed().as_secs_f32() >= f.duration)
+        {
+            self.fade = None;
+        }
+        let mut count = 0;
+        for &index in scene.layers {
+            let pane = &mut scene.panes[index];
+            let Some(layer) = pane.layer.filter(|l| l.visible) else {
+                continue;
+            };
+            // Keep input state and renderer caches attached to a pane when reordering.
+            if let Some(offset) = self.planes[count..]
+                .iter()
+                .position(|p| p.render.target.as_deref() == Some(pane.instance_id()))
+            {
+                self.planes.swap(count, count + offset);
+            } else {
+                let mut render = Self::new(self.state.clone(), self.size, self.fps);
+                render.transparent = true;
+                #[cfg(target_os = "macos")]
+                render.set_native_effects(self.native_effects);
+                let mixer = self
+                    .mixer
+                    .get_or_insert_with(|| Mixer::new(&self.state.device));
+                let input = mixer.input(&self.state.device, &render.view);
+                self.planes.insert(
+                    count,
+                    Plane {
+                        render,
+                        input,
+                        settings: layer,
+                    },
+                );
+            }
+            let plane = &mut self.planes[count];
+            plane.settings = layer;
+            // All planes submit sequentially to the same BGRA device. Share
+            // compiled shader libraries across the output and every layer,
+            // while keeping each pane's uniforms, textures and egui IDs local.
+            let libraries = &mut self.renderer.callback_resources;
+            std::mem::swap(libraries, &mut plane.render.renderer.callback_resources);
+            plane.render.draw_scene(
+                &mut Scene::single(pane),
+                frame,
+                theme,
+                live,
+                time,
+                None,
+                stats,
+            );
+            std::mem::swap(libraries, &mut plane.render.renderer.callback_resources);
+            count += 1;
+        }
+        self.planes.truncate(count);
+        let mut pane = scene.single.map(|i| &mut scene.panes[i]);
+        let target = pane.as_ref().map(|p| p.instance_id());
+        if self.target.as_deref() != target {
+            self.target = target.map(str::to_owned);
+            self.events.clear();
+            self.pointer_captured = false;
+        }
         let rect = egui::Rect::from_min_size(
             egui::Pos2::ZERO,
             egui::vec2(self.size[0] as f32, self.size[1] as f32),
@@ -196,7 +460,17 @@ impl Output {
                 ..Default::default()
             },
             |ui| {
-                pane.draw(ui, rect, frame, theme, live);
+                if let Some(pane) = pane.as_deref_mut() {
+                    ui.data_mut(|d| {
+                        d.insert_temp(
+                            egui::Id::new(crate::background::PANE_PAINTED),
+                            self.transparent,
+                        )
+                    });
+                    pane.draw(ui, rect, frame, theme, live);
+                } else {
+                    scene.background.paint(ui, rect);
+                }
             },
         );
         let jobs = self.ctx.tessellate(output.shapes, 1.0);
@@ -229,7 +503,11 @@ impl Output {
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        load: wgpu::LoadOp::Clear(if self.transparent {
+                            wgpu::Color::TRANSPARENT
+                        } else {
+                            wgpu::Color::BLACK
+                        }),
                         store: wgpu::StoreOp::Store,
                     },
                 })],
@@ -237,6 +515,39 @@ impl Output {
             });
             self.renderer
                 .render(&mut pass.forget_lifetime(), &jobs, &screen);
+        }
+        if (!self.planes.is_empty() || self.fade.is_some())
+            && let Some(mixer) = &self.mixer
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Composite layers and transition"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &self.view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            for plane in self.planes.iter().filter(|p| p.settings.opacity > 0.) {
+                mixer.blend(&mut pass, &self.state.queue, &plane.input, plane.settings);
+            }
+            if let Some(fade) = &self.fade {
+                let t = (fade.start.elapsed().as_secs_f32() / fade.duration).min(1.);
+                mixer.blend(
+                    &mut pass,
+                    &self.state.queue,
+                    &fade.input,
+                    Layer {
+                        opacity: 1. - t * t * (3. - 2. * t),
+                        blend: crate::layers::Blend::Normal,
+                        ..Default::default()
+                    },
+                );
+            }
         }
         let stride = (self.size[0] * 4).div_ceil(256) * 256;
         // Preparation compiles shaders and allocates textures, but does not
@@ -249,14 +560,7 @@ impl Output {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .pop()
-                .unwrap_or_else(|| {
-                    self.state.device.create_buffer(&wgpu::BufferDescriptor {
-                        label: Some("recording readback"),
-                        size: u64::from(stride) * u64::from(self.size[1]),
-                        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-                        mapped_at_creation: false,
-                    })
-                });
+                .unwrap_or_else(|| self.new_readback());
             encoder.copy_texture_to_buffer(
                 self.texture.as_image_copy(),
                 wgpu::TexelCopyBufferInfo {
@@ -285,7 +589,6 @@ impl Output {
             let mapped = buffer.clone();
             let send = send.clone();
             let stats = stats.clone();
-            let size = self.size;
             let buffers = self.buffers.clone();
             let order = self.order.clone();
             let sequence = self.sequence;
@@ -293,23 +596,14 @@ impl Output {
             buffer
                 .slice(..)
                 .map_async(wgpu::MapMode::Read, move |result| {
-                    let video = if result.is_ok() {
-                        let video = mapped.slice(..).get_mapped_range().ok().map(|data| {
-                            let mut bytes = Vec::with_capacity((size[0] * size[1] * 4) as usize);
-                            for row in data.chunks_exact(stride as usize).take(size[1] as usize) {
-                                bytes.extend_from_slice(&row[..size[0] as usize * 4]);
-                            }
-                            Video { bytes, time }
-                        });
-                        mapped.unmap();
-                        buffers
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .push(mapped.clone());
-                        video
-                    } else {
-                        None
-                    };
+                    let video = result.ok().map(|_| Video {
+                        pixels: Pixels::Mapped {
+                            buffer: mapped,
+                            stride: stride as usize,
+                            pool: buffers,
+                        },
+                        time,
+                    });
                     // Mapping callbacks may arrive in a different order from submissions.
                     // Keep at most three readbacks outstanding and deliver monotonic PTS.
                     order
@@ -327,8 +621,10 @@ impl Drop for Output {
     }
 }
 
+#[cfg(all(test, target_os = "macos"))]
+mod performance_test;
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     #[test]
     fn readbacks_reorder_without_blocking_and_failed_frames_leave_no_holes() {
@@ -339,7 +635,7 @@ mod tests {
         order.complete(
             2,
             Some(Video {
-                bytes: vec![2],
+                pixels: Pixels::Packed(vec![2]),
                 time: 2.0,
             }),
             &send,
@@ -351,7 +647,7 @@ mod tests {
         order.complete(
             1,
             Some(Video {
-                bytes: vec![1],
+                pixels: Pixels::Packed(vec![1]),
                 time: 1.0,
             }),
             &send,
@@ -363,7 +659,7 @@ mod tests {
         assert_eq!(pending.load(Ordering::Relaxed), 0);
         assert_eq!(stats.missed.load(Ordering::Relaxed), 1);
     }
-    fn block_on<F: std::future::Future>(future: F) -> F::Output {
+    pub(crate) fn block_on<F: std::future::Future>(future: F) -> F::Output {
         struct Wake(std::thread::Thread);
         impl std::task::Wake for Wake {
             fn wake(self: Arc<Self>) {
@@ -444,8 +740,8 @@ mod tests {
             let frame = recv
                 .recv_timeout(std::time::Duration::from_secs(5))
                 .unwrap();
-            let colors = frame
-                .bytes
+            let pixels = frame.pixels.packed(0);
+            let colors = pixels
                 .as_chunks::<4>()
                 .0
                 .iter()
@@ -542,8 +838,8 @@ mod tests {
         let frame = recv
             .recv_timeout(std::time::Duration::from_secs(5))
             .unwrap();
-        let colors = frame
-            .bytes
+        let pixels = frame.pixels.packed(0);
+        let colors = pixels
             .as_chunks::<4>()
             .0
             .iter()
@@ -569,7 +865,7 @@ mod tests {
         ))
         .unwrap();
         let scope = state.device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let audio = crate::analysis::test_audio_frame(&[
+        let mut audio = crate::analysis::test_audio_frame(&[
             (85., 0.2),
             (240., 0.18),
             (900., 0.14),
@@ -580,9 +876,16 @@ mod tests {
             ModuleKind::Cathedral,
             ModuleKind::Asterion,
             ModuleKind::Undertow,
+            ModuleKind::Tunnel,
+            ModuleKind::Hologram,
             ModuleKind::Cymatics,
         ] {
-            let count = if kind == ModuleKind::Cymatics { 5 } else { 3 };
+            let count = match kind {
+                ModuleKind::Cymatics => 5,
+                ModuleKind::Tunnel => 8,
+                ModuleKind::Hologram => 9,
+                _ => 3,
+            };
             let mut hashes = std::collections::HashSet::new();
             for form in 0..count {
                 let mut pane = ModulePane::new(kind);
@@ -593,17 +896,28 @@ mod tests {
                     let sculpture = match &mut settings {
                         ModuleSettings::Cathedral(s)
                         | ModuleSettings::Asterion(s)
-                        | ModuleSettings::Undertow(s) => s,
+                        | ModuleSettings::Undertow(s)
+                        | ModuleSettings::Tunnel(s)
+                        | ModuleSettings::Hologram(s) => s,
                         _ => unreachable!("sculpture in this contact sheet"),
                     };
-                    sculpture.form = form;
+                    if kind == ModuleKind::Tunnel {
+                        sculpture.form = form % 4;
+                        sculpture.tunnel_motion.axial = form >= 4;
+                    } else if kind == ModuleKind::Hologram && form >= 6 {
+                        sculpture.sections.view = form - 5;
+                    } else {
+                        sculpture.form = form;
+                    }
                     sculpture.auto_orbit = false;
                 }
                 pane.apply_macro_settings(&settings);
                 let mut output = Output::new(state.clone(), [640, 360], 60);
                 let (send, receive) = std::sync::mpsc::sync_channel(3);
                 let stats = Arc::new(Stats::default());
-                let frames = if kind == ModuleKind::Cymatics {
+                let frames = if kind == ModuleKind::Tunnel && form >= 4 {
+                    96
+                } else if kind == ModuleKind::Cymatics {
                     150
                 } else {
                     24
@@ -611,12 +925,16 @@ mod tests {
                 let mut timings = Vec::new();
                 let mut initial = Vec::new();
                 for tick in 0..frames {
+                    if kind == ModuleKind::Tunnel {
+                        audio.sequence = tick + 1;
+                    }
                     let began = std::time::Instant::now();
                     output.draw(
                         &mut pane,
                         &audio,
                         &theme,
-                        kind != ModuleKind::Undertow,
+                        kind != ModuleKind::Undertow
+                            && (kind != ModuleKind::Tunnel || tick % 32 < 12),
                         tick as f64 / 60.,
                         Some(&send),
                         &stats,
@@ -625,44 +943,46 @@ mod tests {
                         .device
                         .poll(wgpu::PollType::wait_indefinitely())
                         .unwrap();
-                    let mut video = receive
+                    let video = receive
                         .recv_timeout(std::time::Duration::from_secs(10))
                         .unwrap();
                     if tick > 10 {
                         timings.push(began.elapsed().as_secs_f64() * 1000.);
                     }
+                    let mut bytes = video.pixels.packed(640);
                     // Isolate the internal current from camera motion and audio.
-                    if kind == ModuleKind::Undertow {
+                    if matches!(
+                        kind,
+                        ModuleKind::Undertow | ModuleKind::Tunnel | ModuleKind::Hologram
+                    ) {
                         if tick == 0 {
-                            initial = video.bytes.clone();
+                            initial = bytes.clone();
                         } else if tick + 1 == frames {
                             let changed = initial
                                 .as_chunks::<4>()
                                 .0
                                 .iter()
-                                .zip(video.bytes.as_chunks::<4>().0)
+                                .zip(bytes.as_chunks::<4>().0)
                                 .filter(|(a, b)| (0..3).any(|i| a[i].abs_diff(b[i]) > 16))
                                 .count();
                             assert!(
                                 changed > 640 * 360 / 100,
-                                "stationary Undertow form {form}: {changed} pixels moved"
+                                "stationary {kind:?} form {form}: {changed} pixels moved"
                             );
                         }
                     }
                     if tick + 1 == frames {
-                        for pixel in video.bytes.as_chunks_mut::<4>().0 {
+                        for pixel in bytes.as_chunks_mut::<4>().0 {
                             pixel.swap(0, 2);
                         }
-                        let colors = video
-                            .bytes
+                        let colors = bytes
                             .as_chunks::<4>()
                             .0
                             .iter()
                             .map(|p| [p[0], p[1], p[2]])
                             .collect::<std::collections::HashSet<_>>();
                         assert!(colors.len() > 40, "{} form {form} is blank", kind.label());
-                        let hash = video
-                            .bytes
+                        let hash = bytes
                             .iter()
                             .fold(0u64, |h, b| h.wrapping_mul(31).wrapping_add(*b as u64));
                         hashes.insert(hash);
@@ -671,7 +991,7 @@ mod tests {
                             image::save_buffer(
                                 std::path::Path::new(&dir)
                                     .join(format!("{}-{form}.png", kind.label())),
-                                &video.bytes,
+                                &bytes,
                                 640,
                                 360,
                                 image::ColorType::Rgba8,
@@ -757,13 +1077,13 @@ mod tests {
                 let video = receive
                     .recv_timeout(std::time::Duration::from_secs(10))
                     .unwrap();
-                assert_eq!(video.bytes.len(), 640 * 360 * 4);
+                let mut bytes = video.pixels.packed(640);
+                assert_eq!(bytes.len(), 640 * 360 * 4);
                 if tick >= 30 {
                     timings.push(started.elapsed().as_secs_f64() * 1000.0);
                 }
                 std::thread::sleep(std::time::Duration::from_millis(16));
                 if tick == 89 {
-                    let mut bytes = video.bytes;
                     for pixel in bytes.as_chunks_mut::<4>().0 {
                         pixel.swap(0, 2);
                     }
@@ -822,7 +1142,6 @@ mod tests {
             let (audio_send, _audio) = std::sync::mpsc::sync_channel(3);
             let (_result, result) = std::sync::mpsc::channel();
             let mut session = Session {
-                target: pane.instance_id().into(),
                 ready,
                 armed: false,
                 audio_send,
@@ -846,7 +1165,7 @@ mod tests {
                     &mut session,
                     fps,
                     ui_frame as u64,
-                    &mut pane,
+                    &mut super::Scene::single(&mut pane),
                     &frame,
                     &theme,
                     true,
@@ -856,7 +1175,7 @@ mod tests {
                     &mut session,
                     fps,
                     ui_frame as u64,
-                    &mut pane,
+                    &mut super::Scene::single(&mut pane),
                     &frame,
                     &theme,
                     true,
@@ -1028,7 +1347,7 @@ mod tests {
                 let pixels = receive
                     .recv_timeout(std::time::Duration::from_secs(2))
                     .unwrap();
-                assert_eq!(pixels.bytes.len(), 1920 * 1080 * 4);
+                assert_eq!(pixels.pixels.packed(1920).len(), 1920 * 1080 * 4);
                 if i >= 30 {
                     timings.push(start.elapsed().as_secs_f64() * 1000.0);
                 }
@@ -1060,14 +1379,50 @@ mod tests {
         ))
         .unwrap();
         let scope = state.device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let frame = crate::analysis::test_audio_frame(&[(120.0, 0.2), (440.0, 0.15)]);
+        let frame = crate::analysis::test_audio_frame(&[
+            (65., 0.13),
+            (120.0, 0.16),
+            (440.0, 0.12),
+            (830., 0.08),
+            (1550., 0.04),
+            (3100., 0.03),
+            (7200., 0.024),
+        ]);
         let theme = crate::theme::AppTheme::default();
+        let previews = std::env::var_os("SYMPHOS_DEFAULT_PREVIEWS");
+        let size = if previews.is_some() {
+            [720, 540]
+        } else {
+            [322, 182]
+        };
+        let frames = if previews.is_some() { 60 } else { 4 };
+        if let Some(dir) = &previews {
+            std::fs::create_dir_all(dir).unwrap();
+        }
         for kind in crate::modules::ModuleKind::ALL {
-            let mut pane = crate::modules::ModulePane::new(kind);
-            let mut output = Output::new(state.clone(), [322, 182], 60);
+            let mut pane =
+                crate::modules::ModulePane::new_with_palette(kind, crate::colors::Palette::Theme);
+            pane.reconcile_signals(&Default::default());
+            let mut frame = frame.clone();
+            frame.signals = Some(Arc::default());
+            let mut history = crate::capture_history::CaptureHistory::default();
+            history.reset(frame.capture_epoch);
+            let now = std::time::Instant::now();
+            for row in 1..=120 {
+                frame.sequence = row;
+                history.push(
+                    &frame,
+                    now - std::time::Duration::from_secs_f64((120 - row) as f64 / 30.),
+                );
+            }
+            pane.ingest_input(&history.since(0), &frame);
+            let mut output = Output::new(state.clone(), size, 60);
             let (send, receive) = std::sync::mpsc::sync_channel(3);
             let stats = Arc::new(Stats::default());
-            for i in 0..4 {
+            for i in 0..frames {
+                frame.sequence += 1;
+                history.push(&frame, std::time::Instant::now());
+                pane.ingest_input(&history.since(frame.sequence - 1), &frame);
                 output.draw(
                     &mut pane,
                     &frame,
@@ -1084,9 +1439,31 @@ mod tests {
                 let image = receive
                     .recv_timeout(std::time::Duration::from_secs(2))
                     .unwrap();
-                assert_eq!(image.bytes.len(), 322 * 182 * 4, "{}", kind.label());
+                let bytes = image.pixels.packed(size[0] as usize);
+                assert_eq!(
+                    bytes.len(),
+                    (size[0] * size[1] * 4) as usize,
+                    "{}",
+                    kind.label()
+                );
+                if i == frames - 1
+                    && let Some(dir) = &previews
+                {
+                    let mut rgba = bytes.clone();
+                    for pixel in rgba.as_chunks_mut::<4>().0 {
+                        pixel.swap(0, 2);
+                    }
+                    image::save_buffer(
+                        std::path::Path::new(dir).join(format!("{kind:?}.png")),
+                        &rgba,
+                        size[0],
+                        size[1],
+                        image::ColorType::Rgba8,
+                    )
+                    .unwrap();
+                }
                 assert!(
-                    image.bytes.as_chunks::<4>().0.iter().all(|p| p[3] > 0),
+                    bytes.as_chunks::<4>().0.iter().all(|p| p[3] > 0),
                     "opaque canvas for {}",
                     kind.label()
                 );

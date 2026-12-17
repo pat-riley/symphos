@@ -5,7 +5,7 @@ use crate::signals::ui::audio_channel;
 impl SymphosApp {
     pub(super) fn signals_dock(&mut self, ui: &mut egui::Ui, rect: Rect, frame: &AnalysisFrame) {
         let mut panel = self.signal_ui.lock().unwrap_or_else(|e| e.into_inner());
-        panel.show(ui, rect, frame, false, &self.theme);
+        panel.dock(ui, rect, frame, &self.theme);
         if std::mem::take(&mut panel.master_settings_requested) {
             self.settings_window.open = true;
             self.settings_window.category = settings::Category::Audio;
@@ -32,6 +32,7 @@ impl SymphosApp {
         }
         panel.selected = Some(id);
         panel.selected_insert = None;
+        self.recording.open = false;
         panel.show_signals = true;
         self.scene_macros.open = false;
         self.inspecting_signal = true;

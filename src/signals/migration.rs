@@ -9,14 +9,22 @@ impl Bank {
             Input::Midi => Method::Midi,
             _ => return None,
         };
-        let id = self.add(method)?;
-        let d = self.channels.last_mut().unwrap();
-        d.name = match input {
+        let mut name = match input {
             Input::System => "System audio",
             Input::Lfo => "LFO",
             _ => "MIDI",
         }
-        .into();
+        .to_string();
+        if input == Input::Lfo {
+            let mut suffix = 2;
+            while self.channels.iter().any(|d| d.name == name) {
+                name = format!("LFO {suffix}");
+                suffix += 1;
+            }
+        }
+        let id = self.add(method)?;
+        let d = self.channels.last_mut().unwrap();
+        d.name = name;
         d.inserts = Some(Chain::default());
         self.sync_audio_channels();
         self.sync_slots();

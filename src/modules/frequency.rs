@@ -29,11 +29,11 @@ impl Default for FrequencySettings {
             min_hz: 20.0,
             max_hz: 20_000.0,
             gain: 0.0,
-            smoothing: 0.72,
+            smoothing: 0.38,
             frequency_smoothing: 0,
             note_labels: false,
             tuning_hz: 440.0,
-            decay: 36.0,
+            decay: 78.0,
             floor: -90.0,
             ceiling: 0.0,
         }
@@ -102,13 +102,13 @@ impl FrequencySettings {
                 "Boost or reduce displayed levels in this module. Does not change audio volume.",
             );
             ui.add(
-                crate::parameter::Parameter::new(&mut self.smoothing, 0.0..=0.98, 0.72)
+                crate::parameter::Parameter::new(&mut self.smoothing, 0.0..=0.98, 0.38)
                     .key("frequency.smoothing")
                     .text("Time smooth"),
             )
             .help_text("Higher values smooth rapid level changes; lower values respond faster.");
             ui.add(
-                crate::parameter::Parameter::new(&mut self.decay, 6.0..=96.0, 36.0)
+                crate::parameter::Parameter::new(&mut self.decay, 6.0..=96.0, 78.0)
                     .key("frequency.decay")
                     .bounds(0.0..=240.0)
                     .text("Decay dB/s"),

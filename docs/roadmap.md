@@ -13,7 +13,7 @@ integration research, but plugin implementation and framework prototypes are
 deferred while standalone audio responsiveness and usability improve.
 The [landing page brief](landing-page-brief.md) covers the separate public site.
 
-## Current priorities — 9 December 2026
+## Current priorities — 16 December 2026
 
 This branch adds a dedicated clean output window, scene-level A/B performance
 looks with macro morphing, nine original starter scenes, and a maintained release
@@ -28,11 +28,12 @@ stable-ID core, studio and season manifests. [Contributor instructions](visualiz
 and a standalone manifest checker are included. The current release work includes
 a first-party offline season pilot. Its scope and verification are tracked below.
 
-Audio responsiveness and sustained playback remain priorities. The output window
-reuses the full-resolution recording renderer; its first scope is one pinned
-component, with the editor remaining usable independently. Full-layout/layered
-output, the Export dock, installable authoring runtime, VST and community hosting remain future
-work. The pinned eframe patch addresses hidden-parent cadence for visible output.
+The audience window and Export share a GPU renderer. Follow active scene, a
+pinned pane, a four-pane mix, cuts and last-frame fades are implemented. A/B
+looks include layer opacity and placement. Artistic sketches expose a live
+input/drive trace and sensitivity, with attack and release for Punch. The first
+Export version captures clean MP4 with stereo audio on macOS. Full-layout output,
+offline rendering, VST and community hosting remain future work.
 
 Projects/scenes, scene and component presets, Undo/Redo, macros, signal insert
 chains, editable color libraries, a local macOS build, and Linux/macOS CI already
@@ -119,18 +120,20 @@ Existing projects and custom insert chains retain their behavior.
 - Validate realistic 60/120 FPS workloads and report tail latency and overruns
   alongside average FPS. Publish measured limits before promising budgets.
 
-### 3. Export workspace after the audio-response milestone
+### 3. Export workspace
 
-- Explore an **Export** dock tab beside **Signals** and **Macros**.
-- Put canvas/output size, aspect ratio and export controls in that workspace;
-  keep output resolution independent of the editor window size.
-- Begin from the existing live single-component recording implementation,
-  then define full-scene/workspace framing and export behavior explicitly.
-- Decide live recording versus offline audio-file rendering, audio routing,
-  frame rate, format, progress and cancellation behavior before implementation.
-
-Export is a follow-up design direction, not part of the initial responsiveness
-work. Existing recording remains available while the workspace is designed.
+- Implemented the [Export dock](live-recording.md) with a canvas preview, live
+  audio level, portrait, landscape, square and custom framing, 30/60/120 FPS
+  targets, storage estimate, frame counts and audio drop reporting.
+- Implemented [Layers and output](output-performance.md) with editable source
+  panes, ordered GPU compositing, Normal, Screen and Add, and saved transforms.
+- Added repeatable landscape and portrait tests using eight seconds of stereo
+  audio through the analyzer, GPU renderer and H.264/AAC encoder. The controlled
+  1080p tests on 16 December captured 958–960 of 960 frames per run after
+  shader sharing, with no audio drops. The tests do not measure the live
+  desktop refresh rate or exercise the system audio permission flow.
+- Next steps include deterministic offline audio-file rendering and optional
+  full-layout output. Frame rate remains a live target.
 
 ### 4. VST3 and other DAW integration — deferred
 

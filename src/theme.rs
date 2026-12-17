@@ -210,7 +210,7 @@ impl Default for AppearancePreferences {
             show_panel_gaps: true,
             pane_headers_on_hover: true,
             ui_scale: None,
-            default_palette: crate::colors::Palette::ClassicLed,
+            default_palette: crate::colors::Palette::Theme,
         }
     }
 }

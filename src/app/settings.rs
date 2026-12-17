@@ -10,15 +10,17 @@ pub(super) enum Category {
     Theme,
     Audio,
     Midi,
+    Controller,
     Analysis,
     Help,
 }
 impl Category {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 7] = [
         Self::Display,
         Self::Theme,
         Self::Audio,
         Self::Midi,
+        Self::Controller,
         Self::Analysis,
         Self::Help,
     ];
@@ -28,6 +30,7 @@ impl Category {
             Self::Theme => "Theme & Colors",
             Self::Audio => "Audio",
             Self::Midi => "MIDI",
+            Self::Controller => "Controller",
             Self::Analysis => "Analysis & Meters",
             Self::Help => "Help & About",
         }
@@ -283,7 +286,16 @@ impl SymphosApp {
         match category {
             Category::Theme => {
                 section(ui, "Default visualizer colors");
-                ui.label("Starting palette for new visualizers with a Palette control. Existing scenes and presets keep their colors; override individual visualizers in Appearance.");
+                ui.label("Use each sketch’s own palette or choose one for all new sketches. Saved scenes keep their colors.");
+                if ui
+                    .selectable_label(
+                        self.appearance.default_palette == crate::colors::Palette::Theme,
+                        "Use each sketch’s palette",
+                    )
+                    .clicked()
+                {
+                    self.appearance.default_palette = crate::colors::Palette::Theme;
+                }
                 ui.push_id("default-visualizer-palette", |ui| {
                     self.appearance.default_palette.controls(ui);
                 });
@@ -531,6 +543,18 @@ impl SymphosApp {
                 {
                     section(ui, "Linux capture");
                     ui.label("System output and microphone sources are provided by PipeWire. Choose the output monitor for computer playback.");
+                }
+            }
+            Category::Controller => {
+                section(ui, "Gamepad");
+                let pane = self
+                    .tiles
+                    .is_some()
+                    .then(|| &mut self.panes[self.selected_pane]);
+                if let Some(index) = self.controller.show(ui, pane) {
+                    self.begin_edit(true);
+                    self.panes[self.selected_pane].gamepad.remove(index);
+                    self.finish_edit();
                 }
             }
             Category::Midi => {

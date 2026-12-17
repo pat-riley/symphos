@@ -16,6 +16,7 @@ mod history;
 mod input_routing;
 mod menu;
 mod pane_menu;
+mod presentation;
 mod scene_library;
 mod settings;
 mod visualizer_inspector;
@@ -38,7 +39,6 @@ pub struct SymphosApp {
     design_system: crate::development::gallery::Gallery,
     midi_runtime: Option<crate::midi::Runtime>,
     controller: crate::controller::Controller,
-    controller_height: f32,
     midi_controller: crate::midi::mapping::Controller,
     signal_runtime: Option<crate::signals::Runtime>,
     signal_ui: crate::signals::ui::Shared,
@@ -113,7 +113,6 @@ impl SymphosApp {
             midi_runtime: Some(midi_runtime),
             signal_runtime,
             controller: Default::default(),
-            controller_height: 272.0,
             midi_controller: Default::default(),
             signal_ui: Default::default(),
             scene_macros: Default::default(),
@@ -337,8 +336,12 @@ impl SymphosApp {
 
     fn apply_scene(&mut self, state: crate::project::SceneState) {
         self.background = state.background;
-        self.recording.stop();
-        self.output.close();
+        if self.output.follow {
+            self.recording.transition(self.output.fade_seconds);
+        } else {
+            self.recording.stop();
+        }
+        self.output.transition();
         if let Some(midi) = &self.midi_runtime {
             self.midi_controller.reset(&midi.snapshot.load());
         }
@@ -459,6 +462,8 @@ impl SymphosApp {
             .is_none_or(|saved| serde_json::to_vec(&current).as_ref().ok() != Some(saved))
     }
     fn new_project(&mut self, ctx: &egui::Context) {
+        self.recording.stop();
+        self.output.close();
         self.history = Default::default();
         let state = crate::project::SceneState {
             background: Default::default(),
@@ -606,6 +611,8 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
     fn open_project(&mut self, path: &std::path::Path) {
         match crate::project::Project::open(path) {
             Ok(project) => {
+                self.recording.stop();
+                self.output.close();
                 self.history = Default::default();
                 self.saved_project = serde_json::to_vec(&project).ok();
                 self.scene_library.reset_project();
@@ -831,6 +838,7 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
                     crate::signals::audio::connection_picker(ui, &mut self.panes[self.selected_pane].audio_input, &audio_inputs);
                 });
                 ui.add_space(4.0);
+                self.panes[self.selected_pane].response_controls(ui);
                 let connected = {
                     let panel = self.signal_ui.lock().unwrap_or_else(|e| e.into_inner());
                     match self.panes[self.selected_pane].audio_input {
@@ -874,6 +882,7 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
                         )
                     });
                     self.panes[self.selected_pane].background = self.background;
+                    self.panes[self.selected_pane].tune_response(ui);
                     self.panes[self.selected_pane].inspector_controls(ui, frame);
                     self.background = self.panes[self.selected_pane].background;
                 });
@@ -1189,14 +1198,9 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
             && !self
                 .output
                 .preview(&mut child, canvas, self.panes[index].instance_id())
-            && !self.recording.draw(
-                &mut child,
-                canvas,
-                &mut self.panes[index],
-                frame,
-                &self.automatic_theme,
-                live,
-            )
+            && !self
+                .recording
+                .preview_pane(&mut child, canvas, self.panes[index].instance_id())
         {
             self.panes[index].draw(&mut child, canvas, frame, &self.automatic_theme, live);
         }
@@ -1309,6 +1313,8 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
             self.tiles = tree.remove(id);
         }
         self.panes[id].reset();
+        self.panes[id].layer = None;
+        self.panes[id].featured = false;
         if self.selected_pane == id {
             self.pane_highlighted = false;
         }
@@ -1341,7 +1347,7 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
         if edge == Edge::Center && self.tiles.is_some() {
             self.panes[target].external.active = None;
             self.panes[target].kind = kind;
-            self.panes[target].set_initial_palette(self.appearance.default_palette);
+            self.panes[target].start_look(self.appearance.default_palette);
             self.panes[target].reset();
             self.selected_pane = target;
             self.pane_highlighted = true;
@@ -1751,13 +1757,18 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
         );
         controls.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
         controls.spacing_mut().slider_width = (rect.width() - 90.0).clamp(60.0, 140.0);
+        let mapped = self
+            .scene_macros
+            .slots
+            .iter()
+            .any(|s| s.parameter.is_some())
+            || self.panes.iter().any(|p| p.layer.is_some());
         controls.horizontal_wrapped(|ui| {
             ui.strong("Looks");
-            let mapped = self.scene_macros.slots.iter().any(|s| s.parameter.is_some());
             for (index,label) in ["A","B"].iter().enumerate() {
                 let saved = self.scene_macros.snapshots.looks[index].is_some();
                 if ui.add_enabled(mapped,egui::Button::new(format!("Capture {label}")))
-                    .on_hover_text("Save mapped macro base values. Re-capture replaces this look; audio modulation stays live.").clicked() {
+                    .on_hover_text("Save macro values, layer opacity and placement. Audio modulation stays live.").clicked() {
                     self.scene_macros.snapshots.capture(index, &self.scene_macros.slots, &self.panes);
                 }
                 if ui.add_enabled(saved,egui::Button::new(format!("Recall {label}"))).clicked() {
@@ -1771,19 +1782,14 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
             ui.label("A ↔ B");
             ui.spacing_mut().slider_width = (ui.available_width()-8.0).clamp(40.0,260.0);
             if ui.add_enabled(matched > 0,egui::Slider::new(&mut t,0.0..=1.0).show_value(false))
-                .on_hover_text(format!("Morph {matched} shared macro parameters. Capture A, adjust controls, then capture B.")).changed() {
+                .on_hover_text(format!("Morph {matched} shared parameters or layers. Capture A, adjust controls, then capture B.")).changed() {
                 self.scene_macros.snapshots.morph(t,&mut self.panes);
             }
         });
-        if self
-            .scene_macros
-            .slots
-            .iter()
-            .all(|s| s.parameter.is_none())
-        {
+        if !mapped {
             controls.add(
                 egui::Label::new(
-                    RichText::new("Map macro controls to capture looks")
+                    RichText::new("Map controls or add layers to capture looks")
                         .small()
                         .weak(),
                 )
@@ -1885,7 +1891,8 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .show_signals;
-        let macros_open = !signals_open && self.scene_macros.open;
+        signals_open &= !self.recording.open;
+        let macros_open = !self.recording.open && !signals_open && self.scene_macros.open;
         if signals_open && self.tiles.is_none() {
             self.inspecting_signal = true;
             self.inspecting_macro = None;
@@ -1950,9 +1957,6 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
                 );
             });
         });
-        if signals_open || macros_open {
-            self.controller.open = false;
-        }
         self.scene_macros.open = macros_open;
         {
             let mut panel = self.signal_ui.lock().unwrap_or_else(|e| e.into_inner());
@@ -1985,12 +1989,17 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
                 egui::Id::new("test-visualizer-tool"),
                 tools.visualizers.rect,
             );
+            data.insert_temp(egui::Id::new("test-layers-tool"), tools.layers.rect);
             data.insert_temp(egui::Id::new("test-media-tool"), tools.media.rect)
         });
         if tools.visualizers.clicked() {
             self.media_browser.picking_for = None;
             self.manager
                 .toggle_browser(workspace_ui::BrowserTab::Visualizers);
+        }
+        if tools.layers.clicked() {
+            self.manager
+                .toggle_browser(workspace_ui::BrowserTab::Layers);
         }
         if tools.media.clicked() {
             self.media_browser.picking_for = None;
@@ -2033,6 +2042,7 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
                     );
                     self.manager_actions(actions);
                 }
+                workspace_ui::BrowserTab::Layers => self.layers_drawer(&mut drawer, library),
                 workspace_ui::BrowserTab::Media => {
                     let catalog = crate::media::catalog(&self.scenes, &self.panes);
                     let response =
@@ -2136,21 +2146,25 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
             }
             if dock_toggle(
                 ui,
-                self.controller.open,
-                "Controller",
-                "Show or hide controller inputs",
-                dock_rect.width() / 3.0,
+                self.recording.open,
+                "Export",
+                if cfg!(target_os = "macos") {
+                    "Preview and record clean output with audio · Cmd + Shift + R"
+                } else {
+                    "Preview clean output"
+                },
+                dock_rect.width() / 3.,
             )
             .clicked()
             {
-                self.controller.open = !self.controller.open;
-                self.signal_ui
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .show_signals = false;
-                self.scene_macros.open = false;
-                self.inspecting_signal = false;
-                self.inspecting_macro = None;
+                self.toggle_export();
+            }
+            if self.recording.active() {
+                ui.painter().circle_filled(
+                    dock_rect.right_top() + egui::vec2(-6., 6.),
+                    3.5,
+                    Color32::from_rgb(255, 72, 62),
+                );
             }
         });
         signals_open = self
@@ -2166,7 +2180,17 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
             self.sidebar_width,
             show_gaps,
         );
-        if signals_open {
+        if self.recording.open {
+            let dock = resize_performance_dock(
+                ui,
+                &mut layout,
+                &mut self.recording.height,
+                DockKind::Export,
+                &self.theme,
+                show_gaps,
+            );
+            self.export_dock(ui, dock, snapshot);
+        } else if signals_open {
             let dock = resize_performance_dock(
                 ui,
                 &mut layout,
@@ -2186,34 +2210,6 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
                 show_gaps,
             );
             self.scene_macro_bar(ui, dock);
-        } else if self.controller.open {
-            let dock = resize_performance_dock(
-                ui,
-                &mut layout,
-                &mut self.controller_height,
-                DockKind::Controller,
-                &self.theme,
-                show_gaps,
-            );
-            let bounds = dock.shrink(10.);
-            let mut panel = ui.new_child(
-                egui::UiBuilder::new()
-                    .id_salt("controller-dock")
-                    .max_rect(bounds),
-            );
-            panel.set_clip_rect(bounds.intersect(ui.clip_rect()));
-            let pane = self
-                .tiles
-                .is_some()
-                .then(|| &mut self.panes[self.selected_pane]);
-            let remove = self
-                .controller
-                .show(&mut panel, pane, self.midi_runtime.as_mut());
-            if let Some(index) = remove {
-                self.begin_edit(true);
-                self.panes[self.selected_pane].gamepad.remove(index);
-                self.finish_edit();
-            }
         }
         if let Some(sidebar_rect) = layout.sidebar {
             ui.painter()
@@ -2248,6 +2244,7 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
                         let mut panel = self.signal_ui.lock().unwrap_or_else(|e| e.into_inner());
                         panel.selected = Some(id);
                         panel.show_signals = true;
+                        self.recording.open = false;
                         self.scene_macros.open = false;
                         self.inspecting_macro = None;
                         self.inspecting_signal = true;
@@ -2338,7 +2335,7 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
 
 impl eframe::App for SymphosApp {
     fn requires_ui_when_hidden(&self) -> bool {
-        self.recording.active()
+        self.recording.busy()
     }
     fn raw_input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
         let pressed = input
@@ -2554,32 +2551,8 @@ impl eframe::App for SymphosApp {
             self.panes[id].ingest_input(&captures, &snapshot);
         }
         self.receive_scene_preview(ui.ctx());
-        // Render the pinned source before workspace layout: inspector/browser/fullscreen
-        // changes must never stop the audience output or simulate it a second time.
-        let ids = self.open_panes();
-        self.output
-            .settings(ui.ctx(), &self.panes, &ids, self.selected_pane);
-        if let Some(index) = self.output.source_index(&self.panes, &ids) {
-            self.panes[index].background = self.background;
-            self.panes[index].set_scene_macros(&self.scene_macros);
-            if self.recording.target() == Some(self.panes[index].instance_id()) {
-                self.recording.render_hidden(
-                    ui.ctx(),
-                    &mut self.panes[index],
-                    &snapshot,
-                    &self.automatic_theme,
-                    matches!(self.status, AudioStatus::Streaming),
-                );
-            }
-            let recording = self.recording.preview(self.panes[index].instance_id());
-            self.output.render(
-                &mut self.panes[index],
-                &snapshot,
-                &self.automatic_theme,
-                matches!(self.status, AudioStatus::Streaming),
-                recording,
-            );
-        }
+        self.recording.poll();
+        self.render_outputs(ui.ctx(), &snapshot);
         // Hidden editor textures must not accumulate updates while native
         // presentation is skipped. Capture and the selected offscreen render
         // continue independently; the editor catches up when it becomes visible.
@@ -2587,20 +2560,6 @@ impl eframe::App for SymphosApp {
             self.workspace_view(ui, rect, &snapshot, now);
         }
         self.output.show(ui.ctx());
-        if let Some(index) = self.recording.target().and_then(|target| {
-            self.open_panes()
-                .into_iter()
-                .find(|i| self.panes[*i].instance_id() == target)
-        }) {
-            self.panes[index].background = self.background;
-            self.recording.render_hidden(
-                ui.ctx(),
-                &mut self.panes[index],
-                &snapshot,
-                &self.automatic_theme,
-                matches!(self.status, AudioStatus::Streaming),
-            );
-        }
         self.show_settings(ui.ctx(), &snapshot);
         self.signal_ui
             .lock()
@@ -2658,25 +2617,6 @@ impl eframe::App for SymphosApp {
                 self.finish_edit();
             }
         }
-        if self.recording.target().is_some_and(|id| {
-            !self
-                .open_panes()
-                .iter()
-                .any(|i| self.panes[*i].instance_id() == id)
-        }) {
-            self.recording.stop();
-        }
-        let selected = self.open_panes().contains(&self.selected_pane).then(|| {
-            (
-                self.panes[self.selected_pane].instance_id(),
-                self.panes[self.selected_pane].kind.label(),
-            )
-        });
-        self.recording.show(
-            ui.ctx(),
-            selected,
-            self.engine.analysis().snapshot.load().sample_rate,
-        );
         self.performance.show(
             ui.ctx(),
             self.render_fps
@@ -2732,7 +2672,13 @@ impl eframe::App for SymphosApp {
         // egui subtracts predicted_dt internally. Compensate so a 60 FPS
         // target does not become an immediate repaint on a 120 Hz display.
         let predicted = Duration::from_secs_f32(ui.input(|i| i.predicted_dt).max(0.0));
-        ui.ctx().request_repaint_after(delay + predicted);
+        if self.recording.target_fps() == 120 {
+            // Keep a frame queued for the next display refresh. Sleeping for a
+            // full frame before requesting a redraw can miss every other vsync.
+            ui.ctx().request_repaint();
+        } else {
+            ui.ctx().request_repaint_after(delay + predicted);
+        }
     }
 }
 
@@ -2967,7 +2913,6 @@ mod workspace_interaction_tests {
         SymphosApp {
             midi_runtime: None,
             controller: Default::default(),
-            controller_height: 272.0,
             midi_controller: Default::default(),
             signal_runtime: None,
             signal_ui: Default::default(),
@@ -3581,6 +3526,7 @@ mod workspace_interaction_tests {
         assert_eq!(app.open_panes().len(), 5);
         assert_eq!(app.panes[0].kind, ModuleKind::Oscilloscope);
     }
+    mod presentation_tests;
     fn workspace_frame(
         app: &mut SymphosApp,
         ctx: &egui::Context,
@@ -4324,19 +4270,31 @@ mod workspace_interaction_tests {
         assert_eq!(app.recording.target_fps(), recording_fps);
         assert_eq!(app.selected_node, capture);
 
-        let controller = nav("Controller");
-        assert!(controller.left() >= macros.right() && controller.right() < fps.left());
-        click(&mut app, controller.center());
-        assert!(app.controller.open);
-        let out = workspace_frame(&mut app, &ctx, now, vec![]);
+        assert!(
+            ctx.data(|d| d.get_temp::<Rect>(egui::Id::new(("test-dock-toggle", "Controller"))))
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn controller_settings_are_available_without_a_device() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        app.settings_window.category = settings::Category::Controller;
+        app.settings_window.open = true;
+        let mut render = || {
+            ctx.run_ui(Default::default(), |ui| {
+                app.show_settings(ui.ctx(), &AnalysisFrame::default())
+            })
+        };
+        render().textures_delta.clear();
+        let mut out = render();
+        out.textures_delta.clear();
         assert!(
             out.shapes
                 .iter()
-                .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.job.text == "MIDI"))
+                .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.job.text=="Gamepad"))
         );
-        click(&mut app, signals.center());
-        workspace_frame(&mut app, &ctx, now, vec![]);
-        assert!(!app.controller.open && app.signal_ui.lock().unwrap().show_signals);
     }
 
     #[test]
@@ -4684,7 +4642,7 @@ mod workspace_interaction_tests {
         };
         render(&mut app, vec![]);
         let out = render(&mut app, vec![]);
-        let picker = text(&out, "Classic LED");
+        let picker = text(&out, "Default colors");
         render(
             &mut app,
             vec![egui::Event::PointerMoved(picker), button(picker, true)],
@@ -5093,7 +5051,7 @@ mod workspace_interaction_tests {
         assert!(app.pane_highlighted);
         // Empty footer space also deselects, without closing the inspector.
         let last_tab = ctx
-            .data(|d| d.get_temp::<Rect>(egui::Id::new(("test-dock-toggle", "Controller"))))
+            .data(|d| d.get_temp::<Rect>(egui::Id::new(("test-dock-toggle", "Export"))))
             .unwrap();
         click(
             &mut app,
@@ -5889,9 +5847,9 @@ mod workspace_interaction_tests {
                         );
                         if let Some(kind) = dock {
                             let height = match kind {
-                                DockKind::Controller => app.controller_height,
                                 DockKind::Signals => app.signals_height,
                                 DockKind::Macros => app.macros_height,
+                                DockKind::Export => app.recording.height,
                             };
                             let dock = dock_performance(&mut expected, height, false);
                             assert_eq!(
@@ -6222,6 +6180,7 @@ fn dock_toggle(
     let icon = match label {
         "Signals" => icons::Icon::Levels,
         "Controller" => icons::Icon::Controller,
+        "Export" => icons::Icon::Export,
         _ => icons::Icon::Knob,
     };
     let compact = width < 50.0;
@@ -6505,37 +6464,37 @@ fn workspace_layout_animated(
 
 #[derive(Clone, Copy)]
 enum DockKind {
-    Controller,
     Signals,
     Macros,
+    Export,
 }
 impl DockKind {
     fn id(self) -> &'static str {
         match self {
-            Self::Controller => "controller-resize",
             Self::Signals => "signals-resize",
             Self::Macros => "macros-resize",
+            Self::Export => "export-resize",
         }
     }
     fn label(self) -> &'static str {
         match self {
-            Self::Controller => "Controller",
             Self::Signals => "Signals",
             Self::Macros => "Macros",
+            Self::Export => "Export",
         }
     }
     fn default_height(self) -> f32 {
         match self {
-            Self::Controller => 272.0,
             Self::Signals => workspace::default_signals_height(),
             Self::Macros => workspace::default_macros_height(),
+            Self::Export => 264.,
         }
     }
     fn minimum(self) -> f32 {
         match self {
-            Self::Controller => 180.0,
             Self::Signals => crate::signals::ui::MIN_DOCK_HEIGHT,
             Self::Macros => workspace::default_macros_height(),
+            Self::Export => 152.,
         }
     }
 }

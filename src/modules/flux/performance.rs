@@ -201,7 +201,15 @@ impl Performance {
                 return 0.0;
             }
             let (a, b) = m.range();
-            (m.raw(s) + self.modulation[m as usize] * (b - a)).clamp(a, b)
+            // A full envelope should leave room to adjust the manual controls.
+            let depth = match m {
+                Macro::Swirl => 0.14,
+                Macro::Expansion => 0.63,
+                Macro::Speed | Macro::Brightness => 0.34,
+                Macro::Turbulence => 0.58,
+                _ => 1.,
+            };
+            (m.raw(s) + self.modulation[m as usize] * depth * (b - a)).clamp(a, b)
         });
         let current = self.current.get_or_insert(target);
         for (v, t) in current.iter_mut().zip(target) {
@@ -244,10 +252,12 @@ pub(super) fn orbit_position(shape: f32, a: f32, home: [f32; 3]) -> [f32; 3] {
             [theta.cos() * 0.65, home[1] * 1.1, theta.sin() * 0.65]
         }
         2 => {
-            let r = 0.65 + 0.24 * (3.0 * a).cos();
+            // Braid the knot into several fine streams with a diffuse outer veil.
+            let phase = 3. * a + home[0] * 0.28;
+            let r = 0.64 + 0.3 * phase.cos() + home[2] * 0.1;
             [
                 r * (2.0 * a).cos(),
-                0.24 * (3.0 * a).sin(),
+                0.36 * phase.sin() + home[1] * 0.1,
                 r * (2.0 * a).sin(),
             ]
         }

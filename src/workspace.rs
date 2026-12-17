@@ -391,7 +391,8 @@ fn valid_pane(pane: &PaneState) -> bool {
     if pane.instance_id.is_empty() || pane.instance_id.len() > 120 {
         return false;
     }
-    pane.gamepad.len() <= 256
+    pane.layer.is_none_or(|l| l.bounded() == l)
+        && pane.gamepad.len() <= 256
         && pane.gamepad.iter().all(|b| b.parameter.valid())
         && pane.external.valid(pane.kind)
         && pane.audio_input.valid()
@@ -460,7 +461,7 @@ pub const fn default_library_width() -> f32 {
     236.0
 }
 pub fn default_signals_height() -> f32 {
-    390.0
+    210.0
 }
 pub fn default_macros_height() -> f32 {
     320.0
@@ -484,6 +485,13 @@ impl Session {
             && !self.panes.is_empty()
             && self.panes.len() <= MAX_PANES
             && self.panes.iter().all(valid_pane)
+            && self.panes.iter().filter(|p| p.featured).count() <= 1
+            && self.panes.iter().filter(|p| p.layer.is_some()).count() <= crate::layers::MAX_LAYERS
+            && self
+                .panes
+                .iter()
+                .enumerate()
+                .all(|(i, p)| (!p.featured && p.layer.is_none()) || ids.contains(&i))
             && {
                 let mut ids = std::collections::HashSet::new();
                 self.panes.iter().all(|p| ids.insert(&p.instance_id))
@@ -526,6 +534,20 @@ impl Session {
             }
             value["layout"] = serde_json::to_value(Tile::legacy(top, splits)).ok()?;
             value["version"] = 2.into();
+        }
+        // Before per-sketch palettes, every installation stored Classic LED
+        // even if no preference was chosen. Upgrade the launch defaults once.
+        if value["panes"].as_array().is_some_and(|panes| {
+            panes
+                .first()
+                .is_some_and(|pane| pane.get("response").is_none())
+        }) {
+            if value["appearance"]["default_palette"] == "ClassicLed" {
+                value["appearance"]["default_palette"] = "Theme".into();
+            }
+            if value["signals_height"].as_f64() == Some(390.) {
+                value["signals_height"] = default_signals_height().into();
+            }
         }
         let state: Self = serde_json::from_value(value).ok()?;
         state.validate().then_some(state)
@@ -1041,6 +1063,8 @@ pub fn apply_layout(panes: &mut Vec<ModulePane>, previous: Option<&Tile>, templa
     tree.remap(&|id| slots[id]);
     for id in slots.into_iter().skip(count) {
         panes[id].reset();
+        panes[id].layer = None;
+        panes[id].featured = false;
     }
     tree
 }
@@ -1153,6 +1177,8 @@ mod tests {
                     && entry.get("Cathedral").is_none()
                     && entry.get("Asterion").is_none()
                     && entry.get("Undertow").is_none()
+                    && entry.get("Tunnel").is_none()
+                    && entry.get("Hologram").is_none()
             });
         }
         let decoded = Session::decode(&serde_json::to_vec(&legacy).unwrap()).unwrap();
@@ -1196,6 +1222,8 @@ mod tests {
                     && entry.get("Cathedral").is_none()
                     && entry.get("Asterion").is_none()
                     && entry.get("Undertow").is_none()
+                    && entry.get("Tunnel").is_none()
+                    && entry.get("Hologram").is_none()
             });
         }
         let decoded = Session::decode(&serde_json::to_vec(&legacy).unwrap()).unwrap();
@@ -1233,6 +1261,8 @@ mod tests {
                     && entry.get("Cathedral").is_none()
                     && entry.get("Asterion").is_none()
                     && entry.get("Undertow").is_none()
+                    && entry.get("Tunnel").is_none()
+                    && entry.get("Hologram").is_none()
             });
         }
         let decoded = Session::decode(&serde_json::to_vec(&legacy).unwrap()).unwrap();
@@ -1263,6 +1293,8 @@ mod tests {
                     && s.get("Cathedral").is_none()
                     && s.get("Asterion").is_none()
                     && s.get("Undertow").is_none()
+                    && s.get("Tunnel").is_none()
+                    && s.get("Hologram").is_none()
             });
             pane["macros"]["banks"].as_array_mut().unwrap().truncate(9);
             pane["macros"]["banks"][8][0]["depth"] = serde_json::json!(-0.75);
@@ -1306,6 +1338,8 @@ mod tests {
                     && s.get("Cathedral").is_none()
                     && s.get("Asterion").is_none()
                     && s.get("Undertow").is_none()
+                    && s.get("Tunnel").is_none()
+                    && s.get("Hologram").is_none()
             });
             for settings in pane["settings"].as_array_mut().unwrap() {
                 if let Some(sphere) = settings.get_mut("Sphere") {
@@ -1349,6 +1383,8 @@ mod tests {
                     && s.get("Cathedral").is_none()
                     && s.get("Asterion").is_none()
                     && s.get("Undertow").is_none()
+                    && s.get("Tunnel").is_none()
+                    && s.get("Hologram").is_none()
             });
             pane["macros"]["banks"].as_array_mut().unwrap().truncate(12);
             pane["macros"]["banks"][11][0]["depth"] = 0.6.into();
@@ -1394,6 +1430,8 @@ mod tests {
                     && s.get("Cathedral").is_none()
                     && s.get("Asterion").is_none()
                     && s.get("Undertow").is_none()
+                    && s.get("Tunnel").is_none()
+                    && s.get("Hologram").is_none()
             });
             pane["macros"]["banks"].as_array_mut().unwrap().truncate(11);
             pane["macros"]["banks"][10][0]["depth"] = 0.7.into();
@@ -1593,6 +1631,21 @@ mod tests {
         assert!(Session::decode(&serde_json::to_vec(&value).unwrap()).is_none());
     }
     #[test]
+    fn studio_defaults_migrate_once_and_allow_explicit_classic_led() {
+        use crate::colors::Palette;
+        let mut old = serde_json::to_value(session()).unwrap();
+        old["panes"][0].as_object_mut().unwrap().remove("response");
+        old["appearance"]["default_palette"] = "ClassicLed".into();
+        old["signals_height"] = 390.0.into();
+        let mut state = Session::decode(&serde_json::to_vec(&old).unwrap()).unwrap();
+        assert_eq!(state.appearance.default_palette, Palette::Theme);
+        assert_eq!(state.signals_height, default_signals_height());
+        state.appearance.default_palette = Palette::ClassicLed;
+        let restored = Session::decode(&serde_json::to_vec(&state).unwrap()).unwrap();
+        assert_eq!(restored.appearance.default_palette, Palette::ClassicLed);
+    }
+
+    #[test]
     fn old_sessions_default_appearance_and_new_preferences_roundtrip() {
         let mut value = serde_json::to_value(session()).unwrap();
         value.as_object_mut().unwrap().remove("appearance");
@@ -1621,7 +1674,7 @@ mod tests {
         assert!(old.appearance.pane_headers_on_hover);
         assert_eq!(
             old.appearance.default_palette,
-            crate::colors::Palette::ClassicLed
+            crate::colors::Palette::Theme
         );
         assert_eq!(old.appearance.theme, crate::theme::ThemeChoice::Midnight);
         assert_eq!(old.appearance.ui_scale, Some(1.3));

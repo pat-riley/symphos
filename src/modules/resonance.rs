@@ -131,14 +131,14 @@ impl Default for ResonanceSettings {
             phase_spread: 0.16,
             alternate: false,
             spectrum_layout: SpectrumLayout::Layers,
-            spectrum_depth: 0.35,
+            spectrum_depth: 0.54,
             spectrum_visibility: 0.7,
-            attack_accent: 0.15,
+            attack_accent: 0.46,
             spectrum_light: 0.55,
-            audio_expand: 0.22,
+            audio_expand: 0.34,
             audio_ripple: 0.12,
             audio_light: 0.35,
-            response_ms: 90.0,
+            response_ms: 58.0,
             frequency: FrequencySettings {
                 floor: -72.0,
                 ..Default::default()

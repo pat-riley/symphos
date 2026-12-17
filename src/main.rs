@@ -13,6 +13,7 @@ mod global_bar;
 mod help;
 mod icons;
 mod issues;
+mod layers;
 mod macros;
 mod media;
 mod midi;

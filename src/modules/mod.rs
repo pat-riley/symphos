@@ -67,6 +67,7 @@ fn new_instance_id() -> String {
 
 #[cfg(test)]
 mod reactive;
+mod response;
 mod spectral_surface;
 mod spectrogram;
 mod spectrum;
@@ -132,11 +133,13 @@ pub enum ModuleKind {
     Cathedral,
     Asterion,
     Undertow,
+    Tunnel,
+    Hologram,
     External,
 }
 
 impl ModuleKind {
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 24] = [
         Self::Waterfall,
         Self::Spectrum,
         Self::Waveform,
@@ -159,6 +162,8 @@ impl ModuleKind {
         Self::Cathedral,
         Self::Asterion,
         Self::Undertow,
+        Self::Tunnel,
+        Self::Hologram,
     ];
 
     pub fn label(self) -> &'static str {
@@ -174,6 +179,8 @@ impl ModuleKind {
             Self::Cathedral => Icon::Cathedral,
             Self::Asterion => Icon::Asterion,
             Self::Undertow => Icon::Undertow,
+            Self::Tunnel => Icon::Tunnel,
+            Self::Hologram => Icon::Hologram,
             Self::Filament => Icon::Strata,
             Self::SpectralBloom => Icon::Bars,
             Self::ParticleWaves => Icon::Strata,
@@ -215,6 +222,12 @@ impl ModuleKind {
             }
             Self::Asterion => {
                 "A branching crystalline organism unfolds through recursive space. Incoming frequency bands reshape different generations, from coral intelligence to crystalline recursion and orbital seeds. Artistic distance-field sculpture, not a biological simulation."
+            }
+            Self::Tunnel => {
+                "Fly through successive luminous spectrum gates. Place the frequency bars all around you, overhead or along the side walls. Bass accelerates flight and treble lights the guide rails."
+            }
+            Self::Hologram => {
+                "Interfering waves form a luminous volume. Explore the full field, slice it through the equator or meridian, or watch all three views in sync."
             }
             Self::Undertow => {
                 "Perforated membranes flow through a spectral aperture. Explore tidal rings, a gyroid reef and twin vortices. Audio stretches local surfaces while an independent internal current carries them through space."
@@ -285,6 +298,11 @@ pub struct ModulePane {
     /// Runtime copy of the owning scene background, also used by recording.
     pub background: crate::background::Background,
     pub audio_input: crate::signals::audio::Connection,
+    response: response::Mode,
+    pub(crate) layer: Option<crate::layers::Layer>,
+    pub(crate) featured: bool,
+    tuning: response::Tuning,
+    dynamics: response::Follower,
     input_revision: Option<(crate::signals::audio::Connection, u64, u64)>,
     silent_input: Option<AnalysisFrame>,
     instance_id: String,
@@ -314,8 +332,8 @@ pub struct ModulePane {
     veroni: Veroni,
     strata: Strata,
     flux: Flux,
-    active_sections: [usize; 22],
-    camera_runtime: [camera::Runtime; 22],
+    active_sections: [usize; ModuleKind::ALL.len()],
+    camera_runtime: [camera::Runtime; ModuleKind::ALL.len()],
     inspector_focus: Option<SettingsSection>,
     frozen: Option<FrozenFrame>,
     paused_duration: Duration,
@@ -336,6 +354,8 @@ pub enum ModuleSettings {
     Cathedral(Box<dream::Settings>),
     Asterion(Box<dream::Settings>),
     Undertow(Box<dream::Settings>),
+    Tunnel(Box<dream::Settings>),
+    Hologram(Box<dream::Settings>),
     Filament(filament::Settings),
     Orbital(Box<orbital::OrbitalSettings>),
     Milkdrop(Box<milkdrop::MilkdropSettings>),
@@ -403,6 +423,8 @@ impl ModuleSettings {
             Self::Cathedral(_) => ModuleKind::Cathedral,
             Self::Asterion(_) => ModuleKind::Asterion,
             Self::Undertow(_) => ModuleKind::Undertow,
+            Self::Tunnel(_) => ModuleKind::Tunnel,
+            Self::Hologram(_) => ModuleKind::Hologram,
             Self::Filament(_) => ModuleKind::Filament,
             Self::Resonance(_) => ModuleKind::Resonance,
             Self::Rings(_) => ModuleKind::Rings,
@@ -423,6 +445,14 @@ impl ModuleSettings {
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PaneState {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) layer: Option<crate::layers::Layer>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) featured: bool,
+    #[serde(default, skip_serializing_if = "response::Tuning::is_default")]
+    tuning: response::Tuning,
+    #[serde(default)]
+    response: response::Mode,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) gamepad: Vec<crate::controller::Binding>,
     #[serde(default, skip_serializing_if = "external::ExternalPanes::is_empty")]
@@ -435,7 +465,7 @@ pub struct PaneState {
     pub instance_id: String,
     pub kind: ModuleKind,
     #[serde(deserialize_with = "decode_sections")]
-    pub sections: [usize; 22],
+    pub sections: [usize; ModuleKind::ALL.len()],
     #[serde(default)]
     pub orbital_inspector_version: u8,
     #[serde(default)]
@@ -454,18 +484,18 @@ impl PaneState {
     }
 }
 
-// Upgrade workspaces and view presets from earlier six- through thirteen-component schemas.
+// Upgrade workspaces and view presets from earlier component schemas.
 // Only complete known legacy sets are upgraded; malformed sets still fail validation.
 fn decode_sections<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
-) -> Result<[usize; 22], D::Error> {
+) -> Result<[usize; ModuleKind::ALL.len()], D::Error> {
     let values = <Vec<usize> as serde::Deserialize>::deserialize(deserializer)?;
-    if !(6..=22).contains(&values.len()) {
+    if !(6..=ModuleKind::ALL.len()).contains(&values.len()) {
         return Err(serde::de::Error::custom(
-            "expected six to twenty-two module sections",
+            "expected a supported number of module sections",
         ));
     }
-    let mut sections = [0; 22];
+    let mut sections = [0; ModuleKind::ALL.len()];
     sections[..values.len()].copy_from_slice(&values);
     Ok(sections)
 }
@@ -474,7 +504,7 @@ fn decode_module_settings<'de, D: serde::Deserializer<'de>>(
 ) -> Result<Vec<ModuleSettings>, D::Error> {
     let mut settings = <Vec<ModuleSettings> as serde::Deserialize>::deserialize(deserializer)?;
     let legacy_len = settings.len();
-    if (6..=21).contains(&legacy_len)
+    if (6..ModuleKind::ALL.len()).contains(&legacy_len)
         && ModuleKind::ALL[..legacy_len].iter().all(|kind| {
             settings
                 .iter()
@@ -546,9 +576,11 @@ fn decode_module_settings<'de, D: serde::Deserializer<'de>>(
                 dream::Dream::new(dream::Kind::Asterion).settings_snapshot(),
             )));
         }
-        settings.push((crate::visualizer_catalog::builtin()
-            .factory(ModuleKind::Undertow)
-            .defaults)());
+        for &kind in &ModuleKind::ALL[legacy_len.max(ModuleKind::Undertow as usize)..] {
+            settings.push((crate::visualizer_catalog::builtin()
+                .factory(kind)
+                .defaults)());
+        }
     }
     Ok(settings)
 }
@@ -632,7 +664,7 @@ impl ModulePane {
                     .is_none_or(|id| bank.channels.iter().any(|d| d.id == id))
             });
             for r in &mut settings.routes {
-                if r.signal.is_none() && !(r.target.layered() && r.layer == 0) {
+                if r.signal.is_none() && !r.local() {
                     r.enabled = false;
                 }
             }
@@ -793,6 +825,10 @@ impl ModulePane {
             gamepad: self.gamepad.clone(),
             external: self.external.clone(),
             audio_input: self.audio_input,
+            response: self.response,
+            layer: self.layer,
+            featured: self.featured,
+            tuning: self.tuning,
             instance_id: self.instance_id.clone(),
             macros: Some(self.macros.clone()),
             kind: self.kind,
@@ -808,6 +844,10 @@ impl ModulePane {
 
     /// Restore an edit while preserving simulation/capture state and inspector navigation.
     pub fn restore_edit(&mut self, state: &PaneState) {
+        self.response = state.response;
+        self.layer = state.layer.map(crate::layers::Layer::bounded);
+        self.featured = state.featured;
+        self.tuning = state.tuning.bounded();
         if self.audio_input != state.audio_input {
             self.audio_input = state.audio_input;
             self.input_revision = None;
@@ -830,6 +870,10 @@ impl ModulePane {
     }
 
     pub fn restore(&mut self, state: &PaneState) {
+        self.response = state.response;
+        self.layer = state.layer.map(crate::layers::Layer::bounded);
+        self.featured = state.featured;
+        self.tuning = state.tuning.bounded();
         self.camera_runtime = std::array::from_fn(|_| Default::default());
         self.audio_input = state.audio_input;
         self.input_revision = None;
@@ -869,7 +913,17 @@ impl ModulePane {
         pane
     }
 
+    pub(crate) fn start_look(&mut self, palette: Palette) {
+        self.response = response::Mode::Punch;
+        self.tuning = Default::default();
+        self.set_initial_palette(palette);
+    }
     pub(crate) fn set_initial_palette(&mut self, palette: Palette) {
+        let palette = if palette == Palette::Theme {
+            self.kind.studio_palette()
+        } else {
+            palette
+        };
         match self.kind {
             ModuleKind::Waterfall => self.waterfall.set_palette(palette),
             ModuleKind::Sphere => self.sphere.set_palette(palette),
@@ -900,6 +954,11 @@ impl ModulePane {
         Self {
             background: Default::default(),
             audio_input: Default::default(),
+            response: response::Mode::Punch,
+            layer: None,
+            featured: false,
+            tuning: Default::default(),
+            dynamics: Default::default(),
             gamepad: Vec::new(),
             input_revision: None,
             silent_input: None,
@@ -930,7 +989,7 @@ impl ModulePane {
             veroni: Veroni::default(),
             strata: Strata::default(),
             flux: Flux::default(),
-            active_sections: [0; 22],
+            active_sections: [0; ModuleKind::ALL.len()],
             camera_runtime: std::array::from_fn(|_| Default::default()),
             inspector_focus: None,
             frozen: None,
@@ -940,6 +999,7 @@ impl ModulePane {
     }
 
     pub fn reset_capture(&mut self) {
+        self.dynamics = Default::default();
         self.last_capture = 0;
         self.waterfall.clear();
         self.sphere.clear();
@@ -959,6 +1019,7 @@ impl ModulePane {
         self.oscilloscope.clear();
     }
     pub fn reset(&mut self) {
+        self.dynamics = Default::default();
         self.last_capture = 0;
         self.frozen = None;
         self.paused_duration = Duration::ZERO;
@@ -998,7 +1059,7 @@ impl ModulePane {
             self.spectrogram.clear_cursor();
         } else {
             self.frozen = Some(FrozenFrame {
-                frame: frame.clone(),
+                frame: self.visual_frame(frame),
                 started: now,
                 time: now - self.paused_duration,
             });
@@ -1040,6 +1101,9 @@ impl ModulePane {
             ModuleKind::Flux => self.flux.reset_settings(),
             registered => self.registered.reset_settings(registered),
         }
+        self.response = response::Mode::Punch;
+        self.tuning = Default::default();
+        self.set_initial_palette(Palette::Theme);
     }
 
     #[cfg(test)]
@@ -1543,6 +1607,25 @@ impl ModulePane {
                 continue;
             }
             let time = frame.time - self.paused_duration;
+            let scaled;
+            let gain = self.visual_gain();
+            let frame = if gain != 1.
+                && matches!(
+                    self.kind,
+                    ModuleKind::Cylinder
+                        | ModuleKind::Sphere
+                        | ModuleKind::Waterfall
+                        | ModuleKind::ParticleWaves
+                        | ModuleKind::SpectralBloom
+                ) {
+                scaled = crate::capture_history::SpectralFrame {
+                    magnitudes: frame.magnitudes.iter().map(|v| v * gain).collect(),
+                    ..**frame
+                };
+                &scaled
+            } else {
+                frame.as_ref()
+            };
             match self.kind {
                 ModuleKind::Cylinder => self.cylinder.ingest(frame, time),
                 ModuleKind::Sphere => self.sphere.ingest(frame, time),
@@ -1578,6 +1661,16 @@ impl ModulePane {
             self.clear_input_history();
             self.input_revision = Some(revision);
         }
+        if !self.is_frozen() && self.kind.has_response() {
+            let source = match self.audio_input {
+                Connection::Main => Some(frame),
+                Connection::Input(_) => feed.as_ref().map(|f| f.frame.as_ref()),
+                Connection::Off => None,
+            };
+            if let Some(source) = source {
+                self.dynamics.follow(source, Instant::now(), self.tuning);
+            }
+        }
         match self.audio_input {
             Connection::Main => self.ingest(main),
             Connection::Input(_) => {
@@ -1595,6 +1688,7 @@ impl ModulePane {
     }
 
     fn clear_input_history(&mut self) {
+        self.dynamics = Default::default();
         self.last_capture = 0;
         self.waterfall.clear();
         self.sphere.clear();
@@ -1727,7 +1821,7 @@ impl ModulePane {
             }
             return;
         }
-        let routed = self.routed_frame(frame);
+        let routed = self.visual_frame(frame);
         let frame = &routed;
         let now = self.frozen.as_ref().map_or_else(
             || Instant::now() - self.paused_duration,

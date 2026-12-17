@@ -1,4 +1,4 @@
-//! Three original distance-field sculptures with bounded GPU work and shared
+//! GPU sculptures and spectral fields with bounded work and shared
 //! audio/palette/camera conventions. Settings contain no GPU or simulation state.
 mod gpu;
 use super::{
@@ -17,35 +17,170 @@ pub(super) enum Kind {
     Cathedral,
     Asterion,
     Undertow,
+    Tunnel,
+    Hologram,
 }
 impl Kind {
-    fn forms(self) -> [&'static str; 3] {
+    fn control(
+        self,
+        key: &str,
+        label: &'static str,
+        help: &'static str,
+    ) -> (&'static str, &'static str) {
+        match (self, key) {
+            (Self::Tunnel, "flow") => (
+                "Flight speed",
+                "Forward travel in the tunnel. Zero holds position while the spectrum stays live.",
+            ),
+            (Self::Tunnel, "scale") => {
+                ("Tunnel radius", "Space around the camera inside each gate.")
+            }
+            (Self::Tunnel, "thickness") => (
+                "Bar width",
+                "Space occupied by each illuminated frequency bar.",
+            ),
+            (Self::Tunnel, "twist") => (
+                "Spiral",
+                "Turn the spectrum along the tunnel, in either direction.",
+            ),
+            (Self::Tunnel, "reactivity") => (
+                "Audio drive",
+                "Height of the spectrum bars and the extra forward push on bass hits.",
+            ),
+            (Self::Tunnel, "roughness") => {
+                ("Light diffusion", "Soften the boundaries of the bars.")
+            }
+            (Self::Tunnel, "rim") => ("Guide rails", "Intensity of longitudinal guide lights."),
+            (Self::Tunnel, "specular") => {
+                ("Peak caps", "Brightness of the bright edge of each bar.")
+            }
+            (Self::Hologram, "thickness") => {
+                ("Node width", "Width of the luminous interference bands.")
+            }
+            (Self::Hologram, "twist") => ("Torsion", "Twist the wave field with depth."),
+            (Self::Hologram, "flow") => (
+                "Phase speed",
+                "Speed of wave interference, independent of camera orbit.",
+            ),
+            (Self::Hologram, "roughness") => (
+                "Softness",
+                "Diffuse the transition between bright and dark regions.",
+            ),
+            (Self::Hologram, "rim") => (
+                "Boundary",
+                "Trace the outer sphere and the section perimeter.",
+            ),
+            (Self::Hologram, "specular") => (
+                "Hot spots",
+                "White cores at points of constructive interference.",
+            ),
+            _ => (label, help),
+        }
+    }
+    fn forms(self) -> &'static [&'static str] {
         match self {
-            Self::Cathedral => ["Resonant nave", "Rose choir", "Crystal basilica"],
-            Self::Asterion => ["Coral intelligence", "Crystal recursion", "Orbital seed"],
-            Self::Undertow => ["Tidal aperture", "Gyroid reef", "Twin vortices"],
+            Self::Cathedral => &["Resonant nave", "Rose choir", "Crystal basilica"],
+            Self::Asterion => &["Coral intelligence", "Crystal recursion", "Orbital seed"],
+            Self::Undertow => &["Tidal aperture", "Gyroid reef", "Twin vortices"],
+            Self::Tunnel => &["Surround", "Overhead", "Side walls", "Double helix"],
+            Self::Hologram => &[
+                "Trefoil",
+                "Chladni lattice",
+                "Vortex rose",
+                "Twin nuclei",
+                "Honeycomb",
+                "Orbital shell",
+            ],
         }
     }
 }
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Sections {
+    pub view: usize,
+    pub slice: f32,
+}
+impl Sections {
+    fn hidden(&self) -> bool {
+        *self == Self::default()
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub(crate) struct TunnelMotion {
+    pub axial: bool,
+    pub travel_seconds: f32,
+    pub band_detail: f32,
+}
+impl Default for TunnelMotion {
+    fn default() -> Self {
+        Self {
+            axial: false,
+            travel_seconds: 1.6,
+            band_detail: 0.3,
+        }
+    }
+}
+impl TunnelMotion {
+    fn hidden(&self) -> bool {
+        *self == Self::default()
+    }
+    fn sanitize(&mut self) {
+        if !self.travel_seconds.is_finite() {
+            self.travel_seconds = Self::default().travel_seconds;
+        }
+        if !self.band_detail.is_finite() {
+            self.band_detail = Self::default().band_detail;
+        }
+        self.travel_seconds = self.travel_seconds.clamp(0.4, 4.);
+        self.band_detail = self.band_detail.clamp(0., 1.);
+    }
+
+    fn controls(&mut self, ui: &mut egui::Ui) {
+        super::property_row(ui, "Spectrum motion", |ui| {
+            super::properties_combo("tunnel-motion", ui.available_width(), 2)
+                .selected_text(if self.axial { "Axial ripples" } else { "Wrapped spectrum" })
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut self.axial, false, "Wrapped spectrum");
+                    ui.selectable_value(&mut self.axial, true, "Axial ripples");
+                }).response.help_text("Wrapped spectrum updates every gate with live audio. Axial ripples send each sound from the far end toward you.");
+        });
+        if self.axial {
+            ui.small("Live spectrum at the far end. Waves travel toward you.");
+            let defaults = Self::default();
+            ui.add(
+                Parameter::new(&mut self.travel_seconds, 0.4..=4., defaults.travel_seconds)
+                    .key("tunnel_motion.travel_seconds")
+                    .text("Travel time (s)"),
+            )
+            .help_text("Seconds for a wave to reach you, independent of flight speed.");
+            ui.add(Parameter::new(&mut self.band_detail, 0.0..=1., defaults.band_detail)
+                .key("tunnel_motion.band_detail").text("Band detail"))
+                .help_text("Blend smooth rings driven by the whole sound into individual frequency bars on each passing wave.");
+        }
+    }
+}
+
 macro_rules! parameters {
  ($($field:ident:$default:expr,$min:expr,$max:expr,$section:literal,$label:literal,$help:literal;)*)=>{
  #[derive(Clone,Debug,PartialEq,serde::Serialize,serde::Deserialize)]
  #[serde(default)]
  pub(crate) struct Settings {
-    $(pub $field:f32,)* pub form:usize,pub quality:usize,pub palette:Palette,pub frequency:FrequencySettings,
+    $(pub $field:f32,)* #[serde(skip_serializing_if="Sections::hidden")] pub sections: Sections, pub form:usize,pub quality:usize,pub palette:Palette,pub frequency:FrequencySettings,
+    #[serde(skip_serializing_if="TunnelMotion::hidden")] pub tunnel_motion:TunnelMotion,
     pub yaw:f32,pub elevation:f32,pub roll:f32,pub zoom:f32,pub pan_x:f32,pub pan_y:f32,
     pub orthographic:bool,pub auto_orbit:bool,pub orbit_speed:f32,pub camera_motion:super::camera_motion::Settings,pub show_gizmo:bool,
  }
  impl Default for Settings {fn default()->Self {Self {
-    $($field:$default,)*form:0,quality:1,palette:Palette::Ice,frequency:FrequencySettings {floor:-72.,ceiling:-6.,frequency_smoothing:2,..Default::default()},
-    yaw:0.42,elevation:0.18,roll:0.,zoom:1.,pan_x:0.,pan_y:0.,orthographic:false,auto_orbit:true,orbit_speed:3.,camera_motion:super::camera_motion::Settings::y_up_default(),show_gizmo:false,
+    $($field:$default,)*sections:Sections::default(),form:0,quality:1,palette:Palette::Ice,frequency:FrequencySettings {floor:-72.,ceiling:-6.,frequency_smoothing:2,..Default::default()},
+    tunnel_motion:TunnelMotion::default(),yaw:0.42,elevation:0.18,roll:0.,zoom:1.,pan_x:0.,pan_y:0.,orthographic:false,auto_orbit:true,orbit_speed:3.,camera_motion:super::camera_motion::Settings::y_up_default(),show_gizmo:false,
  }}}
  impl Settings {
-    fn sanitize(&mut self) {let d=Self::default();$(self.$field=if self.$field.is_finite(){self.$field.clamp($min,$max)}else{d.$field};)*self.form=self.form.min(2);self.quality=self.quality.min(2);
+    fn sanitize(&mut self, kind:Kind) {self.tunnel_motion.sanitize();let d=Self::default();$(self.$field=if self.$field.is_finite(){self.$field.clamp($min,$max)}else{d.$field};)*self.form=self.form.min(kind.forms().len()-1); self.sections.view=self.sections.view.min(3);self.sections.slice=self.sections.slice.clamp(-0.95,0.95);self.quality=self.quality.min(2);
       for (v,default,limit) in [(&mut self.yaw,d.yaw,100.),(&mut self.elevation,d.elevation,100.),(&mut self.roll,d.roll,100.),(&mut self.pan_x,0.,3.),(&mut self.pan_y,0.,3.),(&mut self.orbit_speed,3.,90.)] {*v=if v.is_finite(){v.clamp(-limit,limit)}else{default};}
       self.zoom=if self.zoom.is_finite(){self.zoom.clamp(0.25,3.)}else{1.};
     }
-    fn controls(&mut self,ui:&mut egui::Ui,section:&str){$(if section==$section && stringify!($field)!="complexity" {ui.add(Parameter::new(&mut self.$field,$min..=$max,$default).key(stringify!($field)).text($label)).help_text($help);})*}
+    fn controls(&mut self,ui:&mut egui::Ui,section:&str,kind:Kind){$(if section==$section && stringify!($field)!="complexity" {let (label,help)=kind.control(stringify!($field),$label,$help);
+        ui.add(Parameter::new(&mut self.$field,$min..=$max,$default).key(stringify!($field)).text(label)).help_text(help);})*}
  }
  };
 }
@@ -55,9 +190,9 @@ parameters! {
  thickness:0.07,0.025,0.22,"Geometry","Wall / branch thickness","Thickness of arches, crystal branches or tidal membranes. Fine detail needs higher quality.";
  twist:0.7,-3.,3.,"Geometry","Twist","Bend architecture, rotate recursive folds or twist vortex membranes.";
  flow:0.35,0.,2.,"Flow & Motion","Internal flow","Speed of internal movement. Independent of the camera's auto-orbit. Zero holds the underlying sculpture while audio remains responsive.";
- reactivity:1.,0.,2.,"Signal Response","Audio deformation","How strongly measured audio changes the shape. Bass breathes, mids reshape structure and high frequencies illuminate local detail.";
- attack_ms:35.,5.,500.,"Signal Response","Attack ms","Time for the sculpture to follow rising audio. Lower values feel more immediate.";
- release_ms:450.,30.,3000.,"Signal Response","Release ms","How slowly frequency-driven deformation relaxes. Independent of motion speed.";
+ reactivity:1.4,0.,2.,"Signal Response","Audio deformation","How strongly measured audio changes the shape. Bass breathes, mids reshape structure and high frequencies illuminate local detail.";
+ attack_ms:12.,5.,500.,"Signal Response","Attack ms","Time for the sculpture to follow rising audio. Lower values feel more immediate.";
+ release_ms:185.,30.,3000.,"Signal Response","Release ms","How slowly frequency-driven deformation relaxes. Independent of motion speed.";
  brightness:1.85,0.,4.,"Appearance","Brightness","Tone-mapped sculpture brightness; no effect on audio or geometry.";
  roughness:0.3,0.05,1.,"Appearance","Roughness","Spread the surface reflection into a softer sheen.";
  glow:0.8,0.,3.,"Appearance","Field glow","A bounded halo integrated along the viewing ray. Higher values reveal the space around the sculpture.";
@@ -70,9 +205,46 @@ parameters! {
 impl Settings {
     fn for_kind(kind: Kind) -> Self {
         let mut settings = match kind {
+            Kind::Tunnel => Self {
+                palette: Palette::Spectrum,
+                yaw: 0.,
+                elevation: 0.,
+                auto_orbit: false,
+                complexity: 6.,
+                thickness: 0.10,
+                twist: 0.42,
+                flow: 0.95,
+                glow: 1.,
+                brightness: 1.45,
+                reactivity: 1.25,
+                quality: 2,
+                frequency: FrequencySettings {
+                    floor: -65.,
+                    ceiling: -8.,
+                    frequency_smoothing: 1,
+                    decay: 95.,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            Kind::Hologram => Self {
+                palette: Palette::Iridescence,
+                yaw: 0.26,
+                elevation: 0.33,
+                orbit_speed: 6.,
+                complexity: 5.,
+                thickness: 0.093,
+                twist: 0.85,
+                flow: 0.48,
+                glow: 1.,
+                brightness: 1.7,
+                reactivity: 1.2,
+                ..Default::default()
+            },
             Kind::Cathedral => Self {
                 palette: Palette::Ice,
                 complexity: 7.,
+                zoom: 0.67,
                 thickness: 0.055,
                 yaw: 0.5,
                 elevation: 0.12,
@@ -85,7 +257,7 @@ impl Settings {
                 thickness: 0.04,
                 yaw: 0.6,
                 elevation: 0.4,
-                scale: 1.18,
+                scale: 0.89,
                 glow: 1.0,
                 ..Default::default()
             },
@@ -96,12 +268,14 @@ impl Settings {
                 yaw: 0.4,
                 elevation: 0.48,
                 twist: 1.1,
+                zoom: 1.03,
                 flow: 0.6,
                 glow: 1.1,
                 ..Default::default()
             },
         };
         let module = match kind {
+            Kind::Hologram | Kind::Tunnel => return settings,
             Kind::Cathedral => super::ModuleKind::Cathedral,
             Kind::Asterion => super::ModuleKind::Asterion,
             Kind::Undertow => super::ModuleKind::Undertow,
@@ -115,38 +289,45 @@ impl Settings {
         settings
     }
 }
-pub(super) const UNDERTOW: super::registered::Registration = super::registered::Registration {
-    id: "io.symphos.season-one.undertow",
-    kind: super::ModuleKind::Undertow,
-    sections: {
-        use super::SettingsSection::*;
-        &[Geometry, Frequency, Response, Flow, Appearance, Camera]
-    },
-    defaults: || super::ModuleSettings::Undertow(Box::new(Settings::for_kind(Kind::Undertow))),
-    normalize: |settings| undertow_settings_mut(settings).sanitize(),
-    create: |settings| {
-        let mut dream = Undertow(Dream::new(Kind::Undertow));
-        super::registered::Instance::apply(&mut dream, settings);
-        Box::new(dream)
-    },
-};
-
-fn undertow_settings_mut(settings: &mut super::ModuleSettings) -> &mut Settings {
-    let super::ModuleSettings::Undertow(s) = settings else {
-        unreachable!("Undertow registration")
+macro_rules! register {
+    ($name:ident, $kind:ident, $id:literal) => {
+        pub(super) const $name: super::registered::Registration = super::registered::Registration {
+            id: $id,
+            kind: super::ModuleKind::$kind,
+            sections: {
+                use super::SettingsSection::*;
+                &[Geometry, Frequency, Response, Flow, Appearance, Camera]
+            },
+            defaults: || super::ModuleSettings::$kind(Box::new(Settings::for_kind(Kind::$kind))),
+            normalize: |settings| {
+                let super::ModuleSettings::$kind(s) = settings else {
+                    unreachable!("registered settings")
+                };
+                s.sanitize(Kind::$kind);
+            },
+            create: |settings| {
+                let mut dream =
+                    RegisteredDream(Dream::new(Kind::$kind), super::ModuleSettings::$kind);
+                super::registered::Instance::apply(&mut dream, settings);
+                Box::new(dream)
+            },
+        };
     };
-    s
 }
+register!(UNDERTOW, Undertow, "io.symphos.season-one.undertow");
+register!(TUNNEL, Tunnel, "io.symphos.studio.tunnel");
+register!(HOLOGRAM, Hologram, "io.symphos.studio.hologram");
 
-struct Undertow(Dream);
+struct RegisteredDream(Dream, fn(Box<Settings>) -> super::ModuleSettings);
 
-impl super::registered::Instance for Undertow {
+impl super::registered::Instance for RegisteredDream {
     fn snapshot(&self) -> super::ModuleSettings {
-        super::ModuleSettings::Undertow(Box::new(self.0.settings_snapshot()))
+        (self.1)(Box::new(self.0.settings_snapshot()))
     }
     fn apply(&mut self, settings: &super::ModuleSettings) {
-        let super::ModuleSettings::Undertow(s) = settings else {
-            unreachable!("Undertow registration")
+        use super::ModuleSettings::*;
+        let (Undertow(s) | Tunnel(s) | Hologram(s)) = settings else {
+            unreachable!("registered settings")
         };
         self.0.apply_settings(s);
     }
@@ -175,6 +356,95 @@ impl super::registered::Instance for Undertow {
     }
 }
 
+const GATES: usize = 24;
+type PackedSpectrum = [[u32; 4]; BANDS / 16];
+// Row zero is always live. Peak-hold the interval between launches so a
+// transient shorter than the gate spacing cannot disappear between frames.
+struct RippleHistory {
+    rows: [PackedSpectrum; GATES],
+    features: [[f32; 4]; GATES],
+    peak: [f32; BANDS],
+    phase: f64,
+}
+impl Default for RippleHistory {
+    fn default() -> Self {
+        Self {
+            rows: Default::default(),
+            features: Default::default(),
+            peak: [0.; BANDS],
+            phase: 0.,
+        }
+    }
+}
+impl RippleHistory {
+    fn advance(&mut self, levels: &[f32; BANDS], dt: f32, seconds: f32) {
+        self.phase += f64::from(dt) * (GATES - 1) as f64 / f64::from(seconds);
+        let steps = (self.phase as usize).min(GATES);
+        self.phase = self.phase.fract();
+        if steps > 0 {
+            // Hold the last observed spectrum across skipped ticks. Only
+            // the oldest of those intervals contains the earlier peak.
+            self.rows.rotate_right(steps);
+            self.features.rotate_right(steps);
+            if steps < GATES {
+                let held = self.rows[steps];
+                let features = self.features[steps];
+                self.rows[1..steps].fill(held);
+                self.features[1..steps].fill(features);
+                self.rows[steps] = pack_spectrum(&self.peak);
+                self.features[steps] = Self::features(&self.peak);
+            } else {
+                self.rows.fill(Default::default());
+                self.features.fill(Default::default());
+            }
+            self.peak.fill(0.);
+        }
+        for (peak, level) in self.peak.iter_mut().zip(levels) {
+            *peak = peak.max(*level);
+        }
+        self.rows[0] = pack_spectrum(levels);
+        self.features[0] = Self::features(levels);
+    }
+
+    // In axial mode the 24 live-band vectors hold one summary per wave.
+    // Full spectra stay in the same packed buffer as wrapped mode.
+    fn features(levels: &[f32; BANDS]) -> [f32; 4] {
+        let mut power = 0.;
+        let mut moment = 0.;
+        let mut strongest = 0.0_f32;
+        for (i, &v) in levels.iter().enumerate() {
+            power += v;
+            moment += i as f32 * v;
+            strongest = strongest.max(v);
+        }
+        let energy = (power / BANDS as f32).sqrt() * 1.15 + strongest.sqrt() * 0.45;
+        let centroid = moment / (power.max(1e-8) * (BANDS - 1) as f32);
+        [energy.min(1.), centroid, 0., 0.]
+    }
+}
+struct GateHistory {
+    rows: [PackedSpectrum; GATES],
+    step: u64,
+}
+fn pack_spectrum(levels: &[f32; BANDS]) -> PackedSpectrum {
+    std::array::from_fn(|i| {
+        std::array::from_fn(|j| {
+            let base = i * 16 + j * 4;
+            u32::from_le_bytes(std::array::from_fn(|k| {
+                (levels[base + k].sqrt() * 255.) as u8
+            }))
+        })
+    })
+}
+impl GateHistory {
+    fn record(&mut self, step: u64, levels: &[f32; BANDS]) {
+        let row = pack_spectrum(levels);
+        let count = step.saturating_sub(self.step).min(GATES as u64) as usize;
+        self.rows.rotate_right(count);
+        self.rows[..count.max(1)].fill(row);
+        self.step = step;
+    }
+}
 pub(super) struct Dream {
     kind: Kind,
     settings: Settings,
@@ -184,6 +454,9 @@ pub(super) struct Dream {
     time: f64,
     last: Option<Instant>,
     epoch: Option<u64>,
+    // Each passing gate retains its own spectrum. Only flight needs this storage.
+    gates: Option<Box<GateHistory>>,
+    ripples: Option<Box<RippleHistory>>,
 }
 impl Dream {
     pub fn new(kind: Kind) -> Self {
@@ -196,6 +469,8 @@ impl Dream {
             time: 0.,
             last: None,
             epoch: None,
+            gates: None,
+            ripples: None,
         }
     }
     pub fn settings_snapshot(&self) -> Settings {
@@ -203,7 +478,7 @@ impl Dream {
     }
     pub fn apply_settings(&mut self, s: &Settings) {
         self.settings = s.clone();
-        self.settings.sanitize();
+        self.settings.sanitize(self.kind);
         if self.kind == Kind::Asterion {
             self.settings.complexity = self.settings.complexity.min(6.);
         }
@@ -229,70 +504,169 @@ impl Dream {
         self.bands.fill(0.);
         self.last = None;
         self.epoch = None;
+        self.gates = None;
+        self.ripples = None;
     }
     pub fn controls(&mut self, ui: &mut egui::Ui) {
-        self.settings.sanitize();
+        self.settings.sanitize(self.kind);
         let kind = self.kind;
         let s = &mut self.settings;
         settings_panel(ui, "Geometry", |ui| {
-            settings_group(ui, "Sculpture", |ui| {
-                super::property_row(ui, "Form", |ui| {
-                    super::properties_combo("dream-form", ui.available_width(), 3)
-                        .selected_text(kind.forms()[s.form])
-                        .show_ui(ui, |ui| {
-                            for (i, name) in kind.forms().iter().enumerate() {
-                                ui.selectable_value(&mut s.form, i, *name);
-                            }
-                        });
-                });
-                let maximum = if kind == Kind::Asterion { 6.0 } else { 9.0 };
-                ui.add(Parameter::new(&mut s.complexity,3.0..=maximum,5.0).key("complexity").text("Structure")).help_text("Number of acoustic ribs, recursive generations or tidal folds. Higher values create finer structure and use more GPU work.");
-                s.controls(ui, "Geometry");
-            });
-            settings_group(ui, "Starting looks", |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    for (i, name) in ["Quiet", "Luminous", "Unbound"].iter().enumerate() {
-                        if ui.button(*name).clicked() {
-                            let old_camera = (s.yaw, s.elevation, s.roll, s.zoom, s.pan_x, s.pan_y);
-                            *s = Settings::for_kind(kind);
-                            s.form = i;
-                            match i {
-                                1 => {
-                                    s.glow = 1.4;
-                                    s.thickness = 0.09;
-                                    s.flow = 0.28;
+            settings_group(
+                ui,
+                match kind {
+                    Kind::Tunnel => "Flight path",
+                    Kind::Hologram => "Wave field",
+                    _ => "Sculpture",
+                },
+                |ui| {
+                    super::property_row(
+                        ui,
+                        if kind == Kind::Tunnel {
+                            "Spectrum placement"
+                        } else {
+                            "Form"
+                        },
+                        |ui| {
+                            super::properties_combo(
+                                "dream-form",
+                                ui.available_width(),
+                                kind.forms().len(),
+                            )
+                            .selected_text(kind.forms()[s.form])
+                            .show_ui(ui, |ui| {
+                                for (i, name) in kind.forms().iter().enumerate() {
+                                    ui.selectable_value(&mut s.form, i, *name);
                                 }
-                                2 => {
-                                    s.reactivity = 1.6;
-                                    s.twist = 1.7;
-                                    s.glow = 1.2;
-                                    s.flow = 0.75;
-                                }
-                                _ => {}
+                            });
+                        },
+                    );
+                    if kind == Kind::Tunnel {
+                        s.tunnel_motion.controls(ui);
+                        if s.tunnel_motion.axial
+                            && let Some(history) = &self.ripples
+                        {
+                            ui.weak("Wave energy  ·  Far end → Camera");
+                            let (r, _) = ui.allocate_exact_size(
+                                egui::vec2(ui.available_width(), 34.),
+                                egui::Sense::hover(),
+                            );
+                            ui.painter()
+                                .rect_filled(r, 3., ui.visuals().extreme_bg_color);
+                            let width = r.width() / history.features.len() as f32;
+                            for (i, [energy, centroid, ..]) in
+                                history.features.iter().copied().enumerate()
+                            {
+                                let x = r.left() + width * (i as f32 + 0.5);
+                                let color = egui::Color32::from_rgb(67, 203, 228)
+                                    .lerp_to_gamma(egui::Color32::from_rgb(255, 185, 75), centroid);
+                                ui.painter().vline(
+                                    x,
+                                    r.bottom() - 2. - energy * (r.height() - 4.)..=r.bottom() - 2.,
+                                    (width * 0.7, color),
+                                );
                             }
-                            (s.yaw, s.elevation, s.roll, s.zoom, s.pan_x, s.pan_y) = old_camera;
                         }
                     }
+                    if kind == Kind::Hologram {
+                        let views = ["3D field", "Equator", "Meridian", "Field + sections"];
+                        super::property_row(ui, "View", |ui| {
+                            super::properties_combo("knot-view", ui.available_width(), views.len())
+                                .selected_text(views[s.sections.view])
+                                .show_ui(ui, |ui| {
+                                    for (i, label) in views.iter().enumerate() {
+                                        ui.selectable_value(&mut s.sections.view, i, *label);
+                                    }
+                                });
+                        });
+                        if s.sections.view != 0 {
+                            ui.add(Parameter::new(&mut s.sections.slice,-0.95..=0.95,0.).key("sections.slice").text("Slice position")).help_text("Move the section through the wave field. Zero passes through its center.");
+                        }
+                    }
+                    let maximum = if kind == Kind::Asterion { 6.0 } else { 9.0 };
+                    let (name, help) = match kind {
+                        Kind::Tunnel if s.tunnel_motion.axial => (
+                            "Gate density",
+                            "Depth of the live spectrum. Higher density brings the source closer.",
+                        ),
+                        Kind::Tunnel => (
+                            "Gate density",
+                            "Number of equalizer gates along the flight path.",
+                        ),
+                        Kind::Hologram => (
+                            "Wave number",
+                            "Add more standing waves and finer nodes across the field.",
+                        ),
+                        _ => (
+                            "Structure",
+                            "Number of acoustic ribs, recursive generations or tidal folds. Higher values create finer structure and use more GPU work.",
+                        ),
+                    };
+                    ui.add(
+                        Parameter::new(&mut s.complexity, 3.0..=maximum, 5.0)
+                            .key("complexity")
+                            .text(name),
+                    )
+                    .help_text(help);
+                    s.controls(ui, "Geometry", kind);
+                },
+            );
+            if !matches!(kind, Kind::Tunnel | Kind::Hologram) {
+                settings_group(ui, "Starting looks", |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        for (i, name) in ["Quiet", "Luminous", "Unbound"].iter().enumerate() {
+                            if ui.button(*name).clicked() {
+                                let old_camera =
+                                    (s.yaw, s.elevation, s.roll, s.zoom, s.pan_x, s.pan_y);
+                                *s = Settings::for_kind(kind);
+                                s.form = i;
+                                match i {
+                                    1 => {
+                                        s.glow = 1.4;
+                                        s.thickness = 0.09;
+                                        s.flow = 0.28;
+                                    }
+                                    2 => {
+                                        s.reactivity = 1.6;
+                                        s.twist = 1.7;
+                                        s.glow = 1.2;
+                                        s.flow = 0.75;
+                                    }
+                                    _ => {}
+                                }
+                                (s.yaw, s.elevation, s.roll, s.zoom, s.pan_x, s.pan_y) = old_camera;
+                            }
+                        }
+                    });
                 });
-            });
+            }
         });
-        settings_panel(ui, "Flow & Motion", |ui| s.controls(ui, "Flow & Motion"));
+        settings_panel(ui, "Flow & Motion", |ui| {
+            s.controls(ui, "Flow & Motion", kind)
+        });
         settings_panel(ui, "Frequency Range", |ui| s.frequency.range_controls(ui));
         settings_panel(ui, "Signal Response", |ui| {
             s.frequency.response_controls(ui);
             settings_group(ui, "Sculpture response", |ui| {
-                s.controls(ui, "Signal Response")
+                s.controls(ui, "Signal Response", kind)
             });
         });
         settings_panel(ui, "Appearance", |ui| {
             settings_group(ui, "Palette", |ui| s.palette.controls(ui));
-            settings_group(ui, "Material and light", |ui| s.controls(ui, "Appearance"));
+            settings_group(ui, "Material and light", |ui| {
+                s.controls(ui, "Appearance", kind)
+            });
             super::property_row(ui, "Render quality", |ui| {
                 super::properties_combo("dream-quality",ui.available_width(),3).selected_text(["Draft · 640 px","Balanced · 960 px","Fine · 1440 px"][s.quality]).show_ui(ui,|ui| {for (i,name) in ["Draft · 640 px","Balanced · 960 px","Fine · 1440 px"].iter().enumerate(){ui.selectable_value(&mut s.quality,i,*name);}}).response.help_text("Internal long-edge render budget. Audience/output canvas keeps its chosen dimensions; the sculpture is upscaled. Fine costs more GPU time.");
             });
         });
         settings_panel(ui, "Camera", |ui| {
-            ui.checkbox(&mut s.orthographic,"Orthographic").help_text("Keep parallel structures the same size at every depth. Borrowed from the plate camera; useful for graphic architectural and crystal compositions.");
+            if kind == Kind::Tunnel {
+                ui.checkbox(&mut s.orthographic, "Straight flight")
+                    .help_text("Disable the gentle bends in the flight path.");
+            } else {
+                ui.checkbox(&mut s.orthographic,"Orthographic").help_text("Keep parallel structures the same size at every depth. Borrowed from the plate camera; useful for graphic architectural and crystal compositions.");
+            }
             settings_group(ui, "Framing", |ui| {
                 for (key, label, angle) in [
                     ("yaw", "Yaw °", &mut s.yaw),
@@ -327,7 +701,7 @@ impl Dream {
         });
     }
     fn update(&mut self, audio: &AnalysisFrame, now: Instant, live: bool) {
-        self.settings.sanitize();
+        self.settings.sanitize(self.kind);
         if self.epoch != Some(audio.capture_epoch) {
             self.clear_input_history();
             self.epoch = Some(audio.capture_epoch);
@@ -338,7 +712,10 @@ impl Dream {
         self.last = Some(now);
         // Integrate the current speed so a live flow knob changes velocity
         // continuously, even after hours of playback.
-        let speed = if self.kind == Kind::Undertow {
+        let speed = if self.kind == Kind::Tunnel {
+            let bass = self.bands[..32].iter().copied().fold(0., f32::max);
+            self.settings.flow * (1. + bass * self.settings.reactivity * 0.65)
+        } else if matches!(self.kind, Kind::Undertow | Kind::Hologram) {
             self.settings.flow
         } else {
             1.
@@ -360,6 +737,16 @@ impl Dream {
                 self.settings.release_ms
             };
             *v += (target - *v) * (-(-dt * 1000. / ms).exp_m1());
+        }
+        if self.kind == Kind::Tunnel && self.settings.tunnel_motion.axial {
+            self.gates = None;
+            self.ripples.get_or_insert_with(Default::default).advance(
+                &self.bands,
+                dt,
+                self.settings.tunnel_motion.travel_seconds,
+            );
+        } else {
+            self.ripples = None;
         }
     }
     pub fn draw(
@@ -417,11 +804,35 @@ impl Dream {
         // fall between the generations/arches sampled by the distance field.
         let mut bands = [[0.; 4]; 24];
         for (i, out) in bands.iter_mut().flatten().enumerate() {
-            *out = self.bands[i.saturating_sub(7)..(i + 9).min(BANDS)]
-                .iter()
-                .copied()
-                .fold(0.0_f32, f32::max)
-                .sqrt();
+            *out = if self.kind == Kind::Tunnel {
+                self.bands[i].sqrt()
+            } else {
+                self.bands[i.saturating_sub(7)..(i + 9).min(BANDS)]
+                    .iter()
+                    .copied()
+                    .fold(0.0_f32, f32::max)
+                    .sqrt()
+            };
+        }
+        let mut history = [[[0u32; 4]; BANDS / 16]; GATES];
+        let mut travel = 0.;
+        if let Some(ripples) = &self.ripples {
+            history = ripples.rows;
+            bands = ripples.features;
+            travel = ripples.phase as f32;
+        } else if self.kind == Kind::Tunnel {
+            // Integrate speed, then split position into gate index and fraction.
+            let distance = self.time * 4.;
+            let step = distance as u64;
+            let gates = self.gates.get_or_insert_with(|| {
+                Box::new(GateHistory {
+                    rows: history,
+                    step,
+                })
+            });
+            gates.record(step, &self.bands);
+            history = gates.rows;
+            travel = distance.fract() as f32;
         }
         self.gpu.show(
             ui,
@@ -434,8 +845,26 @@ impl Dream {
                     [48., 76., 112.][s.quality],
                 ],
                 shape: [s.complexity, s.scale, s.thickness, s.twist],
-                motion: [s.flow, s.reactivity, u8::from(s.orthographic) as f32, 0.],
-                audio: [energy(0..32), energy(32..64), energy(64..96), 0.],
+                motion: [
+                    s.flow,
+                    s.reactivity,
+                    u8::from(s.orthographic) as f32,
+                    if self.kind == Kind::Tunnel {
+                        f32::from(s.tunnel_motion.axial)
+                    } else {
+                        s.sections.view as f32
+                    },
+                ],
+                audio: [
+                    energy(0..32),
+                    energy(32..64),
+                    energy(64..96),
+                    if self.kind == Kind::Tunnel {
+                        s.tunnel_motion.band_detail
+                    } else {
+                        s.sections.slice
+                    },
+                ],
                 view: [rect.aspect_ratio(), s.zoom, s.pan_x, s.pan_y],
                 axis_x: axes[0],
                 axis_y: axes[1],
@@ -446,10 +875,11 @@ impl Dream {
                 palette: [
                     gradient.count as f32,
                     u8::from(gradient.cyclic) as f32,
-                    0.,
+                    travel,
                     0.,
                 ],
                 bands,
+                history,
             },
             s.quality,
         );
@@ -485,6 +915,123 @@ mod tests {
     use super::*;
     use crate::modules::{ModuleKind, ModulePane, PaneState};
     #[test]
+    fn axial_waves_carry_transients_from_live_source_to_camera() {
+        let mut ripples = RippleHistory::default();
+        let silence = [0.; BANDS];
+        let mut bass = silence;
+        bass[0] = 1.;
+        let mut high = silence;
+        high[95] = 1.;
+        ripples.advance(&bass, 0., 1.);
+        ripples.advance(&silence, 0.02, 1.);
+        assert_eq!(ripples.rows[0], pack_spectrum(&silence));
+        ripples.advance(&high, 0.03, 1.);
+        assert_eq!(ripples.rows[0], pack_spectrum(&high));
+        assert_eq!(ripples.features[0][1], 1.);
+        assert_eq!(ripples.rows[1], pack_spectrum(&bass));
+        assert_eq!(ripples.features[1][1], 0.);
+        for _ in 0..19 {
+            ripples.advance(&silence, 0.05, 1.);
+        }
+        assert_eq!(ripples.rows[23], pack_spectrum(&bass));
+        assert_eq!(ripples.rows[22], pack_spectrum(&high));
+        ripples.advance(&silence, 0.1, 1.);
+        assert!(
+            ripples
+                .rows
+                .iter()
+                .all(|row| *row == pack_spectrum(&silence))
+        );
+    }
+
+    #[test]
+    fn axial_motion_is_independent_of_flight_and_clears_on_source_change() {
+        let mut m = Dream::new(Kind::Tunnel);
+        let mut audio = crate::analysis::test_audio_frame(&[(300., 0.2)]);
+        let start = Instant::now();
+        m.settings.flow = 0.;
+        m.settings.tunnel_motion.axial = true;
+        for tick in 0..20 {
+            audio.sequence = tick + 1;
+            m.update(
+                &audio,
+                start + std::time::Duration::from_millis(tick * 20),
+                true,
+            );
+        }
+        assert_eq!(m.time, 0.);
+        let waves = m.ripples.as_ref().unwrap();
+        assert!(waves.features[3][0] > 0.);
+        let phase = waves.phase;
+        let end = m.last.unwrap();
+        m.update(&audio, end, true);
+        assert_eq!(m.ripples.as_ref().unwrap().phase, phase);
+        audio.capture_epoch += 1;
+        m.update(&audio, end, false);
+        assert!(
+            m.ripples
+                .as_ref()
+                .unwrap()
+                .features
+                .iter()
+                .all(|row| row[0] == 0.)
+        );
+    }
+
+    #[test]
+    fn tunnel_motion_roundtrips_and_older_projects_stay_wrapped() {
+        let mut pane = ModulePane::new(ModuleKind::Tunnel);
+        let mut settings = pane.copy_settings();
+        let old = serde_json::to_value(&settings).unwrap();
+        assert!(old["Tunnel"].get("tunnel_motion").is_none());
+        assert_eq!(settings, serde_json::from_value(old).unwrap());
+        let super::super::ModuleSettings::Tunnel(s) = &mut settings else {
+            unreachable!()
+        };
+        assert!(!s.tunnel_motion.axial);
+        s.tunnel_motion.axial = true;
+        s.form = 2;
+        assert!(crate::macros::set(
+            &mut settings,
+            "tunnel_motion.travel_seconds",
+            2.5
+        ));
+        assert!(crate::macros::set(
+            &mut settings,
+            "tunnel_motion.band_detail",
+            0.75
+        ));
+        pane.apply_macro_settings(&settings);
+        assert_eq!(pane.copy_settings(), settings);
+        let saved = pane.snapshot();
+        assert_eq!(
+            saved,
+            serde_json::from_slice(&serde_json::to_vec(&saved).unwrap()).unwrap()
+        );
+    }
+
+    #[test]
+    fn a_tunnel_gate_keeps_its_sample_while_new_gates_enter() {
+        let mut history = GateHistory {
+            rows: [[[0; 4]; BANDS / 16]; GATES],
+            step: 0,
+        };
+        let mut bands = [0.; BANDS];
+        bands[0] = 1.;
+        bands[95] = 1.;
+        history.record(0, &bands);
+        let first = history.rows[0];
+        assert_eq!(first[0][0], 255);
+        assert_eq!(first[5][3], 255 << 24);
+        history.record(1, &[0.; BANDS]);
+        assert_eq!(history.rows[1], first);
+        history.record(3, &[0.; BANDS]);
+        assert_eq!(history.rows[3], first);
+        history.record(100, &[0.; BANDS]);
+        assert!(history.rows.iter().flatten().flatten().all(|&i| i == 0));
+    }
+
+    #[test]
     fn undertow_flow_changes_velocity_without_jumping_or_drifting_at_zero() {
         use std::time::Duration;
         let mut m = Dream::new(Kind::Undertow);
@@ -508,7 +1055,7 @@ mod tests {
         let original = ModulePane::new(ModuleKind::Filament).snapshot();
         let mut json = serde_json::to_value(&original).unwrap();
         json["settings"].as_array_mut().unwrap().retain(|v| {
-            ["Cathedral", "Asterion", "Undertow"]
+            ["Cathedral", "Asterion", "Undertow", "Tunnel", "Hologram"]
                 .iter()
                 .all(|k| v.get(*k).is_none())
         });
@@ -523,7 +1070,13 @@ mod tests {
     }
     #[test]
     fn measured_audio_drives_each_sculpture_and_silence_and_source_changes_release_it() {
-        for kind in [Kind::Cathedral, Kind::Asterion, Kind::Undertow] {
+        for kind in [
+            Kind::Cathedral,
+            Kind::Asterion,
+            Kind::Undertow,
+            Kind::Tunnel,
+            Kind::Hologram,
+        ] {
             let mut m = Dream::new(kind);
             let start = Instant::now();
             let mut audio = crate::analysis::test_audio_frame(&[(300., 0.2)]);
@@ -569,6 +1122,8 @@ mod tests {
             ModuleKind::Cathedral,
             ModuleKind::Asterion,
             ModuleKind::Undertow,
+            ModuleKind::Tunnel,
+            ModuleKind::Hologram,
         ] {
             let mut pane = ModulePane::new(kind);
             let mut settings = pane.copy_settings();

@@ -1,7 +1,8 @@
-//! Live selected-visualizer recording. Pixels are rendered at output resolution;
+//! Live scene recording. Pixels are rendered at output resolution;
 //! raw audio is captured before analysis gain/smoothing. Bounded queues never
 //! stall the audio callback or wait for the encoder on the UI thread.
 pub mod audio;
+mod composite;
 #[cfg(target_os = "macos")]
 mod native;
 pub(crate) mod render;
@@ -18,7 +19,7 @@ use std::{
 };
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 struct Video {
-    bytes: Vec<u8>,
+    pixels: render::Pixels,
     time: f64,
 }
 #[derive(Default)]
@@ -26,9 +27,9 @@ struct Stats {
     frames: AtomicU64,
     missed: AtomicU64,
     audio_dropped: Arc<AtomicU64>,
+    audio_frames: AtomicU64,
 }
 struct Session {
-    target: String,
     ready: Receiver<()>,
     armed: bool,
     audio_send: SyncSender<audio::Chunk>,
@@ -46,6 +47,7 @@ struct Session {
 }
 pub struct Recorder {
     pub open: bool,
+    pub height: f32,
     size: [u32; 2],
     fps: u32,
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -53,17 +55,24 @@ pub struct Recorder {
     session: Option<Session>,
     notice: Option<String>,
     preset: usize,
+    native_effects: bool,
+    #[cfg(target_os = "macos")]
+    destination: Option<PathBuf>,
 }
 impl Default for Recorder {
     fn default() -> Self {
         Self {
             open: false,
+            height: 264.,
             size: [1920, 1080],
-            fps: 60,
+            fps: 120,
             state: None,
             session: None,
             notice: None,
             preset: 0,
+            native_effects: false,
+            #[cfg(target_os = "macos")]
+            destination: None,
         }
     }
 }
@@ -74,20 +83,22 @@ impl Recorder {
         recorder
     }
     /// A live recording and an output window share the same rendered frame.
-    pub fn preview(&self, target: &str) -> Option<(egui::TextureId, [u32; 2])> {
+    pub fn preview(&self) -> Option<(egui::TextureId, [u32; 2])> {
         self.session
             .as_ref()
-            .filter(|s| s.target == target && !s.stopping)
+            .filter(|s| s.armed && !s.stopping)
             .map(|s| (s.output.id, self.size))
     }
     pub fn target_fps(&self) -> u32 {
         if self.active() { self.fps } else { 0 }
     }
-    pub fn target(&self) -> Option<&str> {
-        self.session
-            .as_ref()
-            .filter(|s| !s.stopping)
-            .map(|s| s.target.as_str())
+    pub fn canvas(&self) -> [u32; 2] {
+        self.size
+    }
+    pub fn transition(&mut self, seconds: f32) {
+        if let Some(s) = self.session.as_mut().filter(|s| s.armed && !s.stopping) {
+            s.output.transition(seconds);
+        }
     }
     pub fn active(&self) -> bool {
         self.session
@@ -110,16 +121,14 @@ impl Recorder {
         }
     }
     #[cfg(target_os = "macos")]
-    fn start(&mut self, path: PathBuf, target: String, rate: u32) -> Result<(), String> {
+    pub(crate) fn start(&mut self, path: PathBuf, rate: u32) -> Result<(), String> {
         if self.session.is_some() {
             return Err("A recording is already active or finishing.".into());
         }
         let state = self.state.clone().ok_or("GPU output is unavailable.")?;
         let size = self.size;
         let fps = self.fps;
-        if size.iter().any(|v| !(64..=4096).contains(v) || v % 2 != 0)
-            || size[0] * size[1] > 4096 * 2160
-        {
+        if !self.valid_canvas() {
             return Err(
                 "Choose even dimensions from 64 to 4096 pixels, up to 4096 × 2160 total pixels."
                     .into(),
@@ -136,6 +145,7 @@ impl Recorder {
         let counters = stats.clone();
         let stop_time = Arc::new(AtomicU64::new(0));
         let stopped = stop_time.clone();
+        let destination = path.clone();
         let worker = std::thread::Builder::new()
             .name("symphos-recording".into())
             .spawn(move || {
@@ -155,8 +165,10 @@ impl Recorder {
                 let _ = done.send(result);
             })
             .map_err(|e| e.to_string())?;
+        self.destination = Some(destination);
+        let mut output = render::Output::new(state, size, fps);
+        output.set_native_effects(self.native_effects);
         self.session = Some(Session {
-            target,
             ready,
             armed: false,
             audio_send,
@@ -165,7 +177,7 @@ impl Recorder {
             send,
             result,
             stats,
-            output: render::Output::new(state, size, fps),
+            output,
             next_frame: 0,
             last_ui_frame: None,
             stopping: false,
@@ -175,56 +187,17 @@ impl Recorder {
         self.notice = None;
         Ok(())
     }
-    /// Draw selected component exactly once, then scale its texture only for preview.
-    pub fn draw(
-        &mut self,
-        ui: &mut egui::Ui,
-        rect: egui::Rect,
-        pane: &mut crate::modules::ModulePane,
-        frame: &crate::analysis::AnalysisFrame,
-        theme: &crate::theme::AppTheme,
-        live: bool,
-    ) -> bool {
-        let Some(s) = self.session.as_mut().filter(|s| {
-            s.target == pane.instance_id() && !s.stopping && s.running.load(Ordering::Acquire)
-        }) else {
-            return false;
-        };
-        let scale = (rect.width() / self.size[0] as f32).min(rect.height() / self.size[1] as f32);
-        let dest = egui::Rect::from_center_size(
-            rect.center(),
-            egui::vec2(self.size[0] as f32 * scale, self.size[1] as f32 * scale),
-        );
-        s.output.preview_input(ui, dest);
-        Self::render_session(
-            s,
-            self.fps,
-            ui.ctx().cumulative_frame_nr(),
-            pane,
-            frame,
-            theme,
-            live,
-        );
-        if !s.armed {
-            return false;
-        }
-        if !crate::background::pane_painted(ui) {
-            pane.background.paint(ui, rect);
-        }
-        ui.painter().image(
-            s.output.id,
-            dest,
-            egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
-            egui::Color32::WHITE,
-        );
-        true
+    pub fn preview_pane(&mut self, ui: &mut egui::Ui, rect: egui::Rect, target: &str) -> bool {
+        self.session
+            .as_mut()
+            .is_some_and(|s| s.armed && !s.stopping && s.output.preview_pane(ui, rect, target))
     }
     #[allow(clippy::too_many_arguments)]
     fn render_session(
         s: &mut Session,
         fps: u32,
         ui_frame: u64,
-        pane: &mut crate::modules::ModulePane,
+        scene: &mut render::Scene<'_>,
         frame: &crate::analysis::AnalysisFrame,
         theme: &crate::theme::AppTheme,
         live: bool,
@@ -239,7 +212,9 @@ impl Recorder {
             }
             // Compile/lazily allocate the real component output before starting
             // the performance clock or tapping audio. Preview remains available.
-            s.output.draw(pane, frame, theme, live, 0.0, None, &s.stats);
+            s.output.prepare_mixer();
+            s.output
+                .draw_scene(scene, frame, theme, live, 0.0, None, &s.stats);
             s.started = Instant::now();
             s.armed = true;
             audio::install(Some(Arc::new(audio::Tap {
@@ -252,7 +227,7 @@ impl Recorder {
             // repaint would skip it whenever UI and recording cadences match.
         }
         let time = s.started.elapsed().as_secs_f64();
-        let tick = (time * f64::from(fps)).floor() as u64;
+        let tick = (time * f64::from(fps)).round() as u64;
         if tick >= s.next_frame {
             if tick > s.next_frame {
                 s.stats
@@ -261,8 +236,8 @@ impl Recorder {
             }
             // Timestamp on the requested frame grid. UI wakeup jitter must not
             // turn a 60 FPS recording into irregular 120/40 FPS packet intervals.
-            s.output.draw(
-                pane,
+            s.output.draw_scene(
+                scene,
                 frame,
                 theme,
                 live,
@@ -273,31 +248,31 @@ impl Recorder {
             s.next_frame = tick + 1;
         }
     }
-    pub fn render_hidden(
+    pub fn render(
         &mut self,
         ctx: &egui::Context,
-        pane: &mut crate::modules::ModulePane,
+        scene: &mut render::Scene<'_>,
         frame: &crate::analysis::AnalysisFrame,
         theme: &crate::theme::AppTheme,
         live: bool,
     ) {
-        if let Some(s) = self.session.as_mut().filter(|s| {
-            !s.stopping && s.running.load(Ordering::Acquire) && s.target == pane.instance_id()
-        }) {
+        if let Some(s) = self
+            .session
+            .as_mut()
+            .filter(|s| !s.stopping && s.running.load(Ordering::Acquire))
+        {
             Self::render_session(
                 s,
                 self.fps,
                 ctx.cumulative_frame_nr(),
-                pane,
+                scene,
                 frame,
                 theme,
                 live,
             );
         }
     }
-    pub fn show(&mut self, ctx: &egui::Context, selected: Option<(&str, &str)>, rate: u32) {
-        #[cfg(not(target_os = "macos"))]
-        let _ = rate;
+    pub fn poll(&mut self) {
         if let Some(session) = &self.session {
             // A stopped/hidden component no longer draws; continue delivering its
             // last GPU readbacks while the encoder drains the bounded queues.
@@ -320,110 +295,235 @@ impl Recorder {
             self.stop();
             audio::install(None);
             self.session = None;
+            if result.is_err() {
+                #[cfg(target_os = "macos")]
+                {
+                    self.destination = None;
+                }
+                self.open = true;
+            }
             self.notice = Some(result.unwrap_or_else(|e| format!("Recording failed: {e}")));
-            self.open = true;
         }
+    }
+    pub fn busy(&self) -> bool {
+        self.session.is_some()
+    }
 
-        if !self.open {
+    pub fn valid_canvas(&self) -> bool {
+        self.size
+            .iter()
+            .all(|n| (64..=4096).contains(n) && n % 2 == 0)
+            && self.size[0] * self.size[1] <= 4096 * 2160
+    }
+
+    pub fn transport(&mut self, ui: &mut egui::Ui, available: bool, rate: u32) {
+        let valid = self.valid_canvas();
+        let (label, enabled) = match &self.session {
+            Some(s) if s.stopping => ("Saving…", false),
+            Some(s) if s.armed => ("Stop & save", true),
+            Some(_) => ("Cancel", true),
+            None => ("Record…", available && valid && cfg!(target_os = "macos")),
+        };
+        let color = if self.active() {
+            egui::Color32::from_rgb(211, 54, 68)
+        } else {
+            ui.visuals().selection.bg_fill
+        };
+        let fg = if self.active() {
+            egui::Color32::WHITE
+        } else {
+            ui.visuals().selection.stroke.color
+        };
+        let response = ui.add_enabled(
+            enabled,
+            egui::Button::new(egui::RichText::new(label).color(fg).strong())
+                .fill(color)
+                .min_size(egui::vec2(95., 25.)),
+        );
+        #[cfg(test)]
+        ui.data_mut(|d| d.insert_temp(egui::Id::new("test-export-transport"), response.rect));
+        if !valid {
+            response
+                .on_disabled_hover_text("Choose even dimensions up to 4096 × 2160 total pixels.");
             return;
         }
-        let mut open = self.open;
-        let mut start = false;
-        let mut stop = false;
-        egui::Window::new("Record visualizer")
-            .open(&mut open)
-            .resizable(false)
-            .default_width(430.0)
-            .show(ctx, |ui| {
-                if let Some(session) = &self.session {
-                    ui.strong(if session.stopping {
-                        "Finishing recording…"
-                    } else if !session.armed {
-                        "Preparing recorder…"
-                    } else {
-                        "Recording performance"
-                    });
-                    let elapsed = if session.armed { session.started.elapsed().as_secs_f64() } else { 0.0 };
-                    ui.label(format!("{elapsed:.1} s · {} × {} · {} FPS target", self.size[0], self.size[1], self.fps));
-                    ui.separator();
-                    egui::Grid::new("recording-counters").num_columns(2).show(ui, |ui| {
-                        for (label, count) in [
-                            ("Captured frames", session.stats.frames.load(Ordering::Relaxed)),
-                            ("Missed frames", session.stats.missed.load(Ordering::Relaxed)),
-                            ("Dropped audio samples", session.stats.audio_dropped.load(Ordering::Relaxed)),
-                        ] {
-                            ui.label(label);
-                            ui.monospace(count.to_string());
-                            ui.end_row();
-                        }
-                    });
-                    ui.add_space(8.0);
-                    stop = ui.add_enabled(!session.stopping, egui::Button::new(if session.armed { "Stop & save" } else { "Cancel preparation" })).clicked();
-                    ui.weak("Closing this window keeps recording. Reopen it using Record Visualizer in the File menu.");
-                } else {
-                    ui.strong(selected.map_or("Select a visualizer in the workspace.", |(_, name)| name));
-                    ui.add_space(6.0);
-                    let presets = [
-                        ("Landscape · 1080p", [1920, 1080]),
-                        ("Portrait · phone", [1080, 1920]),
-                        ("Square", [1080, 1080]),
-                        ("Landscape · 4K", [3840, 2160]),
-                        ("Custom", self.size),
-                    ];
-                    egui::Grid::new("recording-options").num_columns(2).spacing([16.0, 8.0]).show(ui, |ui| {
-                        ui.label("Output size");
-                        crate::dropdown::ComboBox::from_id_salt("recording-size").width(220.0)
-                            .selected_text(presets[self.preset].0).show_ui(ui, |ui| {
-                                for (index, (label, size)) in presets.iter().enumerate() {
-                                    if ui.selectable_value(&mut self.preset, index, *label).clicked() {
-                                        self.size = *size;
-                                    }
-                                }
-                            });
-                        ui.end_row();
-                        if self.preset == 4 {
-                            ui.label("Dimensions");
-                            ui.horizontal(|ui| {
-                                ui.add(egui::DragValue::new(&mut self.size[0]).range(64..=4096).prefix("W "));
-                                ui.add(egui::DragValue::new(&mut self.size[1]).range(64..=4096).prefix("H "));
-                            });
-                            ui.end_row();
-                        }
-                        ui.label("Frame rate");
-                        crate::dropdown::ComboBox::from_id_salt("recording-rate").width(220.0)
-                            .selected_text(format!("{} FPS", self.fps)).show_ui(ui, |ui| {
-                                for fps in [30, 60, 120] {
-                                    ui.selectable_value(&mut self.fps, fps, format!("{fps} FPS"));
-                                }
-                            });
-                        ui.end_row();
-                        ui.label("Format");
-                        ui.label("H.264 · AAC stereo · MOV");
-                        ui.end_row();
-                    });
-                    ui.add_space(8.0);
-                    ui.weak("Captures this visualizer at the selected resolution with incoming audio. Live capture reports missed frames; guaranteed frame-perfect offline export is not available yet.");
-                    start = ui.add_enabled(selected.is_some() && cfg!(target_os = "macos"), egui::Button::new("Choose file & record…")).clicked();
-                    if !cfg!(target_os = "macos") {
-                        ui.weak("Live encoding currently requires macOS.");
-                    }
-                }
-                if let Some(notice) = &self.notice {
-                    ui.separator();
-                    ui.label(notice);
-                }
-            });
-        self.open = open;
-        if stop {
-            self.stop();
+        if response.clicked() {
+            self.toggle_capture(rate);
         }
-        if start {
-            #[cfg(target_os = "macos")]
-            if let Some(path) = native::choose()
-                && let Some((target, _)) = selected
-                && let Err(e) = self.start(path, target.into(), rate)
-            {
-                self.notice = Some(e);
+    }
+    pub fn toggle_capture(&mut self, rate: u32) {
+        if self.busy() {
+            self.stop();
+            return;
+        }
+        #[cfg(target_os = "macos")]
+        if let Some(path) = native::choose()
+            && let Err(e) = self.start(path, rate)
+        {
+            self.destination = None;
+            self.notice = Some(e);
+            self.open = true;
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = rate;
+    }
+    pub fn controls(&mut self, ui: &mut egui::Ui, available: bool) {
+        if let Some(notice) = &self.notice {
+            let dismiss = ui
+                .horizontal_wrapped(|ui| {
+                    #[cfg(target_os = "macos")]
+                    if let Some(path) = &self.destination
+                        && ui.small_button("Show in Finder").clicked()
+                    {
+                        let _ = std::process::Command::new("/usr/bin/open")
+                            .arg("-R")
+                            .arg(path)
+                            .status();
+                    }
+                    if ui.small_button("Dismiss").clicked() {
+                        return true;
+                    }
+                    ui.label(notice);
+                    false
+                })
+                .inner;
+            if dismiss {
+                self.notice = None;
+            }
+        }
+        let width = (ui.available_width() - 98.).clamp(92., 220.);
+        if let Some(session) = &self.session {
+            ui.strong(if session.stopping {
+                "Finishing recording…"
+            } else if !session.armed {
+                "Preparing recorder…"
+            } else {
+                "Recording performance"
+            });
+            let elapsed = if session.stopping {
+                session.stop_time.load(Ordering::Relaxed) as f64 / 1_000_000.
+            } else if session.armed {
+                session.started.elapsed().as_secs_f64()
+            } else {
+                0.0
+            };
+            ui.label(format!(
+                "{elapsed:.1} s · {} × {} · {} FPS target",
+                self.size[0], self.size[1], self.fps
+            ));
+            ui.separator();
+            egui::Grid::new("recording-counters")
+                .num_columns(2)
+                .show(ui, |ui| {
+                    for (label, count) in [
+                        (
+                            "Captured frames",
+                            session.stats.frames.load(Ordering::Relaxed),
+                        ),
+                        (
+                            "Missed frames",
+                            session.stats.missed.load(Ordering::Relaxed),
+                        ),
+                        (
+                            "Dropped audio samples",
+                            session.stats.audio_dropped.load(Ordering::Relaxed),
+                        ),
+                    ] {
+                        ui.label(label);
+                        ui.monospace(count.to_string());
+                        ui.end_row();
+                    }
+                });
+            if elapsed > 1. && session.stats.audio_frames.load(Ordering::Relaxed) == 0 {
+                ui.weak("Video only · No audio received. Check Settings → Audio.");
+            }
+            if elapsed > 0.5 && !session.stopping {
+                let fps = session.stats.frames.load(Ordering::Relaxed) as f64 / elapsed;
+                ui.label(format!("{fps:.1} FPS captured"));
+                if elapsed > 2. && fps < self.fps as f64 * 0.94 {
+                    ui.weak("Try 720p or a lower frame rate on your next take.");
+                }
+            }
+            ui.weak("Recording continues when Export is hidden.");
+        } else {
+            if !available {
+                ui.weak("Add a visualizer to start recording.");
+            }
+            let presets = [
+                ("Landscape · 1080p", [1920, 1080]),
+                ("Portrait · phone", [1080, 1920]),
+                ("Square", [1080, 1080]),
+                ("Landscape · 4K", [3840, 2160]),
+                ("Landscape · 720p", [1280, 720]),
+                ("Portrait · 720p", [720, 1280]),
+                ("Custom", self.size),
+            ];
+            egui::Grid::new("recording-options")
+                .min_col_width(66.)
+                .num_columns(2)
+                .spacing([12.0, 5.0])
+                .show(ui, |ui| {
+                    ui.label("Output size");
+                    crate::dropdown::ComboBox::from_id_salt("recording-size")
+                        .width(width)
+                        .selected_text(presets[self.preset].0)
+                        .show_ui(ui, |ui| {
+                            for (index, (label, size)) in presets.iter().enumerate() {
+                                if ui
+                                    .selectable_value(&mut self.preset, index, *label)
+                                    .clicked()
+                                {
+                                    self.size = *size;
+                                }
+                            }
+                        });
+                    ui.end_row();
+                    if self.preset == presets.len() - 1 {
+                        ui.label("Dimensions");
+                        ui.horizontal(|ui| {
+                            ui.add(
+                                egui::DragValue::new(&mut self.size[0])
+                                    .range(64..=4096)
+                                    .prefix("W "),
+                            );
+                            ui.add(
+                                egui::DragValue::new(&mut self.size[1])
+                                    .range(64..=4096)
+                                    .prefix("H "),
+                            );
+                        });
+                        ui.end_row();
+                    }
+                    ui.label("Frame rate");
+                    crate::dropdown::ComboBox::from_id_salt("recording-rate")
+                        .width(width)
+                        .selected_text(format!("{} FPS", self.fps))
+                        .show_ui(ui, |ui| {
+                            for fps in [30, 60, 120] {
+                                ui.selectable_value(&mut self.fps, fps, format!("{fps} FPS"));
+                            }
+                        });
+                    ui.end_row();
+                    ui.label("Format");
+                    ui.label("MP4 · H.264 · Stereo AAC");
+                    ui.end_row();
+                });
+            let estimated =
+                (u64::from(self.size[0]) * u64::from(self.size[1]) * u64::from(self.fps) / 5)
+                    .max(8_000_000)
+                    + 256_000;
+            ui.weak(format!(
+                "{} × {}  ·  ~{} MB/min",
+                self.size[0],
+                self.size[1],
+                estimated * 60 / 8_000_000
+            ));
+            if cfg!(target_os = "macos") {
+                ui.checkbox(&mut self.native_effects,"Full-resolution shaders")
+                    .on_hover_text("Render Spectrum Tunnel, Holographic Knot and Imagined Worlds at the full movie size. Off uses each sketch’s quality setting to favor smooth motion. This can lower captured FPS.");
+            }
+            if !cfg!(target_os = "macos") {
+                ui.weak("Live encoding currently requires macOS.");
             }
         }
     }
@@ -461,7 +561,15 @@ fn encode_performance(
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_nanos();
-    let temporary = path.with_file_name(format!(".symphos-recording-{unique}.mov"));
+    let extension = if path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("mp4"))
+    {
+        "mp4"
+    } else {
+        "mov"
+    };
+    let temporary = path.with_file_name(format!(".symphos-recording-{unique}.{extension}"));
     let result = (|| {
         let mut encoder = native::Encoder::open(&temporary, size, fps, rate)?;
         if let Some(ready) = ready {
@@ -497,6 +605,9 @@ fn encode_performance(
                     .filter(|end| chunk.time - *end < 0.1)
                     .unwrap_or(chunk.time);
                 if retry_encoder(|| encoder.audio(&chunk.samples, time))? {
+                    counters
+                        .audio_frames
+                        .fetch_add(chunk.samples.len() as u64, Ordering::Relaxed);
                     audio_end = Some(time + chunk.samples.len() as f64 / f64::from(rate));
                 } else {
                     audio_end = None;
@@ -507,7 +618,9 @@ fn encode_performance(
             }
             match video.recv_timeout(std::time::Duration::from_millis(5)) {
                 Ok(frame) => {
-                    if retry_encoder(|| encoder.video(&frame.bytes, frame.time))? {
+                    if frame.pixels.with_bytes(|bytes, stride| {
+                        retry_encoder(|| encoder.video_strided(bytes, stride, frame.time))
+                    })? {
                         counters.frames.fetch_add(1, Ordering::Relaxed);
                     } else {
                         counters.missed.fetch_add(1, Ordering::Relaxed);
@@ -534,13 +647,26 @@ fn encode_performance(
         })?;
         std::fs::rename(&temporary, &path)
             .map_err(|e| format!("Could not finish saving movie: {e}"))?;
+        let audio = if counters.audio_frames.load(Ordering::Relaxed) == 0 {
+            "Video only · No audio received".to_owned()
+        } else {
+            format!(
+                "{} dropped audio samples",
+                counters.audio_dropped.load(Ordering::Relaxed)
+            )
+        };
+        let count = counters.frames.load(Ordering::Relaxed);
+        let missed = counters.missed.load(Ordering::Relaxed);
+        let elapsed = if end > 0 {
+            end as f64 / 1_000_000.
+        } else {
+            started.elapsed().as_secs_f64()
+        };
+        let average = (count as f64 / elapsed.max(0.001)).min(fps as f64);
         Ok(format!(
-            "{}Saved {} · {} frames · {} missed frames · {} dropped audio samples",
+            "{}Saved {} · {count} frames · {average:.1} FPS · {missed} missed · {audio}",
             ended_reason.map_or(String::new(), |reason| format!("{reason}. ")),
-            path.display(),
-            counters.frames.load(Ordering::Relaxed),
-            counters.missed.load(Ordering::Relaxed),
-            counters.audio_dropped.load(Ordering::Relaxed)
+            path.display()
         ))
     })();
     if result.is_err() {
@@ -605,7 +731,7 @@ mod tests {
             for i in 0..30 {
                 let time = i as f64 / 60.0;
                 send.send(Video {
-                    bytes: vec![128; 64 * 64 * 4],
+                    pixels: render::Pixels::Packed(vec![128; 64 * 64 * 4]),
                     time,
                 })
                 .unwrap();
@@ -635,6 +761,7 @@ mod tests {
             assert!(path.metadata().unwrap().len() > 1000);
             assert_eq!(counters.frames.load(Ordering::Relaxed), 30);
             assert_eq!(notice.contains("sample rate changed"), change_rate);
+            assert_eq!(notice.contains("Video only"), !change_rate);
             assert!(!running.load(Ordering::Acquire));
         }
         // Invalid output must never replace an existing destination.
