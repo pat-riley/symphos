@@ -523,6 +523,9 @@ fn tile(ui: &mut egui::Ui, name: &str, g: Gradient, selected: bool, width: f32) 
 }
 impl Palette {
     pub fn controls(&mut self, ui: &mut egui::Ui) {
+        self.editor(ui, false);
+    }
+    pub fn editor(&mut self, ui: &mut egui::Ui, expanded: bool) {
         let theme = ui
             .ctx()
             .data(|d| d.get_temp::<AppTheme>(egui::Id::new("component-color-theme")))
@@ -593,8 +596,10 @@ impl Palette {
                     }
                 });
         });
-        let (preview, _) =
-            ui.allocate_exact_size(Vec2::new(ui.available_width(), 14.0), Sense::hover());
+        let (preview, _) = ui.allocate_exact_size(
+            Vec2::new(ui.available_width(), if expanded { 30. } else { 14. }),
+            Sense::hover(),
+        );
         paint_gradient(ui, preview, self.gradient(&theme));
         let id = ui.id().with("gradient-editor");
         let mut editor = ui
@@ -615,6 +620,7 @@ impl Palette {
         let before = editor.gradient;
         egui::CollapsingHeader::new("Edit gradient & swatches")
             .id_salt("gradient-customize")
+            .default_open(expanded)
             .show_unindented(ui, |ui| {
                 for i in 0..editor.gradient.count as usize {
                     ui.push_id(i, |ui| {

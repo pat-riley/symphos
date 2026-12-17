@@ -40,7 +40,8 @@ cargo run --release --locked
 2. Open **+** in the left rail. Drag **Frequency spectrum** to the center of a pane to replace it, or to an edge to add it alongside the current visualizer.
 3. Add **Cymatics** alongside the spectrum to see the same sound move grains across a plate. Open its inspector to change the plate shape and material.
 4. Open **Signals** to derive a control such as bass energy from the sound. Its audio output feeds visualizers. Its modulation output can drive a parameter through **Macros**.
-5. Save your project to keep the layout and mappings. Use **Layers** to mix panes, then open the **Output Window** to perform or [Export](docs/live-recording.md) to record stereo MP4 on macOS. [Output and performance controls](docs/output-performance.md)
+5. Switch to **Master** to see the composition. Open **Mixer → Mix panes** to blend up to four sources and adjust opacity and effects. Use **Layers** for stacking, transforms and still images.
+6. Save your project to keep the set. Launch looks from **Scenes**, open the [audience window](docs/output-performance.md) to perform or [Export](docs/live-recording.md) to record stereo MP4 on macOS.
 
 ## Build a visualizer
 

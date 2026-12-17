@@ -33,17 +33,17 @@ pub fn take_imports(ctx: &egui::Context, scope: u64) -> Vec<ImageAsset> {
 }
 
 pub fn scene_images(state: &SceneState) -> impl Iterator<Item = &ImageAsset> {
-    state
-        .panes
-        .iter()
-        .flat_map(|pane| &pane.settings)
-        .filter_map(|settings| {
-            if let ModuleSettings::Waterfall(settings) = settings {
-                settings.imported_image()
-            } else {
-                None
-            }
-        })
+    state.panes.iter().flat_map(|pane| {
+        pane.layer_image
+            .iter()
+            .chain(pane.settings.iter().filter_map(|settings| {
+                if let ModuleSettings::Waterfall(settings) = settings {
+                    settings.imported_image()
+                } else {
+                    None
+                }
+            }))
+    })
 }
 
 /// Generic project resources. Opaque files are cataloged without decoding video
@@ -172,7 +172,7 @@ pub fn entries(book: &crate::scenes::Book, panes: &[ModulePane]) -> Vec<Entry> {
         .current()
         .map_or("Current scene", |scene| scene.name.as_str());
     for pane in panes {
-        if let Some(image) = pane.imported_image() {
+        for image in pane.imported_image().into_iter().chain(&pane.layer_image) {
             add(image, Some(current_name.to_owned()));
         }
     }
@@ -307,7 +307,7 @@ impl Browser {
     pub fn retain_uploads(&mut self, media: &mut Vec<Resource>, panes: &[ModulePane]) {
         self.seen_presets.retain(|preset| preset.strong_count() > 0);
         for pane in panes {
-            if let Some(image) = pane.imported_image() {
+            for image in pane.imported_image().into_iter().chain(&pane.layer_image) {
                 remember(media, image.clone());
             }
             for preset in pane

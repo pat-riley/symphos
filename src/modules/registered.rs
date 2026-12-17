@@ -19,6 +19,7 @@ pub(super) trait Instance {
     fn snapshot(&self) -> ModuleSettings;
     fn apply(&mut self, settings: &ModuleSettings);
     fn controls(&mut self, ui: &mut Ui);
+    fn current_palette(&self) -> Palette;
     fn set_palette(&mut self, palette: Palette);
     fn camera(&mut self) -> Option<&mut dyn camera::Controlled>;
     fn clear_input(&mut self);

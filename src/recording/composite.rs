@@ -4,12 +4,12 @@ use crate::layers::{Blend, Layer};
 use eframe::egui_wgpu::wgpu as w;
 
 pub struct Mixer {
-    pipelines: [w::RenderPipeline; 3],
+    pipelines: [w::RenderPipeline; 4],
     sampler: w::Sampler,
 }
 pub struct Input {
     buffer: w::Buffer,
-    groups: [w::BindGroup; 3],
+    groups: [w::BindGroup; 4],
 }
 impl Mixer {
     pub fn new(device: &w::Device) -> Self {
@@ -26,10 +26,14 @@ impl Mixer {
             w::BlendFactor::OneMinusSrcAlpha,
             w::BlendFactor::One,
             w::BlendFactor::OneMinusSrc,
+            w::BlendFactor::Src,
         ]
         .map(|dst_factor| {
             let mut blend = w::BlendState::PREMULTIPLIED_ALPHA_BLENDING;
             blend.color.dst_factor = dst_factor;
+            if dst_factor == w::BlendFactor::Src {
+                blend.color.src_factor = w::BlendFactor::Zero;
+            }
             device.create_render_pipeline(&w::RenderPipelineDescriptor {
                 label: Some("Layer blend"),
                 layout: None,
@@ -60,7 +64,7 @@ impl Mixer {
     }
     pub fn input(&self, device: &w::Device, view: &w::TextureView) -> Input {
         let buffer = device.create_buffer(&w::BufferDescriptor {
-            size: 16,
+            size: 48,
             usage: w::BufferUsages::UNIFORM | w::BufferUsages::COPY_DST,
             label: Some("Layer transform"),
             mapped_at_creation: false,
@@ -93,6 +97,7 @@ impl Mixer {
         queue: &w::Queue,
         input: &Input,
         layer: Layer,
+        time: f64,
     ) {
         let Layer {
             opacity,
@@ -106,11 +111,28 @@ impl Mixer {
             Blend::Normal => 0,
             Blend::Add => 1,
             Blend::Screen => 2,
+            Blend::Multiply => 3,
         };
+        let fx = layer.fx.active();
         queue.write_buffer(
             &input.buffer,
             0,
-            [opacity, scale, x, y].map(f32::to_ne_bytes).as_flattened(),
+            [
+                opacity,
+                scale,
+                x,
+                y,
+                fx.exposure.exp2(),
+                fx.contrast,
+                fx.saturation,
+                fx.bloom,
+                fx.grain,
+                fx.vignette,
+                (time * 120.).floor() as f32,
+                f32::from(blend == Blend::Multiply),
+            ]
+            .map(f32::to_ne_bytes)
+            .as_flattened(),
         );
         pass.set_pipeline(&self.pipelines[index]);
         pass.set_bind_group(0, &input.groups[index], &[]);

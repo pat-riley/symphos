@@ -12,6 +12,8 @@ pub enum InspectAction {
 #[serde(default)]
 pub struct SceneMacros {
     pub open: bool,
+    #[serde(skip_serializing_if = "crate::layers::Master::is_default")]
+    pub master: crate::layers::Master,
     pub snapshots: super::snapshots::Snapshots,
     pub slots: [Slot; 12],
     pub midi: Vec<crate::midi::mapping::Mapping>,
@@ -20,6 +22,7 @@ impl Default for SceneMacros {
     fn default() -> Self {
         Self {
             open: true,
+            master: Default::default(),
             snapshots: Default::default(),
             slots: std::array::from_fn(|_| Slot::default()),
             midi: Vec::new(),
@@ -27,6 +30,49 @@ impl Default for SceneMacros {
     }
 }
 impl SceneMacros {
+    pub fn capture_mix(&mut self, index: usize, panes: &[ModulePane]) {
+        if self.slots.iter().all(|s| s.parameter.is_none())
+            && panes.iter().all(|p| p.layer.is_none())
+        {
+            self.snapshots.looks[index] = None;
+        }
+        self.snapshots.capture(index, &self.slots, panes);
+        let look = self.snapshots.looks[index].get_or_insert_with(|| super::snapshots::Look {
+            master: None,
+            values: Vec::new(),
+            layers: Vec::new(),
+        });
+        look.master = Some(crate::layers::Master {
+            cc: None,
+            ..self.master
+        });
+        self.snapshots.position = index as f32;
+    }
+    pub fn recall_mix(&mut self, index: usize, panes: &mut [ModulePane]) {
+        if let Some(master) = self.snapshots.looks[index].as_ref().and_then(|l| l.master) {
+            self.master = crate::layers::Master {
+                cc: self.master.cc,
+                ..master
+            };
+        }
+        self.snapshots.recall(index, panes);
+    }
+    pub fn morph_mix(&mut self, t: f32, panes: &mut [ModulePane]) {
+        if !t.is_finite() {
+            return;
+        }
+        let t = t.clamp(0., 1.);
+        if let [Some(a), Some(b)] = self
+            .snapshots
+            .looks
+            .each_ref()
+            .map(|l| l.as_ref().and_then(|l| l.master))
+        {
+            self.master.level = egui::lerp(a.level..=b.level, t);
+            self.master.fx = a.fx.morph(b.fx, t);
+        }
+        self.snapshots.morph(t, panes);
+    }
     pub fn from_legacy(panes: &[PaneState], selected: usize) -> Self {
         // Normalize older named artistic routes before importing their macro bank.
         let normalized: Vec<_> = panes
@@ -129,7 +175,8 @@ impl SceneMacros {
     }
     pub fn valid(&self, panes: &[PaneState]) -> bool {
         let mut targets = std::collections::HashSet::new();
-        self.snapshots.valid(panes)
+        self.master.valid()
+            && self.snapshots.valid(panes)
             && self.midi.len() <= 256
             && self.midi.iter().all(|m| {
                 targets.insert((
@@ -226,7 +273,7 @@ impl SceneMacros {
             if let Some(saved) = look {
                 saved.values.retain(|v| v.target.pane != id);
                 saved.layers.retain(|l| l.pane != id);
-                if saved.values.is_empty() && saved.layers.is_empty() {
+                if saved.master.is_none() && saved.values.is_empty() && saved.layers.is_empty() {
                     *look = None;
                 }
             }

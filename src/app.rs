@@ -15,10 +15,12 @@ use crate::theme::{AppTheme, AppearancePreferences};
 mod history;
 mod input_routing;
 mod menu;
+mod mixer;
 mod pane_menu;
 mod presentation;
 mod scene_library;
 mod settings;
+mod studio;
 mod visualizer_inspector;
 use crate::workspace::{self, Axis, Edge, MAX_PANES, PresetContent, Session, Storage, Tile};
 use crate::workspace_ui::{self, DragPayload, Manager, Scope};
@@ -35,6 +37,7 @@ pub struct SymphosApp {
     frame_pacer: crate::performance::Pacer,
     recording: crate::recording::Recorder,
     output: crate::output::Window,
+    studio: studio::Studio,
     #[cfg(feature = "development")]
     design_system: crate::development::gallery::Gallery,
     midi_runtime: Option<crate::midi::Runtime>,
@@ -185,6 +188,7 @@ impl SymphosApp {
             inspecting_signal: false,
             inspecting_macro: None,
             help_open: false,
+            studio: Default::default(),
             global_bar: GlobalBar::default(),
             tiles: Some(Tile::default_view()),
             storage: Storage::new(dir),
@@ -336,6 +340,9 @@ impl SymphosApp {
 
     fn apply_scene(&mut self, state: crate::project::SceneState) {
         self.background = state.background;
+        self.studio.fx_target = None;
+        self.studio.learn = None;
+        self.studio.serial = None;
         if self.output.follow {
             self.recording.transition(self.output.fade_seconds);
         } else {
@@ -1313,7 +1320,9 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
             self.tiles = tree.remove(id);
         }
         self.panes[id].reset();
+        self.studio.learn = None;
         self.panes[id].layer = None;
+        self.panes[id].layer_image = None;
         self.panes[id].featured = false;
         if self.selected_pane == id {
             self.pane_highlighted = false;
@@ -1341,6 +1350,7 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
     }
 
     fn add_component(&mut self, kind: ModuleKind, target: usize, edge: Edge) {
+        self.studio.master_view = false;
         if !crate::visualizer_catalog::season::available(kind) {
             return;
         }
@@ -1663,6 +1673,7 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
                 self.media_browser.scope,
             )
         });
+        self.poll_layer_image();
         for image in crate::media::take_imports(ui.ctx(), self.media_browser.scope) {
             crate::media::remember(&mut self.scenes.media, image);
         }
@@ -1767,12 +1778,12 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
             ui.strong("Looks");
             for (index,label) in ["A","B"].iter().enumerate() {
                 let saved = self.scene_macros.snapshots.looks[index].is_some();
-                if ui.add_enabled(mapped,egui::Button::new(format!("Capture {label}")))
-                    .on_hover_text("Save macro values, layer opacity and placement. Audio modulation stays live.").clicked() {
-                    self.scene_macros.snapshots.capture(index, &self.scene_macros.slots, &self.panes);
+                if ui.button(format!("Capture {label}"))
+                    .on_hover_text("Save Master, effects, macro values, layer opacity and placement. Audio modulation stays live.").clicked() {
+                    self.scene_macros.capture_mix(index, &self.panes);
                 }
                 if ui.add_enabled(saved,egui::Button::new(format!("Recall {label}"))).clicked() {
-                    self.scene_macros.snapshots.recall(index,&mut self.panes);
+                    self.scene_macros.recall_mix(index,&mut self.panes);
                 }
             }
         });
@@ -1780,16 +1791,24 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
         let mut t = self.scene_macros.snapshots.position;
         controls.horizontal(|ui| {
             ui.label("A ↔ B");
-            ui.spacing_mut().slider_width = (ui.available_width()-8.0).clamp(40.0,260.0);
-            if ui.add_enabled(matched > 0,egui::Slider::new(&mut t,0.0..=1.0).show_value(false))
-                .on_hover_text(format!("Morph {matched} shared parameters or layers. Capture A, adjust controls, then capture B.")).changed() {
-                self.scene_macros.snapshots.morph(t,&mut self.panes);
+            ui.spacing_mut().slider_width = (ui.available_width() - 8.0).clamp(40.0, 260.0);
+            if ui
+                .add_enabled(
+                    matched > 0,
+                    egui::Slider::new(&mut t, 0.0..=1.0).show_value(false),
+                )
+                .on_hover_text(format!(
+                    "Morph {matched} shared controls. Capture A, adjust controls, then capture B."
+                ))
+                .changed()
+            {
+                self.scene_macros.morph_mix(t, &mut self.panes);
             }
         });
         if !mapped {
             controls.add(
                 egui::Label::new(
-                    RichText::new("Map controls or add layers to capture looks")
+                    RichText::new("Capture Master settings here or map visualizer controls")
                         .small()
                         .weak(),
                 )
@@ -1881,6 +1900,7 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
             if toggle.clicked() {
                 self.manager.library_open = !self.manager.library_open;
             }
+            self.view_switch(ui);
         });
         #[cfg(not(target_os = "macos"))]
         if let Some(action) = menu_action {
@@ -1891,8 +1911,9 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .show_signals;
-        signals_open &= !self.recording.open;
-        let macros_open = !self.recording.open && !signals_open && self.scene_macros.open;
+        signals_open &= !self.recording.open && !self.studio.mixer;
+        let macros_open =
+            !self.studio.mixer && !self.recording.open && !signals_open && self.scene_macros.open;
         if signals_open && self.tiles.is_none() {
             self.inspecting_signal = true;
             self.inspecting_macro = None;
@@ -1916,14 +1937,16 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
                 ui.add_enabled_ui(
                     signals_open || self.tiles.is_some() || self.inspecting_macro.is_some(),
                     |ui| {
+                        let compact = self.manager.library_open && rect.width() < 856.;
                         let toggle = icons::sidebar_toggle(
                             ui,
                             self.sidebar_open
+                                && !compact
                                 && (signals_open
                                     || self.tiles.is_some()
                                     || self.inspecting_macro.is_some()),
                             workspace_ui::NAV_CONTROL_HEIGHT,
-                            if self.sidebar_open {
+                            if self.sidebar_open && !compact {
                                 if self.inspecting_macro.is_some() {
                                     "Hide macro inspector · N"
                                 } else if self.inspecting_signal {
@@ -1951,10 +1974,26 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
                             )
                         });
                         if toggle.clicked() {
-                            self.sidebar_open = !self.sidebar_open;
+                            if compact {
+                                self.manager.library_open = false;
+                            }
+                            self.sidebar_open = compact || !self.sidebar_open;
                         }
                     },
                 );
+                if right.width() > 174. {
+                    self.output_button(ui);
+                } else if icons::toolbar_toggle(
+                    ui,
+                    Icon::Monitor,
+                    self.output.is_open(),
+                    24.,
+                    "Output settings",
+                )
+                .clicked()
+                {
+                    self.output.settings_open = true;
+                }
             });
         });
         self.scene_macros.open = macros_open;
@@ -1970,7 +2009,9 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
         if !signals_open {
             self.inspecting_signal = false;
         }
+        // Preserve a usable canvas and footer when a narrow window cannot fit both drawers.
         let inspector_open = self.sidebar_open
+            && (!self.manager.library_open || rect.width() >= 856.)
             && (self.tiles.is_some() || self.inspecting_signal || self.inspecting_macro.is_some());
         let rail = Rect::from_min_max(
             Pos2::new(rect.left(), navigation.bottom()),
@@ -1989,6 +2030,8 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
                 egui::Id::new("test-visualizer-tool"),
                 tools.visualizers.rect,
             );
+            data.insert_temp(egui::Id::new("test-colors-tool"), tools.colors.rect);
+            data.insert_temp(egui::Id::new("test-scenes-tool"), tools.scenes.rect);
             data.insert_temp(egui::Id::new("test-layers-tool"), tools.layers.rect);
             data.insert_temp(egui::Id::new("test-media-tool"), tools.media.rect)
         });
@@ -1996,6 +2039,17 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
             self.media_browser.picking_for = None;
             self.manager
                 .toggle_browser(workspace_ui::BrowserTab::Visualizers);
+            if self.manager.library_open {
+                self.studio.master_view = false;
+            }
+        }
+        if tools.colors.clicked() {
+            self.manager
+                .toggle_browser(workspace_ui::BrowserTab::Colors);
+        }
+        if tools.scenes.clicked() {
+            self.manager
+                .toggle_browser(workspace_ui::BrowserTab::Scenes);
         }
         if tools.layers.clicked() {
             self.manager
@@ -2042,6 +2096,8 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
                     );
                     self.manager_actions(actions);
                 }
+                workspace_ui::BrowserTab::Colors => self.colors_drawer(&mut drawer, library),
+                workspace_ui::BrowserTab::Scenes => self.scenes_drawer(&mut drawer, library),
                 workspace_ui::BrowserTab::Layers => self.layers_drawer(&mut drawer, library),
                 workspace_ui::BrowserTab::Media => {
                     let catalog = crate::media::catalog(&self.scenes, &self.panes);
@@ -2115,19 +2171,25 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
             },
         );
         let dock_rect = crate::global_bar::dock_bounds(footer);
+        ui.painter().hline(
+            footer.x_range(),
+            footer.top(),
+            Stroke::new(1., self.theme.muted.gamma_multiply(0.18)),
+        );
         let mut dock = ui.new_child(
             egui::UiBuilder::new()
                 .id_salt("footer-dock-toggles")
                 .max_rect(dock_rect),
         );
         dock.with_layout(Layout::left_to_right(Align::Center), |ui| {
+            ui.visuals_mut().selection.stroke.color = self.theme.accent;
             ui.spacing_mut().item_spacing.x = 0.0;
             if dock_toggle(
                 ui,
                 signals_open,
                 "Signals",
                 "Show / hide Signals · Ctrl + Shift + B",
-                dock_rect.width() / 3.0,
+                dock_rect.width() / 4.0,
             )
             .clicked()
             {
@@ -2138,11 +2200,22 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
                 macros_open,
                 "Macros",
                 "Show / hide Macros · Ctrl + B",
-                dock_rect.width() / 3.0,
+                dock_rect.width() / 4.0,
             )
             .clicked()
             {
                 self.toggle_macros();
+            }
+            if dock_toggle(
+                ui,
+                self.studio.mixer,
+                "Mixer",
+                "Mix layers, effects and Master output",
+                dock_rect.width() / 4.,
+            )
+            .clicked()
+            {
+                self.toggle_mixer();
             }
             if dock_toggle(
                 ui,
@@ -2153,7 +2226,7 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
                 } else {
                     "Preview clean output"
                 },
-                dock_rect.width() / 3.,
+                dock_rect.width() / 4.,
             )
             .clicked()
             {
@@ -2190,6 +2263,16 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
                 show_gaps,
             );
             self.export_dock(ui, dock, snapshot);
+        } else if self.studio.mixer {
+            let dock = resize_performance_dock(
+                ui,
+                &mut layout,
+                &mut self.studio.height,
+                DockKind::Mixer,
+                &self.theme,
+                show_gaps,
+            );
+            self.mixer_dock(ui, dock);
         } else if signals_open {
             let dock = resize_performance_dock(
                 ui,
@@ -2244,6 +2327,7 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
                         let mut panel = self.signal_ui.lock().unwrap_or_else(|e| e.into_inner());
                         panel.selected = Some(id);
                         panel.show_signals = true;
+                        self.studio.mixer = false;
                         self.recording.open = false;
                         self.scene_macros.open = false;
                         self.inspecting_macro = None;
@@ -2272,7 +2356,11 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
                 Some(self.panes[self.selected_pane].instance_id().to_owned());
         }
         self.scene_library.canvas = Some(layout.dashboard);
-        self.dashboard(ui, layout.dashboard, snapshot);
+        if self.studio.master_view && self.tiles.is_some() {
+            self.output.monitor(ui, layout.dashboard);
+        } else {
+            self.dashboard(ui, layout.dashboard, snapshot);
+        }
         // Shared edges overlap pane hitboxes in the gapless layout. Register the
         // drawer handles last so resizing still owns those narrow edge gestures.
         resize_settings(
@@ -2550,6 +2638,9 @@ impl eframe::App for SymphosApp {
         for id in self.open_panes() {
             self.panes[id].ingest_input(&captures, &snapshot);
         }
+        if let Some(midi) = self.midi_runtime.as_ref().map(|m| m.snapshot.load_full()) {
+            self.mixer_midi(&midi);
+        }
         self.receive_scene_preview(ui.ctx());
         self.recording.poll();
         self.render_outputs(ui.ctx(), &snapshot);
@@ -2560,6 +2651,27 @@ impl eframe::App for SymphosApp {
             self.workspace_view(ui, rect, &snapshot, now);
         }
         self.output.show(ui.ctx());
+        if let Some((target, _)) = self.studio.learn {
+            let title = target
+                .and_then(|i| self.panes.get(i))
+                .map_or("Master", |p| p.kind.label());
+            egui::Window::new("Learn mixer fader")
+                .collapsible(false)
+                .resizable(false)
+                .show(ui.ctx(), |ui| {
+                    ui.horizontal(|ui| {
+                        let (rect, _) = ui.allocate_exact_size(Vec2::splat(22.), Sense::hover());
+                        icons::paint(ui, rect, Icon::Controller, self.theme.accent);
+                        ui.strong(title);
+                    });
+                    ui.label("Move an absolute CC fader on an enabled MIDI input.");
+                    if ui.button("Cancel").clicked()
+                        || ui.input(|i| i.key_pressed(egui::Key::Escape))
+                    {
+                        self.studio.learn = None;
+                    }
+                });
+        }
         self.show_settings(ui.ctx(), &snapshot);
         self.signal_ui
             .lock()
@@ -2984,6 +3096,7 @@ mod workspace_interaction_tests {
             inspecting_signal: false,
             inspecting_macro: None,
             help_open: false,
+            studio: Default::default(),
             global_bar: GlobalBar::default(),
         }
     }
@@ -5850,6 +5963,7 @@ mod workspace_interaction_tests {
                                 DockKind::Signals => app.signals_height,
                                 DockKind::Macros => app.macros_height,
                                 DockKind::Export => app.recording.height,
+                                DockKind::Mixer => app.studio.height,
                             };
                             let dock = dock_performance(&mut expected, height, false);
                             assert_eq!(
@@ -6153,55 +6267,54 @@ fn dock_toggle(
         Vec2::new(width, crate::global_bar::DOCK_CONTROL_HEIGHT),
         Sense::click(),
     );
-    let base = ui.visuals().panel_fill;
-    let fill = base.lerp_to_gamma(
-        egui::Color32::WHITE,
-        if response.is_pointer_button_down_on() {
-            0.11
-        } else if response.hovered() {
-            0.085
-        } else if open {
-            0.065
-        } else {
-            0.0
-        },
-    );
-    ui.painter().rect_filled(rect, 2.0, fill);
-    ui.painter().rect_stroke(
-        rect,
-        2.0,
-        Stroke::new(1.0, ui.visuals().text_color().gamma_multiply(0.15)),
-        egui::StrokeKind::Inside,
-    );
-    let color = ui
-        .visuals()
-        .text_color()
-        .gamma_multiply(if open { 1.0 } else { 0.8 });
+    let accent = ui.visuals().selection.stroke.color;
+    let color = if open {
+        ui.visuals().text_color()
+    } else {
+        ui.visuals()
+            .text_color()
+            .gamma_multiply(if response.hovered() { 1. } else { 0.76 })
+    };
+    if open || response.hovered() {
+        ui.painter().rect_filled(
+            rect.shrink2(Vec2::new(2., 0.)),
+            4.,
+            accent.gamma_multiply(if open { 0.22 } else { 0.08 }),
+        );
+    }
+    if open {
+        ui.painter().hline(
+            (rect.left() + 6.)..=(rect.right() - 6.),
+            rect.top(),
+            Stroke::new(2., accent),
+        );
+    }
     let icon = match label {
         "Signals" => icons::Icon::Levels,
-        "Controller" => icons::Icon::Controller,
+        "Mixer" => icons::Icon::Mixer,
         "Export" => icons::Icon::Export,
         _ => icons::Icon::Knob,
     };
-    let compact = width < 50.0;
     let galley = ui
         .painter()
-        .layout_no_wrap(label.to_owned(), FontId::proportional(12.0), color);
-    let content_width = if compact {
-        20.0
-    } else {
-        20.0 + 8.0 + galley.size().x
-    };
-    let left = rect.center().x - content_width * 0.5;
+        .layout_no_wrap(label.to_owned(), FontId::proportional(11.0), color);
+    let stacked = width >= 48.;
+    let center = rect.center();
     icons::paint(
         ui,
-        Rect::from_center_size(Pos2::new(left + 10.0, rect.center().y), Vec2::splat(20.0)),
+        Rect::from_center_size(
+            center - Vec2::new(0., if stacked { 6. } else { 0. }),
+            Vec2::splat(20.),
+        ),
         icon,
         color,
     );
-    if !compact {
+    if stacked {
         ui.painter().galley(
-            Pos2::new(left + 28.0, rect.center().y - galley.size().y * 0.5),
+            Pos2::new(
+                center.x - galley.size().x * 0.5,
+                rect.bottom() - galley.size().y - 1.,
+            ),
             galley,
             color,
         );
@@ -6466,6 +6579,7 @@ fn workspace_layout_animated(
 enum DockKind {
     Signals,
     Macros,
+    Mixer,
     Export,
 }
 impl DockKind {
@@ -6474,6 +6588,7 @@ impl DockKind {
             Self::Signals => "signals-resize",
             Self::Macros => "macros-resize",
             Self::Export => "export-resize",
+            Self::Mixer => "mixer-resize",
         }
     }
     fn label(self) -> &'static str {
@@ -6481,6 +6596,7 @@ impl DockKind {
             Self::Signals => "Signals",
             Self::Macros => "Macros",
             Self::Export => "Export",
+            Self::Mixer => "Mixer",
         }
     }
     fn default_height(self) -> f32 {
@@ -6488,6 +6604,7 @@ impl DockKind {
             Self::Signals => workspace::default_signals_height(),
             Self::Macros => workspace::default_macros_height(),
             Self::Export => 264.,
+            Self::Mixer => 284.,
         }
     }
     fn minimum(self) -> f32 {
@@ -6495,6 +6612,7 @@ impl DockKind {
             Self::Signals => crate::signals::ui::MIN_DOCK_HEIGHT,
             Self::Macros => workspace::default_macros_height(),
             Self::Export => 152.,
+            Self::Mixer => 200.,
         }
     }
 }

@@ -12,6 +12,7 @@ pub(super) struct Clipboard {
 #[derive(Clone, Copy)]
 pub(super) enum Action {
     Inspect,
+    Layer,
     Copy,
     Paste,
     Duplicate,
@@ -68,6 +69,19 @@ impl SymphosApp {
                 }
             };
             item(ui, "Inspect", true, Action::Inspect);
+            let layer = self.panes[index].layer.is_some();
+            item(
+                ui,
+                if layer {
+                    "Remove from Master"
+                } else {
+                    "Add to Master"
+                },
+                layer
+                    || crate::layers::stack(&self.panes, &self.open_panes()).len()
+                        < crate::layers::MAX_LAYERS,
+                Action::Layer,
+            );
             item(ui, "Copy pane", true, Action::Copy);
             item(
                 ui,
@@ -211,6 +225,7 @@ impl SymphosApp {
         self.scene_macros.remove_component(&destination_id);
         state.instance_id = destination_id.clone();
         state.layer = self.panes[id].layer;
+        state.layer_image.clone_from(&self.panes[id].layer_image);
         state.featured = self.panes[id].featured;
         if let Some(macros) = &mut state.macros {
             for slot in macros.banks.iter_mut().flatten() {
@@ -322,6 +337,11 @@ impl SymphosApp {
             Action::Duplicate => {
                 let clipboard = self.copy_pane(index);
                 self.paste_pane(index, &clipboard, Edge::Right);
+            }
+            Action::Layer => {
+                self.toggle_layer(index);
+                self.manager.browser_tab = workspace_ui::BrowserTab::Layers;
+                self.manager.library_open = true;
             }
             Action::Delete => self.close_pane(index),
             Action::Reset => self.panes[index].reset_settings(),

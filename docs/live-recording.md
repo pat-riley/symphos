@@ -1,6 +1,6 @@
 # Record a performance
 
-Open **Export** beside **Macros**, or choose **File → Export Settings…** on macOS.
+Open **Export** in the bottom bar, or choose **File → Export Settings…** on macOS.
 The movie contains the clean visual output and the selected stereo audio source.
 Notifications, the cursor, the editor and other windows stay out of the movie.
 A sketch's own guides and axes are part of its image. Turn them off in the
@@ -18,7 +18,7 @@ inspector if you want an uninterrupted canvas.
 3. Choose landscape, portrait, square or custom dimensions. **1080p at 120 FPS**
    is the default. For a vertical clip use **Portrait · phone**. Select
    **Record…**, choose a destination and wait for **Recording performance**.
-4. Switch to **Macros** to perform. The red dot on Export indicates capture.
+4. Switch to **Macros** or **Mixer** to perform. The red dot on Export indicates capture.
    Return to **Export** and press **Stop & save** to finalize the MP4.
    **Show in Finder** reveals the saved movie.
 

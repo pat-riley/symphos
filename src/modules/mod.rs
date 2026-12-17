@@ -3,6 +3,9 @@
 macro_rules! module_palette {
     ($module:ident, $($field:ident).+) => {
         impl $module {
+            pub(super) fn current_palette(&self) -> crate::colors::Palette {
+                self.$($field).+
+            }
             pub(super) fn set_palette(&mut self, palette: crate::colors::Palette) {
                 self.$($field).+ = palette;
             }
@@ -100,7 +103,7 @@ use stereometer::Stereometer;
 use strata::Strata;
 use veroni::Veroni;
 use waterfall::Waterfall;
-pub(crate) use waterfall::texture::Asset as ImageAsset;
+pub(crate) use waterfall::texture::{Asset as ImageAsset, choose as choose_image};
 use waveform::Waveform;
 
 #[derive(Clone, Copy)]
@@ -300,6 +303,7 @@ pub struct ModulePane {
     pub audio_input: crate::signals::audio::Connection,
     response: response::Mode,
     pub(crate) layer: Option<crate::layers::Layer>,
+    pub(crate) layer_image: Option<ImageAsset>,
     pub(crate) featured: bool,
     tuning: response::Tuning,
     dynamics: response::Follower,
@@ -447,6 +451,8 @@ impl ModuleSettings {
 pub struct PaneState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) layer: Option<crate::layers::Layer>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) layer_image: Option<ImageAsset>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) featured: bool,
     #[serde(default, skip_serializing_if = "response::Tuning::is_default")]
@@ -678,6 +684,11 @@ impl ModulePane {
             self.copy_settings()
         }
     }
+    pub(crate) fn layer_name(&self) -> &str {
+        self.layer_image
+            .as_ref()
+            .map_or_else(|| self.kind.label(), ImageAsset::name)
+    }
     pub(crate) fn imported_image(&self) -> Option<&ImageAsset> {
         self.waterfall.imported_image()
     }
@@ -827,6 +838,7 @@ impl ModulePane {
             audio_input: self.audio_input,
             response: self.response,
             layer: self.layer,
+            layer_image: self.layer_image.clone(),
             featured: self.featured,
             tuning: self.tuning,
             instance_id: self.instance_id.clone(),
@@ -846,6 +858,7 @@ impl ModulePane {
     pub fn restore_edit(&mut self, state: &PaneState) {
         self.response = state.response;
         self.layer = state.layer.map(crate::layers::Layer::bounded);
+        self.layer_image.clone_from(&state.layer_image);
         self.featured = state.featured;
         self.tuning = state.tuning.bounded();
         if self.audio_input != state.audio_input {
@@ -872,6 +885,7 @@ impl ModulePane {
     pub fn restore(&mut self, state: &PaneState) {
         self.response = state.response;
         self.layer = state.layer.map(crate::layers::Layer::bounded);
+        self.layer_image.clone_from(&state.layer_image);
         self.featured = state.featured;
         self.tuning = state.tuning.bounded();
         self.camera_runtime = std::array::from_fn(|_| Default::default());
@@ -924,6 +938,36 @@ impl ModulePane {
         } else {
             palette
         };
+        self.apply_palette(palette);
+    }
+    pub(crate) fn current_palette(&mut self) -> Option<Palette> {
+        Some(match self.kind {
+            ModuleKind::Waterfall => self.waterfall.current_palette(),
+            ModuleKind::Sphere => self.sphere.current_palette(),
+            ModuleKind::Cylinder => self.cylinder.current_palette(),
+            ModuleKind::Rings => self.rings.current_palette(),
+            ModuleKind::Resonance => self.resonance.current_palette(),
+            ModuleKind::Cathedral => self.cathedral.current_palette(),
+            ModuleKind::Asterion => self.asterion.current_palette(),
+            ModuleKind::Spectrum => self.spectrum.current_palette(),
+            ModuleKind::Waveform => self.waveform.current_palette(),
+            ModuleKind::Spectrogram => self.spectrogram.current_palette(),
+            ModuleKind::Stereometer => self.stereometer.current_palette(),
+            ModuleKind::Oscilloscope => self.oscilloscope.current_palette(),
+            ModuleKind::Veroni => self.veroni.current_palette(),
+            ModuleKind::Strata => self.strata.current_palette(),
+            ModuleKind::Flux => self.flux.current_palette(),
+            ModuleKind::Orbital => self.orbital.current_palette(),
+            ModuleKind::Cymatics => self.cymatics.current_palette(),
+            ModuleKind::ParticleWaves => self.particle_waves.current_palette(),
+            ModuleKind::SpectralBloom => self.spectral_bloom.current_palette(),
+            // Preset shader engines keep their authored colors.
+            ModuleKind::Milkdrop | ModuleKind::External => return None,
+            registered => self.registered.live(registered).current_palette(),
+        })
+    }
+
+    pub(crate) fn apply_palette(&mut self, palette: Palette) {
         match self.kind {
             ModuleKind::Waterfall => self.waterfall.set_palette(palette),
             ModuleKind::Sphere => self.sphere.set_palette(palette),
@@ -956,6 +1000,7 @@ impl ModulePane {
             audio_input: Default::default(),
             response: response::Mode::Punch,
             layer: None,
+            layer_image: None,
             featured: false,
             tuning: Default::default(),
             dynamics: Default::default(),

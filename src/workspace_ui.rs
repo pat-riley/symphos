@@ -388,12 +388,16 @@ pub enum BrowserTab {
     Visualizers,
     Media,
     Layers,
+    Colors,
+    Scenes,
 }
 
 pub struct ToolRailResponse {
     pub visualizers: egui::Response,
     pub media: egui::Response,
     pub layers: egui::Response,
+    pub colors: egui::Response,
+    pub scenes: egui::Response,
 }
 
 /// Persistent tools share a single resizable drawer.
@@ -443,6 +447,20 @@ pub fn tool_rail(
             browser_open && tab == BrowserTab::Media,
             "Project media · Imported images and textures",
             "Project media",
+        ),
+        colors: tool(
+            3,
+            Icon::Palette,
+            browser_open && tab == BrowserTab::Colors,
+            "Colors · Edit and save gradients",
+            "Colors",
+        ),
+        scenes: tool(
+            4,
+            Icon::GridView,
+            browser_open && tab == BrowserTab::Scenes,
+            "Scenes · Launch, arrange and save scenes",
+            "Scenes",
         ),
         layers: tool(
             2,
@@ -577,7 +595,7 @@ pub struct Manager {
     delete: Option<String>,
 }
 impl Manager {
-    fn begin_save(&mut self, storage: &Storage, scope: Scope) {
+    pub(crate) fn begin_save(&mut self, storage: &Storage, scope: Scope) {
         let name = crate::scenes::suggest_preset_name(
             storage.presets.iter().map(|p| p.name.as_str()),
             self.last_suggested_name.as_deref(),

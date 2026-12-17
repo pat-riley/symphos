@@ -7,7 +7,9 @@ use crate::{
 use eframe::egui::{self, Align, FontId, Layout, Pos2, Rect, RichText, Sense, Stroke, Vec2};
 
 fn meter_width(bounds: Rect) -> f32 {
-    if bounds.width() < 700.0 {
+    if bounds.width() < 380. {
+        84.
+    } else if bounds.width() < 700.0 {
         120.0
     } else if bounds.width() < 900.0 {
         160.0
@@ -20,17 +22,13 @@ fn capture_width(bounds: Rect) -> f32 {
     meter_width(bounds) + if bounds.width() < 540.0 { 0.0 } else { 82.0 }
 }
 
-pub(crate) const DOCK_CONTROL_HEIGHT: f32 = 30.0;
+pub(crate) const DOCK_CONTROL_HEIGHT: f32 = 38.0;
 
 /// Dock navigation stays beside Help; performance readouts sit by capture meters.
 pub(crate) fn dock_bounds(bounds: Rect) -> Rect {
     // Reserve Help, the compact FPS selector and the two 12-point gutters.
     let available = bounds.width() - capture_width(bounds) - 36.0 - 70.0 - 24.0;
-    let width = if available >= 264.0 {
-        available.min(336.).div_euclid(3.) * 3.
-    } else {
-        available.clamp(0.0, 114.0).div_euclid(3.) * 3.
-    };
+    let width = available.clamp(0., 416.).div_euclid(4.) * 4.;
     Rect::from_min_size(
         egui::pos2(
             bounds.left() + 36.0,

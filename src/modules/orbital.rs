@@ -218,6 +218,9 @@ pub struct Orbital {
     previous_radii: [f32; 5],
 }
 impl Orbital {
+    pub(super) fn current_palette(&self) -> crate::colors::Palette {
+        self.settings.selected_palette()
+    }
     pub(super) fn set_palette(&mut self, palette: crate::colors::Palette) {
         self.settings.palette = Some(palette);
     }

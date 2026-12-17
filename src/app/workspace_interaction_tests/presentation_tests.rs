@@ -16,6 +16,8 @@ fn mix_survives_portable_save_undo_and_layer_removal() {
         opacity: 0.42,
         ..Default::default()
     });
+    let artwork = crate::media::tests::image("artwork.png");
+    app.panes[0].layer_image = Some(artwork.clone());
     let macros = &mut app.scene_macros;
     macros.snapshots.capture(0, &macros.slots, &app.panes);
     app.finish_edit();
@@ -34,6 +36,8 @@ fn mix_survives_portable_save_undo_and_layer_removal() {
     std::fs::remove_file(&path).unwrap();
     assert_eq!(stack(&reopened), [2, 0]);
     assert!(reopened.panes[1].featured);
+    assert_eq!(reopened.panes[0].layer_image.as_ref(), Some(&artwork));
+    assert!(crate::media::scene_images(&reopened.capture_scene()).any(|a| a == &artwork));
     assert_eq!(reopened.panes[2].layer.unwrap().opacity, 0.42);
     reopened.close_pane(0);
     assert_eq!(stack(&reopened), [2]);
@@ -92,6 +96,18 @@ fn layers_and_export_coexist_and_leave_other_docks_reachable() {
 #[test]
 #[ignore = "requires Metal or Vulkan to render the editor and both previews"]
 fn render_export_editor() {
+    render_studio("export", workspace_ui::BrowserTab::Layers);
+}
+
+#[test]
+#[ignore = "requires Metal or Vulkan"]
+fn render_mixer_editor() {
+    render_studio("mixer", workspace_ui::BrowserTab::Layers);
+    render_studio("colors", workspace_ui::BrowserTab::Colors);
+    render_studio("scenes", workspace_ui::BrowserTab::Scenes);
+}
+
+fn render_studio(name: &str, tab: workspace_ui::BrowserTab) {
     use crate::recording::render::tests::block_on;
     use eframe::egui_wgpu::{self, wgpu};
     let state = block_on(egui_wgpu::RenderState::create(
@@ -105,8 +121,16 @@ fn render_export_editor() {
     let mut app = app();
     app.output = crate::output::Window::new(Some(state.clone()));
     app.manager.library_open = true;
-    app.manager.browser_tab = workspace_ui::BrowserTab::Layers;
-    app.toggle_export();
+    app.manager.browser_tab = tab;
+    if name == "export" {
+        app.toggle_export();
+    } else {
+        app.open_mixer();
+        app.studio.master_view = name != "scenes";
+        app.scene_macros.master.fx.bloom = 0.28;
+        app.scene_macros.master.fx.vignette = 0.38;
+        app.scene_macros.master.fx.saturation = 1.17;
+    }
     app.status = AudioStatus::Streaming;
     app.panes = [ModuleKind::Tunnel, ModuleKind::Hologram]
         .map(ModulePane::new)
@@ -174,10 +198,20 @@ fn render_export_editor() {
             );
             paint_editor(&state, &ctx, &screen, &view, out);
         }
-        let record = ctx
-            .data(|d| d.get_temp::<Rect>(egui::Id::new("test-export-transport")))
-            .unwrap();
-        assert!(ctx.content_rect().contains_rect(record));
+        if name == "export" {
+            let record = ctx
+                .data(|d| d.get_temp::<Rect>(egui::Id::new("test-export-transport")))
+                .unwrap();
+            assert!(ctx.content_rect().contains_rect(record));
+        } else {
+            let master = ctx
+                .data(|d| d.get_temp::<Rect>(egui::Id::new(("mix-fader", None::<usize>))))
+                .unwrap();
+            assert!(
+                master.is_positive() && ctx.content_rect().contains_rect(master),
+                "{master:?}"
+            );
+        }
         let stride = (size[0] * 4).div_ceil(256) * 256;
         let read = device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
@@ -216,7 +250,7 @@ fn render_export_editor() {
             }
         }
         let path = std::env::temp_dir().join(format!(
-            "symphos-export-{}-{}.png",
+            "symphos-{name}-{}-{}.png",
             std::process::id(),
             size[0]
         ));
@@ -264,6 +298,8 @@ fn record_across_editor_scene_switches() {
         scale: 0.72,
         ..Default::default()
     });
+    app.scene_macros.master.fx.bloom = 0.25;
+    app.panes[1].layer.as_mut().unwrap().fx.grain = 0.10;
     app.scene_action(crate::scenes::Action::Switch(1));
     let ctx = egui::Context::default();
     apply_style(&ctx, &app.theme);
@@ -385,4 +421,89 @@ fn paint_editor(
     for id in out.textures_delta.free.drain() {
         renderer.free_texture(&id);
     }
+}
+
+#[test]
+fn mixer_looks_reopen_with_grades_and_independent_controller_bindings() {
+    let mut app = app();
+    app.toggle_layer(0);
+    app.toggle_layer(1);
+    app.scene_macros.capture_mix(0, &app.panes);
+    app.scene_macros.master.fx.bloom = 0.8;
+    app.scene_macros.master.level = 0.5;
+    let layer = app.panes[1].layer.as_mut().unwrap();
+    layer.fx.grain = 0.5;
+    layer.blend = Blend::Multiply;
+    app.scene_macros.capture_mix(1, &app.panes);
+    app.mixer_midi(&crate::midi::test_snapshot(&[]));
+    app.studio.learn = Some((Some(1), 0));
+    app.mixer_midi(&crate::midi::test_snapshot(&[0xb0, 7, 64]));
+    assert_eq!(app.panes[1].layer.unwrap().opacity, 64. / 127.);
+    app.studio.learn = Some((None, 1));
+    let input = crate::midi::test_snapshot(&[0xb0, 7, 64, 0xb0, 9, 100]);
+    app.mixer_midi(&input);
+    assert_eq!(app.scene_macros.master.level, 100. / 127.);
+    app.scene_macros.morph_mix(0.5, &mut app.panes);
+    app.mixer_midi(&input);
+    assert_eq!(app.scene_macros.master.level, 0.75);
+    assert_eq!(app.scene_macros.master.fx.bloom, 0.4);
+    let path = std::env::temp_dir().join(format!("symphos-fx-{}.symphos", std::process::id()));
+    crate::project::Project::capture(app.workspace(&egui::Context::default()))
+        .save(&path)
+        .unwrap();
+    let mut reopened = super::app();
+    reopened.open_project(&path);
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(app.scene_macros.master, reopened.scene_macros.master);
+    let layer = reopened.panes[1].layer.unwrap();
+    assert_eq!(layer.blend, Blend::Multiply);
+    assert_eq!(layer.fx.grain, 0.25);
+    reopened.scene_macros.recall_mix(0, &mut reopened.panes);
+    assert_eq!(reopened.scene_macros.master.cc.unwrap().number, 9);
+    assert_eq!(reopened.panes[1].layer.unwrap().cc.unwrap().number, 7);
+    assert_eq!(reopened.scene_macros.master.fx.bloom, 0.);
+    assert_eq!(reopened.panes[1].layer.unwrap().fx.grain, 0.);
+    assert!(reopened.capture_scene().validate());
+}
+
+#[test]
+fn master_switch_mixer_faders_and_left_tools_work_together() {
+    let mut app = app();
+    app.output = crate::output::Window::new(None);
+    app.toggle_layer(0);
+    let ctx = egui::Context::default();
+    let now = Instant::now();
+    let click = |app: &mut SymphosApp, id: egui::Id| {
+        workspace_frame(app, &ctx, now, vec![]);
+        workspace_frame(app, &ctx, now, vec![]);
+        let pos = ctx.data(|d| d.get_temp::<Rect>(id)).unwrap().center();
+        workspace_frame(
+            app,
+            &ctx,
+            now,
+            vec![egui::Event::PointerMoved(pos), button(pos, true)],
+        );
+        workspace_frame(app, &ctx, now, vec![button(pos, false)]);
+    };
+    click(&mut app, egui::Id::new("test-master-view"));
+    assert!(app.studio.master_view);
+    click(&mut app, egui::Id::new(("test-dock-toggle", "Mixer")));
+    assert!(app.studio.mixer);
+    click(&mut app, egui::Id::new(("mix-fader", None::<usize>)));
+    assert!((app.scene_macros.master.level - 0.5).abs() < 0.02);
+    assert_eq!(app.panes[0].layer.unwrap().opacity, 1.);
+    click(&mut app, egui::Id::new(("mix-fader", Some(0usize))));
+    assert!((app.panes[0].layer.unwrap().opacity - 0.5).abs() < 0.02);
+    click(&mut app, egui::Id::new("test-colors-tool"));
+    assert!(app.manager.browser_tab == workspace_ui::BrowserTab::Colors);
+    click(&mut app, egui::Id::new("test-scenes-tool"));
+    assert!(app.manager.browser_tab == workspace_ui::BrowserTab::Scenes);
+    assert!(app.studio.mixer && app.studio.master_view);
+    app.scene_action(crate::scenes::Action::Duplicate);
+    app.scene_macros.open = true;
+    app.scene_action(crate::scenes::Action::Switch(1));
+    app.scene_action(crate::scenes::Action::Switch(2));
+    assert!(app.studio.mixer);
+    app.toggle_macros();
+    assert!(app.scene_macros.open && !app.studio.mixer);
 }

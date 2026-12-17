@@ -355,6 +355,10 @@ impl Tile {
 pub fn valid_settings(value: &impl Serialize) -> bool {
     fn bounded(value: &serde_json::Value, name: &str) -> bool {
         match value {
+            // CoreMIDI endpoint IDs span the signed 32-bit range, including our virtual port.
+            serde_json::Value::Number(value) if name == "port" => {
+                value.as_i64().is_some_and(|id| i32::try_from(id).is_ok())
+            }
             serde_json::Value::Number(value) => value.as_f64().is_some_and(|n| {
                 n.is_finite()
                     && n.abs() <= 384_000.0
@@ -391,7 +395,8 @@ fn valid_pane(pane: &PaneState) -> bool {
     if pane.instance_id.is_empty() || pane.instance_id.len() > 120 {
         return false;
     }
-    pane.layer.is_none_or(|l| l.bounded() == l)
+    (pane.layer_image.is_none() || pane.layer.is_some())
+        && pane.layer.is_none_or(|l| l.bounded() == l)
         && pane.gamepad.len() <= 256
         && pane.gamepad.iter().all(|b| b.parameter.valid())
         && pane.external.valid(pane.kind)
@@ -1064,6 +1069,7 @@ pub fn apply_layout(panes: &mut Vec<ModulePane>, previous: Option<&Tile>, templa
     for id in slots.into_iter().skip(count) {
         panes[id].reset();
         panes[id].layer = None;
+        panes[id].layer_image = None;
         panes[id].featured = false;
     }
     tree

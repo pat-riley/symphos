@@ -280,6 +280,9 @@ impl super::registered::Instance for Filament {
     fn controls(&mut self, ui: &mut egui::Ui) {
         self.controls(ui);
     }
+    fn current_palette(&self) -> Palette {
+        self.current_palette()
+    }
     fn set_palette(&mut self, palette: Palette) {
         self.set_palette(palette);
     }

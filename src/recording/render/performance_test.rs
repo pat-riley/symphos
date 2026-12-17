@@ -52,6 +52,20 @@ fn live_scene_native_to_mp4() {
     movie([1920, 1080], "native", true);
 }
 
+#[test]
+#[ignore = "Metal and AVFoundation, uses the process-wide audio tap"]
+fn live_master_fx_to_mp4() {
+    movie([1920, 1080], "master", false);
+}
+
+fn performance_grade() -> crate::layers::Master {
+    let mut master = crate::layers::Master::default();
+    master.fx.bloom = 0.28;
+    master.fx.vignette = 0.38;
+    master.fx.saturation = 1.17;
+    master
+}
+
 fn movie(size: [u32; 2], name: &str, native: bool) {
     let state = block_on(egui_wgpu::RenderState::create(
         &Default::default(),
@@ -69,6 +83,11 @@ fn movie(size: [u32; 2], name: &str, native: bool) {
     let path = std::env::temp_dir().join(format!("symphos-live-{name}-{}.mp4", std::process::id()));
     let theme = AppTheme::default();
     let mut panes = demo_panes();
+    let master = if name == "master" {
+        performance_grade()
+    } else {
+        Default::default()
+    };
     let settings = AnalysisSettings {
         fft_size: 4096,
         ..Default::default()
@@ -81,6 +100,7 @@ fn movie(size: [u32; 2], name: &str, native: bool) {
     let session = recorder.session.as_mut().unwrap();
     let background = Background::default();
     let mut scene = Scene {
+        master,
         panes: &mut panes,
         single: Some(0),
         layers: &[],
@@ -133,6 +153,7 @@ fn movie(size: [u32; 2], name: &str, native: bool) {
             _ => (None, &[0, 1]),
         };
         let mut scene = Scene {
+            master,
             panes: &mut panes,
             single,
             layers,
@@ -179,8 +200,9 @@ fn frozen_scene_fades_to_live_color_and_cuts_cleanly() {
     let theme = AppTheme::default();
     let stats = Arc::new(Stats::default());
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
-    let draw = |output: &mut Output, color: [u8; 3]| {
+    let render = |output: &mut Output, color: [u8; 3], master| {
         let mut scene = Scene {
+            master,
             panes: &mut [],
             single: None,
             layers: &[],
@@ -203,6 +225,24 @@ fn frozen_scene_fades_to_live_color_and_cuts_cleanly() {
         assert_eq!(a, 255);
         [r, g, b]
     };
+    let draw = |out: &mut Output, color| render(out, color, Default::default());
+    let mut master = crate::layers::Master {
+        level: 0.5,
+        ..Default::default()
+    };
+    assert_eq!(render(&mut output, [200, 100, 50], master), [100, 50, 25]);
+    master.level = 1.;
+    master.fx.saturation = 0.;
+    let gray = render(&mut output, [200, 100, 50], master);
+    assert_eq!(gray, [gray[0]; 3]);
+    master.fx.bloom = 1.;
+    master.fx.grain = 0.1;
+    assert!(render(&mut output, [190, 190, 190], master)[0] > 215);
+    master.fx.bypass = true;
+    assert_eq!(
+        render(&mut output, [190, 150, 110], master),
+        [190, 150, 110]
+    );
     assert_eq!(draw(&mut output, [246, 0, 0]), [246, 0, 0]);
     output.transition(100.);
     output.fade.as_mut().unwrap().start = Instant::now() - Duration::from_secs(50);
@@ -217,6 +257,40 @@ fn frozen_scene_fades_to_live_color_and_cuts_cleanly() {
     output.transition(1.);
     output.transition(0.);
     assert_eq!(draw(&mut output, [23, 45, 67]), [23, 45, 67]);
+    // Verify an image channel against known pixels, including alpha at the
+    // letterbox and Multiply over the background at half opacity.
+    let mut pane = ModulePane::new(ModuleKind::Tunnel);
+    pane.layer_image = Some(crate::media::tests::image("bars.png"));
+    pane.layer = Some(Layer {
+        blend: Blend::Multiply,
+        opacity: 0.5,
+        ..Default::default()
+    });
+    let mut scene = Scene {
+        master: Default::default(),
+        panes: std::slice::from_mut(&mut pane),
+        single: None,
+        layers: &[0],
+        background: Background {
+            mode: Mode::Color,
+            start: [200, 120, 100],
+            ..Default::default()
+        },
+    };
+    output.draw_scene(&mut scene, &frame, &theme, true, 0., Some(&tx), &stats);
+    state
+        .device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .unwrap();
+    let pixels = rx
+        .recv_timeout(Duration::from_secs(3))
+        .unwrap()
+        .pixels
+        .packed(82);
+    let bgra = pixels.as_chunks::<4>().0;
+    assert_eq!(bgra[0], [100, 120, 200, 255]);
+    assert_eq!(bgra[32 * 82 + 5], [50, 60, 200, 255]);
+    assert_eq!(bgra[32 * 82 + 76], [50, 120, 100, 255]);
 }
 
 fn demo_panes() -> Vec<ModulePane> {
@@ -294,10 +368,13 @@ fn export_performance_project() {
         open: true,
         ..Default::default()
     };
-    macros.snapshots.capture(0, &macros.slots, mix);
+    macros.master = performance_grade();
+    macros.master.fx.bloom = 0.10;
+    macros.capture_mix(0, mix);
     mix[1].layer.as_mut().unwrap().scale = 1.1;
-    macros.snapshots.capture(1, &macros.slots, mix);
-    macros.snapshots.morph(0.56, mix);
+    macros.master.fx.bloom = 0.42;
+    macros.capture_mix(1, mix);
+    macros.morph_mix(0.56, mix);
     let id = scenes
         .insert(
             "Parallax".into(),
@@ -313,12 +390,12 @@ fn export_performance_project() {
         .unwrap();
     scenes.current_mut().unwrap().note =
         "A cross section through the knot. Change Slice position in Geometry.".into();
-    macros.snapshots.capture(0, &macros.slots, mix);
+    macros.capture_mix(0, mix);
     for pane in mix.iter_mut() {
         pane.layer.as_mut().unwrap().opacity = 0.;
     }
-    macros.snapshots.capture(1, &macros.slots, mix);
-    macros.snapshots.recall(0, mix);
+    macros.capture_mix(1, mix);
+    macros.recall_mix(0, mix);
     scenes
         .insert("Afterimage".into(), state(&[&mix[0], &mix[1]], macros))
         .unwrap();
@@ -337,13 +414,14 @@ fn export_performance_project() {
     assert!(reopened.scenes.scenes[0].state.panes[0].featured);
     for index in [1, 3] {
         let scene = &reopened.scenes.scenes[index].state;
-        let mut snapshots = scene.macros.as_ref().unwrap().snapshots.clone();
-        assert_eq!(snapshots.matched(), 2);
+        let mut saved_mix = scene.macros.clone().unwrap();
+        assert_eq!(saved_mix.snapshots.matched(), 3);
         for (pane, saved) in mix.iter_mut().zip(&scene.panes) {
             pane.restore(saved);
         }
-        snapshots.morph(1., mix);
+        saved_mix.morph_mix(1., mix);
         if index == 1 {
+            assert_eq!(saved_mix.master.fx.bloom, 0.42);
             assert_eq!(mix[1].layer.unwrap().scale, 1.1);
         } else {
             assert!(mix.iter().all(|p| p.layer.unwrap().opacity == 0.));

@@ -44,8 +44,10 @@ pub enum Icon {
     Dots,
     Stems,
     Bars,
-    #[cfg(feature = "development")]
     Palette,
+    Eye,
+    Mixer,
+    Monitor,
     #[cfg(feature = "development")]
     Camera,
     #[cfg(feature = "development")]
@@ -155,7 +157,44 @@ pub fn paint(ui: &egui::Ui, rect: Rect, icon: Icon, color: Color32) {
             line(&[(6.0, 2.0), (6.0, 8.0), (13.0, 8.0), (13.0, 2.0)]);
             line(&[(6.0, 18.0), (6.0, 12.0), (14.0, 12.0), (14.0, 18.0)]);
         }
-        #[cfg(feature = "development")]
+        Icon::Eye => {
+            line(&[
+                (1., 10.),
+                (4., 6.5),
+                (7., 5.),
+                (10., 4.5),
+                (13., 5.),
+                (16., 6.5),
+                (19., 10.),
+                (16., 13.5),
+                (13., 15.),
+                (10., 15.5),
+                (7., 15.),
+                (4., 13.5),
+                (1., 10.),
+            ]);
+            painter.circle_filled(p(10., 10.), 3., color);
+        }
+        Icon::Monitor => {
+            painter.rect_stroke(
+                Rect::from_min_max(p(1., 3.), p(19., 15.)),
+                2.,
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+            line(&[(10., 15.), (10., 18.)]);
+            line(&[(6., 18.), (14., 18.)]);
+        }
+        Icon::Mixer => {
+            for (x, y) in [(4., 8.), (10., 13.), (16., 6.)] {
+                line(&[(x, 2.), (x, 18.)]);
+                painter.rect_filled(
+                    Rect::from_center_size(p(x, y), Vec2::new(5., 4.)),
+                    1.,
+                    color,
+                );
+            }
+        }
         Icon::Palette => {
             painter.circle_stroke(p(10.0, 10.0), 8.0, stroke);
             for (x, y) in [(6.0, 5.0), (11.0, 4.0), (15.0, 8.0), (6.0, 11.0)] {

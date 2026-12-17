@@ -334,6 +334,9 @@ impl super::registered::Instance for RegisteredDream {
     fn controls(&mut self, ui: &mut egui::Ui) {
         self.0.controls(ui);
     }
+    fn current_palette(&self) -> Palette {
+        self.0.settings.palette
+    }
     fn set_palette(&mut self, palette: Palette) {
         self.0.set_palette(palette);
     }
@@ -482,6 +485,9 @@ impl Dream {
         if self.kind == Kind::Asterion {
             self.settings.complexity = self.settings.complexity.min(6.);
         }
+    }
+    pub(super) fn current_palette(&self) -> Palette {
+        self.settings.palette
     }
     pub fn set_palette(&mut self, palette: Palette) {
         self.settings.palette = palette;

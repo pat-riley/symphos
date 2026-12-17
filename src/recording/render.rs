@@ -92,6 +92,7 @@ use super::composite::{Input, Mixer};
 use crate::{background::Background, layers::Layer, modules::ModulePane};
 
 pub struct Scene<'a> {
+    pub master: crate::layers::Master,
     pub panes: &'a mut [ModulePane],
     pub single: Option<usize>,
     pub layers: &'a [usize],
@@ -100,6 +101,7 @@ pub struct Scene<'a> {
 impl<'a> Scene<'a> {
     fn single(pane: &'a mut ModulePane) -> Self {
         Self {
+            master: Default::default(),
             background: pane.background,
             panes: std::slice::from_mut(pane),
             single: Some(0),
@@ -121,9 +123,11 @@ pub struct Output {
     fps: u32,
     target: Option<String>,
     transparent: bool,
+    still: Option<(crate::modules::ImageAsset, egui::TextureHandle)>,
     #[cfg(target_os = "macos")]
     native_effects: bool,
     mixer: Option<Mixer>,
+    pre_master: Option<(wgpu::TextureView, Input)>,
     planes: Vec<Plane>,
     fade: Option<Fade>,
     state: egui_wgpu::RenderState,
@@ -197,9 +201,11 @@ impl Output {
             fps,
             target: None,
             transparent: false,
+            still: None,
             #[cfg(target_os = "macos")]
             native_effects: false,
             mixer: None,
+            pre_master: None,
             planes: Vec::new(),
             fade: None,
             state,
@@ -272,6 +278,12 @@ impl Output {
             self.events.push(egui::Event::PointerGone);
         }
     }
+    pub fn thumbnail(&self, target: &str) -> Option<egui::TextureId> {
+        self.planes
+            .iter()
+            .find(|p| p.render.target.as_deref() == Some(target))
+            .map(|p| p.render.id)
+    }
     pub fn preview_pane(&mut self, ui: &mut egui::Ui, rect: egui::Rect, target: &str) -> bool {
         let render = if self.target.as_deref() == Some(target) {
             self
@@ -285,6 +297,10 @@ impl Output {
             };
             &mut plane.render
         };
+        // A still only replaces the layer feed. Keep the source editable on the dashboard.
+        if render.still.is_some() {
+            return false;
+        }
         let dest = crate::output::fit(rect, render.size);
         render.preview_input(ui, dest);
         crate::output::paint(ui, render.id, dest);
@@ -452,6 +468,17 @@ impl Output {
             egui::Pos2::ZERO,
             egui::vec2(self.size[0] as f32, self.size[1] as f32),
         );
+        let asset = pane
+            .as_deref()
+            .filter(|_| self.transparent)
+            .and_then(|p| p.layer_image.as_ref());
+        match asset {
+            None => self.still = None,
+            Some(image) if self.still.as_ref().is_none_or(|(old, _)| old != image) => {
+                self.still = Some((image.clone(), image.upload(&self.ctx)));
+            }
+            _ => {}
+        }
         let mut output = self.ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(rect),
@@ -460,7 +487,10 @@ impl Output {
                 ..Default::default()
             },
             |ui| {
-                if let Some(pane) = pane.as_deref_mut() {
+                if let Some((image, texture)) = &self.still {
+                    let dest = crate::output::fit(rect, image.size().map(|d| d as u32));
+                    crate::output::paint(ui, texture.id(), dest);
+                } else if let Some(pane) = pane.as_deref_mut() {
                     ui.data_mut(|d| {
                         d.insert_temp(
                             egui::Id::new(crate::background::PANE_PAINTED),
@@ -495,11 +525,41 @@ impl Output {
             &jobs,
             &screen,
         );
+        // Render straight to the final texture at unity. Lazily allocate one
+        // reusable intermediate only when finishing the mixed frame.
+        let master = scene.master;
+        let graded = master.enabled();
+        let destination = if graded {
+            let device = &self.state.device;
+            let mixer = self.mixer.get_or_insert_with(|| Mixer::new(device));
+            &self
+                .pre_master
+                .get_or_insert_with(|| {
+                    let view = device
+                        .create_texture(&wgpu::TextureDescriptor {
+                            label: Some("Unprocessed master"),
+                            size: self.texture.size(),
+                            mip_level_count: 1,
+                            sample_count: 1,
+                            dimension: wgpu::TextureDimension::D2,
+                            format: self.texture.format(),
+                            usage: wgpu::TextureUsages::TEXTURE_BINDING
+                                | wgpu::TextureUsages::RENDER_ATTACHMENT,
+                            view_formats: &[],
+                        })
+                        .create_view(&Default::default());
+                    let input = mixer.input(device, &view);
+                    (view, input)
+                })
+                .0
+        } else {
+            &self.view
+        };
         {
             let pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("recording composite"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &self.view,
+                    view: destination,
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
@@ -516,13 +576,13 @@ impl Output {
             self.renderer
                 .render(&mut pass.forget_lifetime(), &jobs, &screen);
         }
-        if (!self.planes.is_empty() || self.fade.is_some())
+        if !self.planes.is_empty()
             && let Some(mixer) = &self.mixer
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Composite layers and transition"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &self.view,
+                    view: destination,
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
@@ -533,7 +593,49 @@ impl Output {
                 ..Default::default()
             });
             for plane in self.planes.iter().filter(|p| p.settings.opacity > 0.) {
-                mixer.blend(&mut pass, &self.state.queue, &plane.input, plane.settings);
+                mixer.blend(
+                    &mut pass,
+                    &self.state.queue,
+                    &plane.input,
+                    plane.settings,
+                    time,
+                );
+            }
+        }
+        // Fade from a frozen, already graded frame after processing the incoming scene.
+        if (graded || self.fade.is_some())
+            && let Some(mixer) = &self.mixer
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Master and transition"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &self.view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: if graded {
+                            wgpu::LoadOp::Clear(wgpu::Color::BLACK)
+                        } else {
+                            wgpu::LoadOp::Load
+                        },
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            if graded && let Some((_, input)) = &self.pre_master {
+                mixer.blend(
+                    &mut pass,
+                    &self.state.queue,
+                    input,
+                    Layer {
+                        opacity: master.level,
+                        fx: master.fx,
+                        blend: crate::layers::Blend::Normal,
+                        ..Default::default()
+                    },
+                    time,
+                );
             }
             if let Some(fade) = &self.fade {
                 let t = (fade.start.elapsed().as_secs_f32() / fade.duration).min(1.);
@@ -546,6 +648,7 @@ impl Output {
                         blend: crate::layers::Blend::Normal,
                         ..Default::default()
                     },
+                    time,
                 );
             }
         }

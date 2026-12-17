@@ -232,6 +232,9 @@ impl Window {
             .as_mut()
             .is_some_and(|renderer| renderer.preview_pane(ui, rect, target))
     }
+    pub fn thumbnail(&self, target: &str) -> Option<egui::TextureId> {
+        self.render.as_ref()?.thumbnail(target)
+    }
     pub fn monitor(&self, ui: &mut egui::Ui, rect: Rect) {
         ui.painter().rect_filled(rect, 3., Color32::BLACK);
         if let Some((id, size)) = self.image {

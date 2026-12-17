@@ -75,6 +75,9 @@ fn choice(ui: &mut egui::Ui, name: &str, value: &mut u32, options: &[&str], help
     });
 }
 impl Cymatics {
+    pub(super) fn current_palette(&self) -> crate::colors::Palette {
+        self.settings.resolved_palette()
+    }
     pub(super) fn set_palette(&mut self, palette: crate::colors::Palette) {
         self.settings.palette = Some(palette);
     }

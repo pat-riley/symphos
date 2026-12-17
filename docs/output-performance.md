@@ -2,7 +2,7 @@
 
 ## Dedicated output
 
-Select a component, then choose **View → Output Window** (**Cmd+Shift+O** on
+Click the monitor icon at the top of the editor or choose **View → Output Window** (**Cmd+Shift+O** on
 macOS, Ctrl+Shift+O on other desktops). This creates a separate native window.
 Move the window to the intended display. Press **F** to enter fullscreen and
 **Esc** to return to a window. Closing output leaves the editor and any active
@@ -20,32 +20,77 @@ frame over 0.25 to 2 seconds. The new scene moves during the fade. The old scene
 can release its simulation and GPU resources immediately. A scene without panes
 or with every layer hidden shows its background.
 
-## Layers
+## Build a composition
 
-Open the stacked icon below Media. Choose the featured pane under **Scene output**
-or add existing panes to a mix. Layer settings travel with the project and scene
-presets. The top row is frontmost. Click the name to inspect a sketch, the
-chevrons to reorder, the checkbox to hide it or the × to remove it from the mix.
-**Clear mix** leaves every source pane intact.
+Switch between **Panes** and **Master** in the top bar. Panes keeps your editable
+layout. Master previews the composed audience frame in the same editor. Leave
+the external window open while editing either view. Fullscreen on the editor
+only enlarges the workspace.
 
-- **Screen** combines light on a dark background and softens bright overlaps.
-- **Add** sums the light from both layers. Lower opacity to keep highlight detail.
-- **Normal** uses the sketch's own transparency. An opaque effect covers what
-  is behind it at full opacity.
-- **Transform** changes scale and horizontal or vertical placement in the final
-  canvas. A shift of 0.5 moves by half a canvas width or height.
+Open **Layers** on the left or choose **Mixer → Layers** at the bottom.
+Use **Mix panes** to stack the first four open panes, or **+ Layer** to pick
+an existing pane or create a visualizer. You can also right-click a pane to add
+it to Master. With an empty stack, use the single-pane picker to feature one
+source. **Clear** returns to a single source and keeps the panes intact.
 
-For a first mix, try Spectrum Tunnel at 75% with a smaller Holographic Knot
-above it using Screen. Edit each pane in the workspace while checking the
-combined monitor. The output window and [Export](live-recording.md) use the same
-source. While Export is open its canvas previews the framing. During recording
-the audience window follows the movie's dimensions and cadence. Unused space
-is letterboxed. Pane headers and editor controls stay off the canvas.
+The top row is frontmost. Drag a row or use its arrows to change order. Click
+the eye to hide a layer. Click a row to edit its opacity and blend mode,
+double-click to inspect the source, or choose **FX** to open its channel.
+**Transform** controls scale and placement. A shift of 0.5 moves by half a
+canvas width or height.
+
+- **Screen** combines light and softens bright overlaps.
+- **Add** sums the light. Lower opacity to keep highlight detail.
+- **Normal** uses the sketch's own transparency. An opaque layer covers the
+  layers below at full opacity.
+- **Multiply** darkens the picture below. White leaves it unchanged.
+
+For a still image, select a layer and open **Source**. Pick a project image or
+choose **Upload image…** for PNG, JPEG or BMP. The image fits inside the canvas
+with its original aspect ratio. Use **Transform** to scale and position it.
+Images use the same import limit as other project media (1024 pixels on the
+long edge). The original pane stays editable. Select its name in **Source**
+to return to the live feed without losing the layer settings.
+
+Try Spectrum Tunnel at 75% with a smaller Holographic Knot above it using
+Screen. Use the layer preset buttons to save the selected visualizer or load
+another preset of that type.
+
+## Mix live
+
+Open **Mixer**. Each source fader controls opacity. **Master** controls the
+final visual level, including the scene background. The audio stays unchanged.
+Double-click a fader to restore 100%. Right-click it and choose **Learn MIDI
+CC…**, then move an absolute controller on an enabled MIDI input. The same
+menu removes a mapping. Bindings travel with the scene.
+
+Choose **FX** on a channel to edit exposure, contrast, saturation, bloom, grain
+and vignette. Use **Bypass** to compare and **Reset** to clear that channel's
+effects. Master applies its effects after blending. Narrow windows switch
+between **Faders** and **Effects**. For a live set, select **Follow active
+scene** to mix. Pinned output isolates a single pane.
+
+## Colors and scenes
+
+Use **Colors** on the left to pick a pane and edit its gradient live. Save it
+for reuse from the palette menu. **Apply to all panes** copies the current
+gradient to compatible visualizers in this scene. Shaders with fixed colors
+keep their authored palette.
+
+Open **Scenes** to launch a scene, set a cut or fade, or duplicate a look before
+changing it. **Save scene as preset…** stores a reusable scene with an optional
+note. **New scene from preset…** adds a saved or factory scene to the set.
+Save the project to keep the whole sequence.
+
+The audience display and [Export](live-recording.md) share the composed frame.
+With the external display open, it keeps its own canvas until recording starts.
+During a take the audience display follows the movie's dimensions and cadence.
+Unused space is letterboxed. Editor controls stay off the canvas.
 
 ## A/B performance looks
 
-Open **Macros**. Capture A and B with different layer opacity, scale and
-positions. Move **A ↔ B** to interpolate them while performing. For a
+Open **Macros**. Capture A and B with different layer opacities, transforms,
+effects and Master levels. MIDI bindings stay in place. Move **A ↔ B** to interpolate them while performing. For a
 crossfade, keep both layers visible, then reverse their opacity values between
 A and B. Changes to order, visibility and blending remain live. Removing a layer
 prevents a recall from bringing it back.

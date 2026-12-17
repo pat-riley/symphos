@@ -187,6 +187,13 @@ impl Recorder {
         self.notice = None;
         Ok(())
     }
+    pub fn thumbnail(&self, target: &str) -> Option<egui::TextureId> {
+        self.session
+            .as_ref()
+            .filter(|s| s.armed && !s.stopping)?
+            .output
+            .thumbnail(target)
+    }
     pub fn preview_pane(&mut self, ui: &mut egui::Ui, rect: egui::Rect, target: &str) -> bool {
         self.session
             .as_mut()

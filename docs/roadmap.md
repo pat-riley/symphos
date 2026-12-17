@@ -126,7 +126,10 @@ Existing projects and custom insert chains retain their behavior.
   audio level, portrait, landscape, square and custom framing, 30/60/120 FPS
   targets, storage estimate, frame counts and audio drop reporting.
 - Implemented [Layers and output](output-performance.md) with editable source
-  panes, ordered GPU compositing, Normal, Screen and Add, and saved transforms.
+  panes, drag ordering, Normal, Screen, Add and Multiply blending, and saved transforms.
+- Added a Master preview and a Mixer with per-layer and Master effects, MIDI
+  faders and A/B morphing. Colors and Scenes drawers support live palette edits,
+  scene launches, transitions and reusable presets.
 - Added repeatable landscape and portrait tests using eight seconds of stereo
   audio through the analyzer, GPU renderer and H.264/AAC encoder. The controlled
   1080p tests on 16 December captured 958–960 of 960 frames per run after

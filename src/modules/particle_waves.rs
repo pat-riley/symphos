@@ -68,6 +68,12 @@ fn palette_control(
     }
 }
 impl ParticleWaves {
+    pub(super) fn current_palette(&self) -> crate::colors::Palette {
+        {
+            let s = &self.settings;
+            settings::resolved_palette(s.palette, [s.color_a, s.color_b, s.color_c])
+        }
+    }
     pub(super) fn set_palette(&mut self, palette: crate::colors::Palette) {
         self.settings.palette = Some(palette);
     }

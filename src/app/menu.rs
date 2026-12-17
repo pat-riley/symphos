@@ -103,7 +103,7 @@ impl SymphosApp {
                 checked = if panel_fullscreen {
                     self.fullscreen_macros
                 } else {
-                    self.scene_macros.open && !signals_open
+                    self.scene_macros.open && !self.studio.mixer && !signals_open
                 };
                 true
             }
@@ -169,6 +169,7 @@ impl SymphosApp {
     }
 
     pub(super) fn toggle_export(&mut self) {
+        self.studio.mixer = false;
         self.recording.open = !self.recording.open;
         if self.recording.open {
             self.panel_fullscreen = None;
@@ -181,6 +182,8 @@ impl SymphosApp {
         }
     }
     pub(super) fn toggle_macros(&mut self) {
+        let switching_docks = self.studio.mixer || self.recording.open;
+        self.studio.mixer = false;
         self.recording.open = false;
         if self.panel_fullscreen.is_some() {
             self.fullscreen_macros = !self.fullscreen_macros;
@@ -189,7 +192,7 @@ impl SymphosApp {
             }
         } else {
             let mut panel = self.signal_ui.lock().unwrap_or_else(|e| e.into_inner());
-            if panel.show_signals {
+            if panel.show_signals || switching_docks {
                 panel.show_signals = false;
                 self.scene_macros.open = true;
             } else {
@@ -199,6 +202,7 @@ impl SymphosApp {
         }
     }
     pub(super) fn toggle_signals(&mut self) {
+        self.studio.mixer = false;
         self.recording.open = false;
         let mut panel = self.signal_ui.lock().unwrap_or_else(|e| e.into_inner());
         panel.show_signals = !panel.show_signals;
@@ -238,6 +242,7 @@ impl SymphosApp {
             Redo => self.undo_edit(true),
             Performance => self.performance.open = true,
             Recording => {
+                self.studio.mixer = false;
                 self.recording.open = false;
                 self.toggle_export();
             }
@@ -332,6 +337,8 @@ impl SymphosApp {
                 }) {
                     panel.bank.sync_slots();
                     panel.selected = Some(id);
+                    self.studio.mixer = false;
+                    self.recording.open = false;
                     panel.show_signals = true;
                     panel.inspect_requested = true;
                     self.scene_macros.open = false;
