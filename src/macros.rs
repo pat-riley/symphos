@@ -402,7 +402,7 @@ pub fn bar(
     state: &mut State,
     settings: &mut ModuleSettings,
 ) -> (bool, bool) {
-    bar_impl(ui, rect, theme, pane, kind, state, settings, None)
+    bar_impl(ui, rect, theme, pane, kind, state, settings, None, true)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -415,8 +415,10 @@ fn bar_impl(
     state: &mut State,
     settings: &mut ModuleSettings,
     mut scene: Option<&mut [scene::Component]>,
+    show_gaps: bool,
 ) -> (bool, bool) {
-    let rect = rect.shrink2(Vec2::new(0.0, 8.0));
+    let rect = rect.shrink2(Vec2::new(0.0, crate::workspace_ui::dock_inset(show_gaps)));
+    let radius = if show_gaps { 7.0 } else { 0.0 };
     let mut child = ui.new_child(
         egui::UiBuilder::new()
             .id_salt(("assignable-macros", pane, kind as usize))
@@ -425,7 +427,7 @@ fn bar_impl(
     child.set_clip_rect(rect.shrink(1.0).intersect(ui.clip_rect()));
     crate::workspace_ui::dock_style(&mut child);
     ui.painter()
-        .rect_filled(rect, 7.0, child.visuals().extreme_bg_color);
+        .rect_filled(rect, radius, child.visuals().extreme_bg_color);
     child.style_mut().override_font_id = Some(egui::FontId::proportional(11.0));
     child.spacing_mut().item_spacing = Vec2::new(0.0, 4.0);
     child.spacing_mut().interact_size.y = 24.0;
@@ -947,15 +949,17 @@ fn bar_impl(
     }
     menu_state.remember(&state.banks[bank_index(kind)]);
     ui.data_mut(|d| d.insert_temp(ui_key, menu_state));
-    crate::workspace_ui::rounded_content_corners(
-        &child,
-        rect.shrink(1.0),
-        6.0,
-        child.visuals().extreme_bg_color,
-    );
+    if show_gaps {
+        crate::workspace_ui::rounded_content_corners(
+            &child,
+            rect.shrink(1.0),
+            radius - 1.0,
+            child.visuals().extreme_bg_color,
+        );
+    }
     ui.painter().rect_stroke(
         rect,
-        7.0,
+        radius,
         egui::Stroke::new(1.0, child.visuals().text_color().gamma_multiply(0.22)),
         egui::StrokeKind::Inside,
     );

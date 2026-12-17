@@ -37,7 +37,7 @@ pub(crate) fn spectrum(
     ui.interact(rect,ui.id().with("audio-spectrum-help"),egui::Sense::hover()).help_text("Audio spectrum · low frequencies on the left, high frequencies on the right. Bar height shows the processed audio level. This channel carries waveform, spectrum and measurements into connected sketches; control signals show a time-history curve instead.");
 }
 
-pub(super) fn spectrum_bars(
+pub(crate) fn spectrum_bars(
     ui: &egui::Ui,
     rect: Rect,
     frame: Option<&AnalysisFrame>,

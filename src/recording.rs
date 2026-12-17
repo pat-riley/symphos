@@ -47,7 +47,6 @@ struct Session {
 }
 pub struct Recorder {
     pub open: bool,
-    pub height: f32,
     size: [u32; 2],
     fps: u32,
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -63,7 +62,6 @@ impl Default for Recorder {
     fn default() -> Self {
         Self {
             open: false,
-            height: 264.,
             size: [1920, 1080],
             fps: 120,
             state: None,

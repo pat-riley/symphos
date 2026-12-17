@@ -293,6 +293,7 @@ impl SceneMacros {
         theme: &AppTheme,
         scope: &str,
         panes: &mut [ModulePane],
+        show_gaps: bool,
     ) {
         let mut components: Vec<Component> = panes
             .iter()
@@ -340,6 +341,7 @@ impl SceneMacros {
             &mut adapter,
             &mut placeholder,
             Some(&mut components),
+            show_gaps,
         );
         self.slots = std::mem::take(&mut adapter.banks[0]);
         for component in components {

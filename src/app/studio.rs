@@ -19,8 +19,13 @@ pub(super) struct Studio {
     import: Option<Import>,
     pub rack_only: bool,
     pub master_view: bool,
+    pub master_pane: Option<Edge>,
+    pub pane_views: std::collections::BTreeMap<usize, pane_menu::PaneContent>,
+    pub master_preview: Option<crate::output::Window>,
+    pub pane_previews: std::collections::BTreeMap<usize, crate::output::Window>,
+    pub master_fraction: f32,
+    pub modulation: bool,
     pub mixer: bool,
-    pub height: f32,
     pub fx_target: Option<usize>,
     pub learn: Option<(Option<usize>, u64)>,
     pub serial: Option<u64>,
@@ -32,8 +37,13 @@ impl Default for Studio {
             import: None,
             rack_only: false,
             master_view: false,
+            master_pane: None,
+            pane_views: Default::default(),
+            master_preview: None,
+            pane_previews: Default::default(),
+            master_fraction: 0.5,
+            modulation: false,
             mixer: false,
-            height: 284.,
             fx_target: None,
             learn: None,
             serial: None,
@@ -155,32 +165,38 @@ impl SymphosApp {
         }
     }
 
-    pub(super) fn output_button(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn output_window_toggle(&mut self, ui: &mut egui::Ui) {
         ui.add_enabled_ui(self.output.is_open() || self.tiles.is_some(), |ui| {
             let open = self.output.is_open();
-            let r = icons::toolbar_toggle(
+            let label = if open {
+                "Close Output Window"
+            } else {
+                "Open Output Window"
+            };
+            let response = icons::toolbar_toggle(
                 ui,
                 Icon::Monitor,
                 open,
                 26.,
                 if open {
-                    "Close audience display"
+                    "Close the separate Output Window"
                 } else {
-                    "Open audience display · Move it to a second screen and press F"
+                    "Open a separate Output Window for a second screen. Press F to make it fullscreen."
                 },
-            );
-            if r.clicked() {
+            )
+            .on_hover_text(label);
+            response.widget_info(|| egui::WidgetInfo::selected(
+                egui::WidgetType::Button, response.enabled(), open, label,
+            ));
+            if response.clicked() {
                 self.output.toggle(&self.panes[self.selected_pane]);
             }
         });
-        if ui
-            .button(if self.output.is_open() {
-                "Output • Live"
-            } else {
-                "Output…"
-            })
-            .clicked()
-        {
+    }
+
+    pub(super) fn mixer_output_controls(&mut self, ui: &mut egui::Ui) {
+        self.output_window_toggle(ui);
+        if ui.button("Output Settings…").clicked() {
             self.output.settings_open = true;
         }
     }
@@ -443,6 +459,7 @@ impl SymphosApp {
                     {
                         action = Some(Action::Presets);
                     }
+                    ui.collapsing("Performance looks", |ui| self.performance_looks(ui));
                 });
             });
         if let Some(cmd) = load {
@@ -451,5 +468,44 @@ impl SymphosApp {
         if let Some(a) = action {
             self.pending_scene = Some(a);
         }
+    }
+
+    fn performance_looks(&mut self, ui: &mut egui::Ui) {
+        for (index, label) in ["A", "B"].iter().enumerate() {
+            ui.horizontal_wrapped(|ui| {
+                let saved = self.scene_macros.snapshots.looks[index].is_some();
+                if ui
+                    .button(format!("Capture {label}"))
+                    .on_hover_text("Save Master, effects, macros and layer settings.")
+                    .clicked()
+                {
+                    self.scene_macros.capture_mix(index, &self.panes);
+                }
+                if ui
+                    .add_enabled(saved, egui::Button::new(format!("Recall {label}")))
+                    .clicked()
+                {
+                    self.scene_macros.recall_mix(index, &mut self.panes);
+                }
+            });
+        }
+        let matched = self.scene_macros.snapshots.matched();
+        let mut t = self.scene_macros.snapshots.position;
+        ui.horizontal(|ui| {
+            ui.label("A ↔ B");
+            ui.spacing_mut().slider_width = (ui.available_width() - 8.0).clamp(40.0, 260.0);
+            if ui
+                .add_enabled(
+                    matched > 0,
+                    egui::Slider::new(&mut t, 0.0..=1.0).show_value(false),
+                )
+                .on_hover_text(format!(
+                    "Morph {matched} shared controls. Capture A, adjust controls, then capture B."
+                ))
+                .changed()
+            {
+                self.scene_macros.morph_mix(t, &mut self.panes);
+            }
+        });
     }
 }

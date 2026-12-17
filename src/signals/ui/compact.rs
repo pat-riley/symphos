@@ -1,36 +1,158 @@
-//! The dock is a quick source list. The mixer and inspector edit the very same bank.
+//! Source management for the audio routing and modulation docks.
 use super::*;
 
 impl Panel {
-    pub(crate) fn dock(
+    pub(crate) fn audio_sources(&mut self, ui: &mut egui::Ui) {
+        self.bank.sync_slots();
+        ui.horizontal_wrapped(|ui| {
+            ui.strong("Audio sources");
+            if ui
+                .add_enabled(
+                    self.bank.slots.len() < MAX_SIGNALS,
+                    egui::Button::new("+ Audio"),
+                )
+                .on_hover_text("Create a source you can assign to any pane")
+                .clicked()
+            {
+                self.act(StripAction::AddAudioAt(self.bank.slots.len()));
+                self.selected_insert = None;
+                self.reveal_selected = true;
+            }
+        });
+        ui.add_space(3.0);
+        ui.horizontal(|ui| {
+            if ui
+                .selectable_label(
+                    self.selected == Some(MASTER_ID),
+                    audio::default_source_label(ui.ctx()),
+                )
+                .clicked()
+            {
+                self.act(StripAction::Select(MASTER_ID));
+            }
+            if ui.small_button("Settings").clicked() {
+                self.master_settings_requested = true;
+            }
+        });
+        ui.separator();
+        egui::ScrollArea::vertical()
+            .id_salt("audio-sources")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                let mut action = None;
+                let slots = self.bank.slots.clone();
+                for (slot, id) in slots.into_iter().enumerate() {
+                    let Some(bus) =
+                        id.and_then(|id| self.bank.audio_inputs.iter().find(|b| b.id == id))
+                    else {
+                        continue;
+                    };
+                    let id = bus.id;
+                    let name = bus.name.clone();
+                    let [r, g, b] = bus.color_rgb();
+                    let color = egui::Color32::from_rgb(r, g, b);
+                    let definition = self.bank.channels.iter().find(|d| d.id == id);
+                    let bound = self.audio_consumers.get(&id).map_or(0, Vec::len);
+                    let row = ui
+                        .push_id(id, |ui| {
+                            ui.horizontal(|ui| {
+                                let (dot, _) = ui
+                                    .allocate_exact_size(egui::vec2(7., 7.), egui::Sense::hover());
+                                ui.painter().circle_filled(dot.center(), 3.0, color);
+                                let button =
+                                    egui::Button::selectable(self.selected == Some(id), &name)
+                                        .truncate();
+                                let selected = ui.add_sized(
+                                    [(ui.available_width() - 37.).max(24.), 22.],
+                                    button,
+                                );
+                                #[cfg(test)]
+                                ui.data_mut(|d| {
+                                    d.insert_temp(
+                                        egui::Id::new(("test-audio-source", id)),
+                                        selected.rect,
+                                    )
+                                });
+                                if selected
+                                    .on_hover_text(format!("{name} · {bound} connected panes"))
+                                    .clicked()
+                                {
+                                    action = Some(StripAction::Select(id));
+                                }
+                                ui.menu_button("•••", |ui| {
+                                    if let Some(d) = definition {
+                                        action = channel_menu(
+                                            ui,
+                                            Some(d),
+                                            slot,
+                                            self.can_paste(),
+                                            self.bank.slots.len() < MAX_SIGNALS,
+                                            self.deleted.is_some() || self.deleted_audio.is_some(),
+                                            None,
+                                        );
+                                    } else {
+                                        action = audio_channel::menu(
+                                            ui,
+                                            bus,
+                                            slot,
+                                            self.bank.slots.len() < MAX_SIGNALS,
+                                        );
+                                    }
+                                });
+                            })
+                        })
+                        .inner;
+                    self.rename_field(ui, row.response.rect.shrink2(egui::vec2(12.0, 0.0)), id);
+                    if self.reveal_selected && self.selected == Some(id) {
+                        row.response.scroll_to_me(None);
+                    }
+                }
+                if let Some(action) = action {
+                    self.act(action);
+                }
+            });
+        self.reveal_selected = false;
+    }
+
+    pub(crate) fn modulation_dock(
         &mut self,
         ui: &mut egui::Ui,
         rect: Rect,
         frame: &AnalysisFrame,
         theme: &AppTheme,
+        show_gaps: bool,
     ) {
-        self.close_inspector = false;
-        let bounds = rect.shrink(8.);
-        let mut page = ui.new_child(egui::UiBuilder::new().id_salt("sources").max_rect(bounds));
+        let rect = rect.shrink2(egui::vec2(0.0, workspace_ui::dock_inset(show_gaps)));
+        ui.painter()
+            .rect_filled(rect, if show_gaps { 7.0 } else { 0.0 }, theme.navigation);
+        let bounds = rect.shrink(8.0);
+        let mut page = ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt("modulation")
+                .max_rect(bounds),
+        );
         page.set_clip_rect(bounds.intersect(ui.clip_rect()));
         workspace_ui::sidebar_style(&mut page, theme);
-        let ui = &mut page;
-        ui.horizontal_wrapped(|ui| {
-            ui.strong("Signals");
-            ui.add_enabled_ui(self.bank.channels.len() < MAX_SIGNALS, |ui| {
+        page.horizontal_wrapped(|ui| {
+            ui.add_enabled_ui(self.bank.slots.len() < MAX_SIGNALS, |ui| {
                 if ui.button("+ LFO").clicked()
                     && let Some(id) = self.bank.add_source(Input::Lfo)
                 {
-                    self.selected = Some(id);
+                    self.act(StripAction::Select(id));
+                    self.reveal_selected = true;
                 }
-                ui.menu_button("+ Audio", |ui| {
-                    for kind in crate::signals::guided::Kind::ALL {
+                ui.menu_button("+ Audio response", |ui| {
+                    for kind in crate::signals::guided::Kind::ALL
+                        .into_iter()
+                        .filter(|k| *k != crate::signals::guided::Kind::Audio)
+                    {
                         if ui
                             .button(kind.label())
                             .on_hover_text(kind.description())
                             .clicked()
                         {
                             self.act(StripAction::AddGuided(kind, self.bank.slots.len()));
+                            self.reveal_selected = true;
                             ui.close();
                         }
                     }
@@ -39,129 +161,13 @@ impl Panel {
                     && let Some(id) = self.bank.add_source(Input::Midi)
                 {
                     self.act(StripAction::Select(id));
+                    self.reveal_selected = true;
                 }
             });
-            if ui
-                .selectable_label(
-                    self.advanced,
-                    if self.advanced { "Simple" } else { "Advanced" },
-                )
-                .clicked()
-            {
-                self.advanced = !self.advanced;
-            }
         });
-        ui.separator();
-        if self.advanced {
-            let area = ui.available_rect_before_wrap();
-            self.show(ui, area, frame, false, theme);
-            return;
-        }
+        page.separator();
+        let area = page.available_rect_before_wrap();
         self.refresh_previews();
-        egui::ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .show(ui, |ui| self.source_list(ui, frame, theme));
-        self.bank.sync_audio_channels();
+        self.show_mixer(&mut page, area, frame, false, theme, false, true);
     }
-    fn source_list(&mut self, ui: &mut egui::Ui, frame: &AnalysisFrame, theme: &AppTheme) {
-        let reveal = std::mem::take(&mut self.reveal_selected);
-        let master = ui.horizontal_wrapped(|ui| {
-            if ui
-                .button(audio::default_source_label(ui.ctx()))
-                .on_hover_text("Inspect the main input")
-                .clicked()
-            {
-                self.act(StripAction::Select(MASTER_ID));
-            }
-            let width = (ui.available_width() - 116.).clamp(64., 220.);
-            let (area, _) = ui.allocate_exact_size(egui::vec2(width, 34.), egui::Sense::hover());
-            audio_channel::spectrum(ui, area, Some(frame), theme.accent);
-            if ui.button("Audio settings").clicked() {
-                self.master_settings_requested = true;
-            }
-        });
-        if reveal && self.selected == Some(MASTER_ID) {
-            master.response.scroll_to_me(None);
-        }
-        if self.bank.channels.is_empty() {
-            ui.weak("Sketches already respond to audio. Add a signal to drive a macro or customize a source.");
-        }
-        let mut action = None;
-        for (i, d) in self.bank.channels.iter_mut().enumerate() {
-            let value = if d.has_control_output() {
-                self.snapshot.values.get(&d.id).map_or(0., |v| v.value)
-            } else {
-                self.snapshot
-                    .audio
-                    .get(&d.id)
-                    .map_or(0., |f| f.frame.mix_rms.sqrt())
-            };
-            let row = ui.push_id(d.id, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.checkbox(&mut d.enabled, "")
-                        .on_hover_text("Enable signal");
-                    let name = if d.input == Input::Lfo && d.name.starts_with("LFO ") {
-                        d.name.clone()
-                    } else {
-                        format!("{} {}", i + 1, d.name)
-                    };
-                    let select =
-                        egui::Button::selectable(self.selected == Some(d.id), name).truncate();
-                    if ui
-                        .add_sized([ui.available_width().min(154.), 24.], select)
-                        .on_hover_text("Edit signal")
-                        .clicked()
-                    {
-                        action = Some(StripAction::Select(d.id));
-                    }
-                    output_meter(ui, theme, d, value);
-                    if d.input == Input::Lfo {
-                        ui.add(
-                            egui::DragValue::new(&mut d.lfo.rate)
-                                .speed(0.01)
-                                .range(0.01..=20.)
-                                .suffix(" Hz"),
-                        );
-                        ui.add(
-                            egui::DragValue::new(&mut d.lfo.depth)
-                                .speed(0.01)
-                                .range(0.0..=1.)
-                                .prefix("Depth "),
-                        );
-                    }
-                    ui.menu_button("•••", |ui| {
-                        for (label, cmd) in [
-                            ("Edit", StripAction::Select(d.id)),
-                            ("Delete", StripAction::Delete(d.id)),
-                        ] {
-                            if ui.button(label).clicked() {
-                                action = Some(cmd);
-                                ui.close();
-                            }
-                        }
-                    });
-                });
-            });
-            if reveal && self.selected == Some(d.id) {
-                row.response.scroll_to_me(None);
-            }
-        }
-        if let Some(cmd) = action {
-            self.act(cmd);
-        }
-    }
-}
-
-fn output_meter(ui: &mut egui::Ui, theme: &AppTheme, d: &Definition, value: f32) {
-    let (meter, _) = ui.allocate_exact_size(egui::vec2(88., 5.), egui::Sense::hover());
-    ui.painter().rect_filled(meter, 2., theme.card);
-    let mut fill = meter;
-    if d.input == Input::Lfo && d.lfo.bipolar {
-        let x = meter.center().x + value.clamp(-1., 1.) * meter.width() * 0.5;
-        fill.min.x = meter.center().x.min(x);
-        fill.max.x = meter.center().x.max(x);
-    } else {
-        fill.max.x = fill.min.x + meter.width() * value.abs().min(1.);
-    }
-    ui.painter().rect_filled(fill, 2., channel_color(d));
 }

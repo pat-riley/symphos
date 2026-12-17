@@ -1,5 +1,16 @@
 # Output and performance looks
 
+## Monitor the mix while editing
+
+Click **Mixer → Master pane** to dock the live composition on the right. You can
+also drag that button or the Mixer thumbnail to any edge of the whole canvas.
+Drag the header to move the preview or the divider to resize it. Double-click
+the divider to reset the split. **Panes** restores the split after expanding Master.
+
+The preview stays visible when you change docks and follows the program feed,
+including pinned output. It belongs to the editor and stays out of the saved
+scene, layers and audio routing. Closing it leaves output and recording running.
+
 ## Dedicated output
 
 Click the monitor icon at the top of the editor or choose **View → Output Window** (**Cmd+Shift+O** on
@@ -89,7 +100,7 @@ Unused space is letterboxed. Editor controls stay off the canvas.
 
 ## A/B performance looks
 
-Open **Macros**. Capture A and B with different layer opacities, transforms,
+Open **Scenes → Performance looks**. Capture A and B with different layer opacities, transforms,
 effects and Master levels. MIDI bindings stay in place. Move **A ↔ B** to interpolate them while performing. For a
 crossfade, keep both layers visible, then reverse their opacity values between
 A and B. Changes to order, visibility and blending remain live. Removing a layer

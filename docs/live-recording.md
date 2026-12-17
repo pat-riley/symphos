@@ -83,7 +83,7 @@ Both tests use the global audio tap and must be run serially.
 To generate an editable project for the same performance, run
 `cargo test --locked --features development --bin symphos export_performance_project -- --ignored --nocapture`.
 Open the printed JSON path with **File → Open Project**. The project starts on
-Parallax. Use the Layers monitor, then sweep **A ↔ B** in Macros to change the
+Parallax. Use the Layers monitor, then sweep **A ↔ B** in **Scenes → Performance looks** to change the
 size of the knot. **Cmd+Option+Left/Right** steps through the four scenes.
 The last scene fades to black as you move to B. The project uses your current
 audio source. The test score stays in the movie.

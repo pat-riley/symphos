@@ -26,6 +26,15 @@ pub fn set_default_source_label(ctx: &egui::Context, label: String) {
 }
 
 pub fn connection_picker(ui: &mut egui::Ui, value: &mut Connection, buses: &[InputBus]) {
+    connection_menu(ui, value, buses, |_| {});
+}
+
+pub(crate) fn connection_menu(
+    ui: &mut egui::Ui,
+    value: &mut Connection,
+    buses: &[InputBus],
+    extra: impl FnOnce(&mut egui::Ui),
+) -> egui::Response {
     let main = default_source_label(ui.ctx());
     let label = match value {
         Connection::Main => main.as_str(),
@@ -35,17 +44,25 @@ pub fn connection_picker(ui: &mut egui::Ui, value: &mut Connection, buses: &[Inp
             .find(|b| b.id == *id)
             .map_or("Unavailable", |b| b.name.as_str()),
     };
-    crate::dropdown::ComboBox::from_id_salt("audio-input-connection").width(ui.available_width().min(240.0)).selected_text(label).show_ui(ui, |ui| {
-        ui.weak("Always available");
-        ui.selectable_value(value, Connection::Main, &main);
-        ui.separator();
-        if !buses.is_empty() {
-            ui.weak("Scene signals");
-            for bus in buses { ui.selectable_value(value, Connection::Input(bus.id), &bus.name); }
+    crate::dropdown::ComboBox::from_id_salt("audio-input-connection")
+        .width(ui.available_width().min(240.0))
+        .selected_text(label)
+        .show_ui(ui, |ui| {
+            ui.weak("Always available");
+            ui.selectable_value(value, Connection::Main, &main);
             ui.separator();
-        }
-        ui.selectable_value(value, Connection::Off, "Unassigned");
-    }).response.help_text("Choose the waveform, spectrum and measurements feeding this consumer. Unassigned disables built-in audio response; separate modulation mappings continue.");
+            if !buses.is_empty() {
+                ui.weak("Scene signals");
+                for bus in buses {
+                    ui.selectable_value(value, Connection::Input(bus.id), &bus.name);
+                }
+                ui.separator();
+            }
+            ui.selectable_value(value, Connection::Off, "Unassigned");
+            extra(ui);
+        })
+        .response
+        .help_text("Choose the audio for this input. Unassigned leaves separate modulation mappings active.")
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,6 +87,19 @@ impl Channels {
     }
 }
 impl Connection {
+    pub(crate) fn feed(self, main: &AnalysisFrame) -> Option<&AnalysisFrame> {
+        match self {
+            Self::Main => Some(main),
+            Self::Input(id) => main
+                .signals
+                .as_ref()?
+                .audio
+                .get(&id)
+                .map(|f| f.frame.as_ref()),
+            Self::Off => None,
+        }
+    }
+
     pub fn valid(self) -> bool {
         !matches!(self, Self::Input(0))
     }

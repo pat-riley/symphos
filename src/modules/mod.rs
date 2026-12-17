@@ -1749,14 +1749,8 @@ impl ModulePane {
     }
 
     pub fn routed_frame(&mut self, main: &AnalysisFrame) -> AnalysisFrame {
-        use crate::signals::audio::Connection;
-        let feed = match self.audio_input {
-            Connection::Main => return main.clone(),
-            Connection::Input(id) => main.signals.as_ref().and_then(|s| s.audio.get(&id)),
-            Connection::Off => None,
-        };
-        let mut frame = if let Some(feed) = feed {
-            (*feed.frame).clone()
+        let mut frame = if let Some(feed) = self.audio_input.feed(main) {
+            feed.clone()
         } else {
             if self.silent_input.as_ref().is_none_or(|s| {
                 s.capture_epoch != main.capture_epoch

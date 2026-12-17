@@ -26,10 +26,8 @@ mod processor;
 pub(crate) const MASTER_ID: u64 = 0;
 
 pub type Shared = Arc<Mutex<Panel>>;
-pub const MIN_DOCK_HEIGHT: f32 = 180.0;
 pub const CONTEXT_KEY: &str = "shared-musical-signals";
 pub struct Panel {
-    advanced: bool,
     pub bank: Bank,
     pub snapshot: Arc<Snapshot>,
     pub midi_snapshot: Arc<crate::midi::Snapshot>,
@@ -116,7 +114,6 @@ impl RangeLearning {
 impl Default for Panel {
     fn default() -> Self {
         Self {
-            advanced: false,
             bank: Bank::default(),
             snapshot: Arc::new(Snapshot::default()),
             midi_snapshot: Arc::new(crate::midi::Snapshot::default()),
@@ -211,6 +208,7 @@ impl Panel {
                 || (*cut && self.bank.channels.iter().any(|v| v.id == d.id))
         })
     }
+    #[cfg(test)]
     pub fn show(
         &mut self,
         ui: &mut egui::Ui,
@@ -218,6 +216,7 @@ impl Panel {
         frame: &AnalysisFrame,
         inspector_open: bool,
         theme: &AppTheme,
+        show_gaps: bool,
     ) {
         self.close_inspector = false;
         let mut page = ui.new_child(
@@ -229,7 +228,7 @@ impl Panel {
         workspace_ui::sidebar_style(&mut page, theme);
         let ui = &mut page;
         self.refresh_previews();
-        self.show_mixer(ui, rect, frame, inspector_open, theme);
+        self.show_mixer(ui, rect, frame, inspector_open, theme, show_gaps, false);
     }
     fn refresh_previews(&mut self) {
         self.bank.sync_slots();
@@ -249,6 +248,7 @@ impl Panel {
                 .update(&definition.midi, &self.midi_snapshot, self.snapshot.time);
         }
     }
+    #[allow(clippy::too_many_arguments)]
     fn show_mixer(
         &mut self,
         ui: &mut egui::Ui,
@@ -256,6 +256,8 @@ impl Panel {
         frame: &AnalysisFrame,
         inspector_open: bool,
         theme: &AppTheme,
+        show_gaps: bool,
+        modulation_only: bool,
     ) {
         let width = if inspector_open {
             self.inspector_width
@@ -275,10 +277,15 @@ impl Panel {
             );
         }
         // Keep the dock edges aligned with the visual panes above it.
-        let mixer = mixer.shrink2(egui::vec2(0.0, 8.0));
-        ui.painter().rect_filled(mixer, 7.0, theme.navigation);
+        let mixer = mixer.shrink2(egui::vec2(0.0, workspace_ui::dock_inset(show_gaps)));
+        let radius = if show_gaps { 7.0 } else { 0.0 };
+        ui.painter().rect_filled(mixer, radius, theme.navigation);
         let content = mixer.shrink(1.0);
-        let (tracks, master) = master::layout(content);
+        let tracks = if modulation_only {
+            content
+        } else {
+            master::layout(content).0
+        };
         let mut board = ui.new_child(
             egui::UiBuilder::new()
                 .id_salt("signals-mixer")
@@ -288,10 +295,20 @@ impl Panel {
         board.set_clip_rect(tracks.intersect(ui.clip_rect()));
         let mut action = None;
         board.spacing_mut().item_spacing.x = 0.0;
-        let slots = self.bank.slots.clone();
+        let slots: Vec<_> = self
+            .bank
+            .slots
+            .iter()
+            .copied()
+            .enumerate()
+            .filter(|(_, id)| !modulation_only || id.is_some_and(|id| self.is_modulation(id)))
+            .collect();
+        let empty_boundary = self.bank.slots.len();
         let reveal_selected = std::mem::take(&mut self.reveal_selected);
         let mut scroll = egui::ScrollArea::both().id_salt("signal-strips");
-        if reveal_selected && let Some(index) = slots.iter().position(|id| *id == self.selected) {
+        if reveal_selected
+            && let Some(index) = slots.iter().position(|(_, id)| *id == self.selected)
+        {
             scroll = scroll.horizontal_scroll_offset(workspace_ui::scroll_offset_for_strip(
                 &board,
                 "signal-strips",
@@ -308,7 +325,7 @@ impl Panel {
             let viewport_right = ui.max_rect().right();
             let mut insertion_line = None;
             ui.horizontal_top(|ui| {
-                for (slot, id) in slots.iter().copied().enumerate() {
+                for (slot, id) in slots.iter().copied() {
                     ui.push_id(("channel-slot", slot), |ui| {
                         let mut over_inserts = false;
                         let (strip, _) = ui.allocate_exact_size(
@@ -434,6 +451,7 @@ impl Panel {
                                 self.can_paste(),
                                 self.bank.channels.len() < MAX_SIGNALS,
                                 self.deleted.is_some() || self.deleted_audio.is_some(),
+                                Some(modulation_only),
                             ) {
                                 action = Some(menu_action);
                             }
@@ -463,7 +481,11 @@ impl Panel {
                     ui.painter().text(
                         space.center(),
                         egui::Align2::CENTER_CENTER,
-                        "Right-click to add a channel",
+                        if modulation_only {
+                            "Add an LFO, audio response, or MIDI source"
+                        } else {
+                            "Right-click to add a channel"
+                        },
                         egui::FontId::proportional(13.0),
                         ui.visuals().weak_text_color(),
                     );
@@ -476,16 +498,17 @@ impl Panel {
                         if let Some(menu_action) = channel_menu(
                             ui,
                             None,
-                            slots.len(),
+                            empty_boundary,
                             self.can_paste(),
                             self.bank.channels.len() < MAX_SIGNALS,
                             self.deleted.is_some() || self.deleted_audio.is_some(),
+                            Some(modulation_only),
                         ) {
                             action = Some(menu_action);
                         }
                     });
                 if ui.rect_contains_pointer(space) {
-                    insertion_line = Some((slots.len(), space.left_top(), space.left_bottom()));
+                    insertion_line = Some((empty_boundary, space.left_top(), space.left_bottom()));
                 }
             });
             // Resolve after every header has registered its payload, so moving
@@ -507,23 +530,28 @@ impl Panel {
             slots.len() as f32 * outputs::STRIP_WIDTH > mixer_output.inner_rect.width()
                 || mixer_output.content_size.x <= mixer_output.inner_rect.width()
         );
-        let (selected, settings) = master::strip(
-            ui,
-            master,
-            frame,
-            self.selected == Some(MASTER_ID),
-            theme.accent,
-        );
-        if selected {
-            self.act(StripAction::Select(MASTER_ID));
+        if !modulation_only {
+            let (_, master) = master::layout(content);
+            let (selected, settings) = master::strip(
+                ui,
+                master,
+                frame,
+                self.selected == Some(MASTER_ID),
+                theme.accent,
+            );
+            if selected {
+                self.act(StripAction::Select(MASTER_ID));
+            }
+            self.master_settings_requested |= settings;
         }
-        self.master_settings_requested |= settings;
         // egui's scissor is rectangular. Mask the track and scrollbar corners after
         // drawing, then paint the shared border above them for a continuous edge.
-        workspace_ui::rounded_content_corners(ui, content, 6.0, theme.navigation);
+        if show_gaps {
+            workspace_ui::rounded_content_corners(ui, content, radius - 1.0, theme.navigation);
+        }
         ui.painter().rect_stroke(
             mixer,
-            7.0,
+            radius,
             egui::Stroke::new(1.0, ui.visuals().text_color().gamma_multiply(0.22)),
             egui::StrokeKind::Inside,
         );
@@ -658,6 +686,13 @@ impl Panel {
         editor.data_mut(|d| {
             d.remove::<String>(egui::Id::new("parameter-context"));
         });
+    }
+
+    pub(crate) fn is_modulation(&self, id: u64) -> bool {
+        self.bank
+            .channels
+            .iter()
+            .any(|d| d.id == id && d.has_control_output())
     }
 
     /// Follow mixer order, including the fixed input at the right-hand end.
@@ -1508,6 +1543,7 @@ fn channel_menu(
     can_paste: bool,
     can_create: bool,
     can_undo: bool,
+    show_add: Option<bool>,
 ) -> Option<StripAction> {
     ui.set_min_width(190.0);
     let mut action = None;
@@ -1551,51 +1587,54 @@ fn channel_menu(
         action = Some(StripAction::Paste(slot));
         ui.close();
     }
-    ui.add_enabled_ui(can_create, |ui| {
-        ui.menu_button(
-            if d.is_some() {
-                "Insert new channel"
-            } else {
-                "Add channel"
-            },
-            |ui| {
-                for kind in crate::signals::guided::Kind::ALL
-                    .into_iter()
-                    .filter(|k| *k != crate::signals::guided::Kind::Audio)
-                {
-                    if ui
-                        .button(kind.label())
-                        .help_text(kind.description())
-                        .clicked()
+    if let Some(modulation_only) = show_add {
+        ui.add_enabled_ui(can_create, |ui| {
+            ui.menu_button(
+                if d.is_some() {
+                    "Insert new channel"
+                } else {
+                    "Add channel"
+                },
+                |ui| {
+                    for kind in crate::signals::guided::Kind::ALL
+                        .into_iter()
+                        .filter(|k| *k != crate::signals::guided::Kind::Audio)
                     {
-                        action = Some(StripAction::AddGuided(
-                            kind,
-                            slot + usize::from(d.is_some()),
-                        ));
+                        if ui
+                            .button(kind.label())
+                            .help_text(kind.description())
+                            .clicked()
+                        {
+                            action = Some(StripAction::AddGuided(
+                                kind,
+                                slot + usize::from(d.is_some()),
+                            ));
+                            ui.close();
+                        }
+                    }
+                    crate::dropdown::menu_separator(ui);
+                    if !modulation_only && ui.button("Audio only").clicked() {
+                        action = Some(StripAction::AddAudioAt(slot + usize::from(d.is_some())));
                         ui.close();
                     }
-                }
-                crate::dropdown::menu_separator(ui);
-                if ui.button("Audio only").clicked() {
-                    action = Some(StripAction::AddAudioAt(slot + usize::from(d.is_some())));
-                    ui.close();
-                }
-                for method in [Method::Lfo, Method::Midi] {
-                    if ui
-                        .button(if method == Method::Midi {
-                            "MIDI"
-                        } else {
-                            "LFO"
-                        })
-                        .clicked()
-                    {
-                        action = Some(StripAction::AddAt(method, slot + usize::from(d.is_some())));
-                        ui.close();
+                    for method in [Method::Lfo, Method::Midi] {
+                        if ui
+                            .button(if method == Method::Midi {
+                                "MIDI"
+                            } else {
+                                "LFO"
+                            })
+                            .clicked()
+                        {
+                            action =
+                                Some(StripAction::AddAt(method, slot + usize::from(d.is_some())));
+                            ui.close();
+                        }
                     }
-                }
-            },
-        );
-    });
+                },
+            );
+        });
+    }
     if can_undo && ui.button("Undo delete / cut").clicked() {
         action = Some(StripAction::Undo);
         ui.close();
@@ -2384,6 +2423,7 @@ mod tests {
                         &AnalysisFrame::default(),
                         false,
                         &AppTheme::default(),
+                        true,
                     )
                 },
             );
@@ -2466,6 +2506,7 @@ mod tests {
                     &frame,
                     false,
                     &AppTheme::default(),
+                    true,
                 );
             },
         );
@@ -2759,6 +2800,7 @@ mod tests {
                             &AnalysisFrame::default(),
                             false,
                             &AppTheme::default(),
+                            true,
                         )
                     },
                 );
@@ -2819,6 +2861,7 @@ mod tests {
                         &AnalysisFrame::default(),
                         false,
                         &AppTheme::default(),
+                        true,
                     )
                 },
             );
@@ -2938,6 +2981,7 @@ mod tests {
                                 &AnalysisFrame::default(),
                                 false,
                                 &AppTheme::default(),
+                                true,
                             )
                         },
                     );
@@ -3178,6 +3222,7 @@ mod tests {
                         &AnalysisFrame::default(),
                         true,
                         &AppTheme::default(),
+                        true,
                     );
                 },
             );
@@ -3350,6 +3395,7 @@ mod tests {
                             &AnalysisFrame::default(),
                             true,
                             &AppTheme::default(),
+                            true,
                         );
                     },
                 );

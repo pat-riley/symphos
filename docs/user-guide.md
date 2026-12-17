@@ -454,10 +454,16 @@ look and response for an existing sketch, replacing its current adjustments.
 
 ### Signals and portable projects
 
-Use **Signals** to prepare reusable intensity, band-energy, hit, spectral-change
-and stereo controls in a resizable bottom dock while visuals remain visible.
+Open **Signals** to choose the input for each visualizer in the current scene.
+The strip shows the incoming spectrum and peak level. Click its header to inspect
+the pane. **Edit source** opens the input shared by all panes using that route.
+Use **Modulation** to prepare reusable intensity, band-energy, hit, spectral-change
+and stereo controls. To keep the final image visible alongside the sources,
+click **Mixer → Master pane** or drag the Mixer preview to a canvas edge.
 Use **Signals** or **Macros** in the bottom toolbar to switch docks; only one is
-shown at a time. Drag the Signals dock’s top edge to resize it. Clicking a channel
+shown at a time. Signals, Modulation, Macros, Mixer, and Export share the same dock height.
+Drag its top edge to resize it. Pull below its minimum height to close it.
+Reopening any tab restores the last height you set. Clicking a channel
 shows its right inspector; clicking a visual pane returns to component settings.
 The top-left plus button opens the component browser. Click an instrument or
 visualizer to add it, or drag one into the workspace. Drag the browser’s right edge
@@ -667,12 +673,11 @@ positions, button presses, and trigger pressure. To override an input,
 right-click a numeric inspector parameter and choose **Assign gamepad control**.
 Bindings save with that pane in the project. Closing Settings keeps controls active.
 
-Use **Signals** for optional controls. **+ LFO** adds an oscillator with rate
-and depth on its row. You can also choose **+ New LFO** directly in a macro’s
-source menu to create and connect one in a single step. **+ Audio** offers
-detectors such as Bass Hits, Loudness and Stereo Balance. Click a source name
-to edit it. Open **Advanced** for the full mixer, insert chains and routing. See
-[signal input routing](signal-input-routing.md) for a testing walkthrough.
+Use **Modulation** to create LFOs, MIDI sources and audio responses such as
+Bass Hits, Loudness and Stereo Balance. You can also create and connect an LFO
+from a macro’s source menu. Click a modulation channel to edit it and expand
+**Advanced · Insert chain** for individual processors. Assign the audio feed
+for each pane in **Signals**. See [Signals and routing](signal-sources.md).
 
 ### Particle Waves
 

@@ -6,13 +6,61 @@ use crate::recording::render::Scene;
 impl SymphosApp {
     pub(super) fn render_outputs(&mut self, ctx: &egui::Context, frame: &AnalysisFrame) {
         let ids = self.open_panes();
+        let mirrored: std::collections::BTreeSet<_> = self
+            .studio
+            .pane_views
+            .iter()
+            .filter_map(|(slot, view)| match *view {
+                pane_menu::PaneContent::Visualizer(source)
+                    if ids.contains(slot) && ids.contains(&source) =>
+                {
+                    Some(source)
+                }
+                _ => None,
+            })
+            .collect();
+        self.studio
+            .pane_previews
+            .retain(|source, _| mirrored.contains(source));
+        let live = matches!(self.status, AudioStatus::Streaming);
+        // Render each mirrored source once. Stateful GPU visualizers can share
+        // the finished image across differently sized panes.
+        for source in mirrored {
+            let preview = self
+                .studio
+                .pane_previews
+                .entry(source)
+                .or_insert_with(|| self.output.new_preview());
+            let pane = &mut self.panes[source];
+            pane.background = self.background;
+            pane.set_scene_macros(&self.scene_macros);
+            preview.preview_size = [960, 540];
+            preview.render(
+                &mut Scene {
+                    background: self.background,
+                    master: Default::default(),
+                    panes: std::slice::from_mut(pane),
+                    single: Some(0),
+                    layers: &[],
+                },
+                frame,
+                &self.automatic_theme,
+                live,
+                None,
+            );
+        }
+        let master_in_pane = ids
+            .iter()
+            .any(|id| self.studio.pane_views.get(id) == Some(&pane_menu::PaneContent::Master));
         let layers_open = self.manager.library_open
             && self.manager.browser_tab == workspace_ui::BrowserTab::Layers;
         self.output.previewing = self.studio.master_view
+            || (self.studio.master_pane.is_some() && self.tiles.is_some())
             || self.studio.mixer
             || layers_open
             || self.recording.open
-            || self.recording.active();
+            || self.recording.active()
+            || (master_in_pane && self.output.follow);
         self.output.settings(
             ctx,
             &self.panes,
@@ -20,12 +68,49 @@ impl SymphosApp {
             self.selected_pane,
             self.recording.active(),
         );
+        let [w, h] = self.recording.canvas();
+        if master_in_pane && !self.output.follow {
+            // Keep the editor's Master view independent of a pinned audience source.
+            let stack = layers::stack(&self.panes, &ids);
+            let single = if stack.is_empty() {
+                layers::source(&self.panes, &ids, self.selected_pane)
+            } else {
+                None
+            };
+            for &i in stack.iter().chain(single.iter()) {
+                self.panes[i].background = self.background;
+                self.panes[i].set_scene_macros(&self.scene_macros);
+            }
+            let preview = self
+                .studio
+                .master_preview
+                .get_or_insert_with(|| self.output.new_preview());
+            let scale = (960. / w.max(h) as f32).min(1.);
+            preview.preview_size = [
+                (w as f32 * scale).round().max(1.) as u32,
+                (h as f32 * scale).round().max(1.) as u32,
+            ];
+            preview.render(
+                &mut Scene {
+                    panes: &mut self.panes,
+                    single,
+                    master: self.scene_macros.master,
+                    layers: &stack,
+                    background: self.background,
+                },
+                frame,
+                &self.automatic_theme,
+                live,
+                None,
+            );
+        } else {
+            self.studio.master_preview = None;
+        }
         if !self.output.previewing && !self.output.is_open() {
             self.output.source_index(&self.panes, &ids);
             return;
         }
         // Fit an inexpensive monitor to the export aspect until recording begins.
-        let [w, h] = self.recording.canvas();
         let limit = if self.studio.master_view { 1920. } else { 960. };
         let scale = (limit / w.max(h) as f32).min(1.);
         self.output.preview_size = [
@@ -54,7 +139,6 @@ impl SymphosApp {
             self.panes[i].background = self.background;
             self.panes[i].set_scene_macros(&self.scene_macros);
         }
-        let live = matches!(self.status, AudioStatus::Streaming);
         let mut scene = Scene {
             panes: &mut self.panes,
             single,
@@ -80,11 +164,16 @@ impl SymphosApp {
     }
 
     pub(super) fn export_dock(&mut self, ui: &mut egui::Ui, dock: Rect, frame: &AnalysisFrame) {
-        let rect = dock.shrink(8.);
+        let show_gaps = self.appearance.show_panel_gaps;
+        let rect = dock.shrink(workspace_ui::dock_inset(show_gaps));
         if rect.width() < 32. || rect.height() < 32. {
             return;
         }
-        ui.painter().rect_filled(rect, 5., self.theme.navigation);
+        ui.painter().rect_filled(
+            rect,
+            if show_gaps { 7.0 } else { 0.0 },
+            self.theme.navigation,
+        );
         let rect = rect.shrink(10.);
         let mut child = ui.new_child(egui::UiBuilder::new().id_salt("export-dock").max_rect(rect));
         child.set_clip_rect(rect.intersect(ui.clip_rect()));

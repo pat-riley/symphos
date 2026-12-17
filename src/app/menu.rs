@@ -107,8 +107,8 @@ impl SymphosApp {
                 };
                 true
             }
-            Signals => {
-                checked = signals_open;
+            Signals | Modulation => {
+                checked = signals_open && (self.studio.modulation == (action == Modulation));
                 !panel_fullscreen
             }
             Info => {
@@ -202,13 +202,22 @@ impl SymphosApp {
         }
     }
     pub(super) fn toggle_signals(&mut self) {
+        self.toggle_signal_dock(false);
+    }
+
+    pub(super) fn toggle_modulation(&mut self) {
+        self.toggle_signal_dock(true);
+    }
+
+    fn toggle_signal_dock(&mut self, modulation: bool) {
         self.studio.mixer = false;
         self.recording.open = false;
         let mut panel = self.signal_ui.lock().unwrap_or_else(|e| e.into_inner());
-        panel.show_signals = !panel.show_signals;
+        panel.show_signals = !panel.show_signals || self.studio.modulation != modulation;
         if panel.show_signals {
+            self.studio.modulation = modulation;
             self.scene_macros.open = false;
-            self.inspecting_signal = true;
+            self.inspecting_signal = self.tiles.is_none();
             self.inspecting_macro = None;
         } else {
             self.inspecting_signal = false;
@@ -279,6 +288,7 @@ impl SymphosApp {
             Inspector => self.sidebar_open = !self.sidebar_open,
             Macros => self.toggle_macros(),
             Signals => self.toggle_signals(),
+            Modulation => self.toggle_modulation(),
             Info => self.help_open = !self.help_open,
             PanelFullscreen => self.toggle_panel_fullscreen(self.selected_pane, Instant::now()),
             Fullscreen => self.toggle_fullscreen(ctx),
@@ -339,6 +349,7 @@ impl SymphosApp {
                     panel.selected = Some(id);
                     self.studio.mixer = false;
                     self.recording.open = false;
+                    self.studio.modulation = panel.is_modulation(id);
                     panel.show_signals = true;
                     panel.inspect_requested = true;
                     self.scene_macros.open = false;

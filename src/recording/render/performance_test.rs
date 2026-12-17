@@ -382,7 +382,7 @@ fn export_performance_project() {
         )
         .unwrap();
     scenes.current_mut().unwrap().note =
-        "Open Layers for the combined view. Sweep A to B in Macros to bring the knot forward."
+        "Open Layers for the combined view. Sweep A to B in Scenes → Performance looks to bring the knot forward."
             .into();
     slice.featured = true;
     scenes

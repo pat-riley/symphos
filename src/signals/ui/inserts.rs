@@ -1093,6 +1093,7 @@ mod tests {
                         &AnalysisFrame::default(),
                         false,
                         &AppTheme::default(),
+                        true,
                     );
                 },
             );
@@ -1159,6 +1160,7 @@ mod tests {
                         &AnalysisFrame::default(),
                         false,
                         &AppTheme::default(),
+                        true,
                     )
                 },
             );
@@ -1181,6 +1183,7 @@ mod tests {
                             &AnalysisFrame::default(),
                             false,
                             &AppTheme::default(),
+                            true,
                         )
                     },
                 );

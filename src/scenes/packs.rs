@@ -178,7 +178,7 @@ pub fn show(ui: &mut egui::Ui, can_add: bool) -> Option<super::library::Command>
         ui.label("Install Season 1 to add Imagined Worlds scenes.");
         return None;
     }
-    ui.small("Each scene includes two captured looks. Open Macros to recall or morph A ↔ B. Adding a scene keeps your existing work.");
+    ui.small("Each scene includes two captured looks. Open Scenes → Performance looks to recall or morph A ↔ B. Adding a scene keeps your existing work.");
     ui.add_space(12.0);
     egui::ScrollArea::vertical()
         .id_salt("factory-scene-packs")

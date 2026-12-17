@@ -1,9 +1,20 @@
 # Signals, visual mappings, and projects
 
-The **Signals** bottom dock prepares reusable musical controls from the main
-audio capture while visualizations remain visible above it. **Macros** shares
-the same bottom area; opening either dock hides the other. Drag the Signals
-dock’s top edge to resize it; its height is remembered locally. Settings remains the place to select the actual capture device/source.
+**Signals** shows a strip for every visualizer pane in the current scene.
+Choose the main capture, a shared scene source or **Unassigned** independently
+on each strip. Unassigned silences built-in audio response while macro modulation
+continues. The spectrum and peak level show the signal arriving at the pane.
+
+Choose **Bass** (below 180 Hz), **Mids** (180 Hz to 4 kHz), **Highs** (above
+4 kHz), **Left** or **Right** to create an editable source from the shared input.
+Reuse it from **Scene signals** on any other pane. **Edit source** affects all
+panes connected to it. The project saves routes with each scene. **Audio settings**
+changes the single physical capture for the whole app.
+
+Click a strip header to inspect its pane. Drag the top edge to resize the dock.
+The source list stays visible alongside the pane strips. Use **+ Audio** to add
+a source and click its name to edit it in the inspector. The pane title picker switches the display to a visualizer already in the scene
+or the live Master mix.
 
 ```mermaid
 flowchart LR
@@ -22,9 +33,8 @@ flowchart LR
 ## First use
 
 1. Choose system playback or your default input in Settings → Audio.
-2. Open **Signals** in the bottom toolbar to see the main input and a live
-   preview. Click **+ Audio**, **+ LFO**, or **+ MIDI** to add a source.
-   **Advanced** opens the mixer with its pinned input and **+ Insert** controls.
+2. Open **Modulation** and use **+ Audio response**, **+ LFO**, or **+ MIDI**.
+   Choose **+ Audio** in **Signals** to create a source for pane routing.
    You can also add and assign an LFO directly from a macro’s source menu.
 3. Click a channel name. Its right inspector edits the frequency range,
    sensitivity, and response. Input and output meters help distinguish capture
@@ -35,14 +45,17 @@ flowchart LR
    detector or pick a named shared signal. Depth, inversion and range belong to
    that mapping only.
 5. **Edit signal** opens its shared configuration. To make an independent source,
-   duplicate it in Signals, then assign the copy in Visualize.
+   duplicate it from its source menu, then assign the copy in **Signals**.
 
 Every visualizer’s **Driven by** dropdown separates an **Always available**
 default input from **Scene signals**, even when no scene channels exist. The
 master strip follows the input selected in Settings. Inspecting it opens its
 capture information; custom channels provide independent inserts and processing.
 
-Signals shares the inspector panel background and compact themed menus.
+### Modulation channels
+
+Open **Modulation** to work with LFOs, MIDI and audio detectors. Open the source
+inspector to edit its insert chain.
 Channel colors remain in headers, meters, and activity traces; selecting a
 channel adds a subtle border without changing its background.
 
@@ -50,8 +63,7 @@ Channel knobs adjust **visual influence** (0–200%, with 100% as unity). Drag
 vertically, hold Shift for fine adjustment, double-click to reset, or type a percentage.
 **M** mutes a channel; **S** solos it. Multiple solos can be active together, and
 Mute still silences a soloed channel. These controls affect visual modulation.
-Mute and Solo are saved with each scene. The dock has a 320-point minimum height
-when space allows; graphs expand with its height. Horizontal scrolling appears
+Mute and Solo are saved with each scene. Drag the top edge of the dock to enlarge the graphs. Horizontal scrolling appears
 only when existing channels exceed the available width.
 Right-click a track header or body for **Cut, Copy, Paste, Duplicate, Delete,
 Rename, Insert new channel**, and a 70-swatch channel color grid (14 columns × 5 rows). Paste and Duplicate
@@ -84,7 +96,7 @@ selected component types in the workspace, including retained closed pane slots.
 
 1. Open **Symphos → Settings… → MIDI** (`Cmd+,`). Enable a hardware input or
    use the enabled **Symphos Input · virtual** destination. Ports refresh automatically.
-2. Right-click empty space in Signals → **Add channel → MIDI control**. Alternatively,
+2. Choose **Modulation → + MIDI**. Alternatively,
    switch an existing channel’s Source to MIDI. Inputs never create channels automatically.
 3. Click the channel and open its Source inspector. Choose **Learn MIDI**, then move
    a control or play a note. Learn captures the port, channel, message and number.
@@ -372,10 +384,8 @@ navbar inspector toggle both retract it.
 
 Each channel remembers its selected tab for the current app session.
 
-The top navigation has a knob icon for Macros and a levels icon for Signals,
-beside the inspector toggle. These buttons open the existing bottom docks;
-keyboard shortcuts and saved open states are unchanged. The footer keeps Info
-View on the left, followed by measured FPS and capture sample rate. Clicking FPS
+The bottom toolbar switches between **Signals**, **Modulation**, **Macros**, **Mixer**, and
+**Export**. Info View sits on the left. Clicking the FPS readout
 opens the local 30/60/90/120 target selector, shared with Settings. The labeled
 System audio meters on the right show the master capture before Signals inserts
 or channel gain (Audio input/Demo audio is labeled accordingly when selected).

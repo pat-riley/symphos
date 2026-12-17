@@ -80,6 +80,10 @@ commands live in [the package guide](visualizer-packages.md).
 
 ### 1. Audio responsiveness and understandable Signals
 
+- Implemented per-pane audio routing in **Signals**. Each scene
+  saves its connections. The strips show live input levels, spectra and response
+  modes where supported. **Modulation** holds audio responses, MIDI, and LFOs.
+  All routes still share one capture device.
 - Improve transient, envelope, level and beat response alongside measured
   visualizer work. Plugin development remains deferred.
 - Share capture and reusable fast/detailed analysis between consumers. Keep
@@ -128,7 +132,9 @@ Existing projects and custom insert chains retain their behavior.
 - Implemented [Layers and output](output-performance.md) with editable source
   panes, drag ordering, Normal, Screen, Add and Multiply blending, and saved transforms.
 - Added a Master preview and a Mixer with per-layer and Master effects, MIDI
-  faders and A/B morphing. Colors and Scenes drawers support live palette edits,
+  faders and A/B morphing. Dock the preview beside the scene by dragging it
+  to a canvas edge. A/B controls live under **Scenes → Performance looks**.
+  Colors and Scenes drawers support live palette edits,
   scene launches, transitions and reusable presets.
 - Added repeatable landscape and portrait tests using eight seconds of stereo
   audio through the analyzer, GPU renderer and H.264/AAC encoder. The controlled

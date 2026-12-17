@@ -107,6 +107,20 @@ fn render_mixer_editor() {
     render_studio("scenes", workspace_ui::BrowserTab::Scenes);
 }
 
+#[test]
+#[ignore = "requires Metal or Vulkan"]
+fn render_pane_audio_editor() {
+    for name in ["signals", "modulation", "macros", "macros-flat", "docked"] {
+        render_studio(name, workspace_ui::BrowserTab::Layers);
+    }
+}
+
+#[test]
+#[ignore = "requires Metal or Vulkan"]
+fn render_pane_source_views() {
+    render_studio("pane-source-views", workspace_ui::BrowserTab::Layers);
+}
+
 fn render_studio(name: &str, tab: workspace_ui::BrowserTab) {
     use crate::recording::render::tests::block_on;
     use eframe::egui_wgpu::{self, wgpu};
@@ -122,7 +136,30 @@ fn render_studio(name: &str, tab: workspace_ui::BrowserTab) {
     app.output = crate::output::Window::new(Some(state.clone()));
     app.manager.library_open = true;
     app.manager.browser_tab = tab;
-    if name == "export" {
+    if name == "pane-source-views" {
+        app.manager.library_open = false;
+        app.scene_macros.open = false;
+    } else if matches!(
+        name,
+        "signals" | "modulation" | "macros" | "macros-flat" | "docked"
+    ) {
+        app.manager.library_open = false;
+        app.appearance.show_panel_gaps = name != "macros-flat";
+        app.studio.master_pane = Some(Edge::Right);
+        app.studio.master_fraction = 0.58;
+        if name == "signals" {
+            app.toggle_signals();
+        } else if name == "modulation" {
+            app.toggle_modulation();
+            let mut panel = app.signal_ui.lock().unwrap();
+            panel.bank.add_source(crate::signals::Input::Lfo).unwrap();
+            panel.bank.add_source(crate::signals::Input::Midi).unwrap();
+        } else if name == "docked" {
+            app.open_mixer();
+        } else {
+            app.scene_macros.open = true;
+        }
+    } else if name == "export" {
         app.toggle_export();
     } else {
         app.open_mixer();
@@ -150,7 +187,30 @@ fn render_studio(name: &str, tab: workspace_ui::BrowserTab) {
         order: 1,
         ..Default::default()
     });
+    if name == "pane-source-views" {
+        app.panes.push(ModulePane::new(ModuleKind::Spectrum));
+        app.tiles = Some(Tile::split(
+            Axis::Horizontal,
+            0.47,
+            Tile::split(Axis::Vertical, 0.5, Tile::Pane(0), Tile::Pane(1)),
+            Tile::Pane(2),
+        ));
+        app.apply_pane_content(1, pane_menu::PaneContent::Visualizer(0));
+        app.apply_pane_content(2, pane_menu::PaneContent::Master);
+        // A pinned audience output must still allow a separate live Master view.
+        app.output.follow = false;
+    }
     let mut frame = crate::analysis::test_audio_frame(&[(60., 0.2), (440., 0.1), (5400., 0.04)]);
+    let mut processor = crate::signals::Processor::default();
+    if name == "signals" {
+        let mut panel = app.signal_ui.lock().unwrap();
+        app.panes[0].audio_input = input_routing::add_route(
+            &mut panel.bank,
+            "Bass",
+            crate::signals::inserts::Effect::LowPass { hz: 180. },
+        )
+        .unwrap();
+    }
     for size in [[1440, 900], [900, 680], [640, 510]] {
         let ctx = egui::Context::default();
         apply_style(&ctx, &app.theme);
@@ -178,6 +238,19 @@ fn render_studio(name: &str, tab: workspace_ui::BrowserTab) {
         let view = texture.create_view(&Default::default());
         for tick in 0..6 {
             frame.sequence += 1;
+            if name == "signals" {
+                frame.signals = None;
+                frame.signals = Some(
+                    processor
+                        .step(
+                            &app.signal_ui.lock().unwrap().bank,
+                            &frame,
+                            frame.sequence as f64 / 60.,
+                            true,
+                        )
+                        .into(),
+                );
+            }
             for pane in &mut app.panes {
                 pane.ingest_input(&[], &frame);
             }
@@ -203,7 +276,7 @@ fn render_studio(name: &str, tab: workspace_ui::BrowserTab) {
                 .data(|d| d.get_temp::<Rect>(egui::Id::new("test-export-transport")))
                 .unwrap();
             assert!(ctx.content_rect().contains_rect(record));
-        } else {
+        } else if app.studio.mixer {
             let master = ctx
                 .data(|d| d.get_temp::<Rect>(egui::Id::new(("mix-fader", None::<usize>))))
                 .unwrap();
@@ -499,6 +572,17 @@ fn master_switch_mixer_faders_and_left_tools_work_together() {
     click(&mut app, egui::Id::new("test-scenes-tool"));
     assert!(app.manager.browser_tab == workspace_ui::BrowserTab::Scenes);
     assert!(app.studio.mixer && app.studio.master_view);
+    let original = app.tiles.clone();
+    click(&mut app, egui::Id::new("test-master-pane"));
+    assert_eq!(app.studio.master_pane, Some(Edge::Right));
+    assert!(!app.studio.master_view);
+    click(&mut app, egui::Id::new(("test-dock-toggle", "Signals")));
+    assert_eq!(app.studio.master_pane, Some(Edge::Right));
+    click(&mut app, egui::Id::new("test-close-master-pane"));
+    assert!(app.studio.master_pane.is_none());
+    assert_eq!(app.tiles, original);
+    app.open_mixer();
+    app.studio.master_view = true;
     app.scene_action(crate::scenes::Action::Duplicate);
     app.scene_macros.open = true;
     app.scene_action(crate::scenes::Action::Switch(1));
@@ -506,4 +590,119 @@ fn master_switch_mixer_faders_and_left_tools_work_together() {
     assert!(app.studio.mixer);
     app.toggle_macros();
     assert!(app.scene_macros.open && !app.studio.mixer);
+}
+
+#[test]
+fn pane_audio_routes_independently_and_round_trips_with_the_project() {
+    use crate::signals::{Processor, audio::Connection};
+    let mut editor = app();
+    let ctx = egui::Context::default();
+    let now = Instant::now();
+    editor.toggle_signals();
+    let select = |app: &mut SymphosApp, i: usize, label: &str| {
+        let click = |app: &mut SymphosApp, pos| {
+            workspace_frame(
+                app,
+                &ctx,
+                now,
+                vec![egui::Event::PointerMoved(pos), button(pos, true)],
+            );
+            workspace_frame(app, &ctx, now, vec![button(pos, false)]);
+        };
+        workspace_frame(app, &ctx, now, vec![]);
+        workspace_frame(app, &ctx, now, vec![]);
+        let picker = ctx
+            .data(|d| d.get_temp::<Rect>(egui::Id::new(("test-pane-route", i))))
+            .unwrap();
+        click(app, picker.center());
+        workspace_frame(app, &ctx, now, vec![]);
+        let out = workspace_frame(app, &ctx, now, vec![]);
+        let pos = out
+            .shapes
+            .iter()
+            .rev()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.job.text == label => {
+                    Some(t.pos + t.galley.size() * 0.5)
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("no {label} in pane {i}"));
+        click(app, pos);
+    };
+    select(&mut editor, 0, "Bass");
+    let Connection::Input(bass) = editor.panes[0].audio_input else {
+        panic!("Bass route not created")
+    };
+    assert_eq!(editor.panes[1].audio_input, Connection::Main);
+    select(&mut editor, 1, "Bass");
+    select(&mut editor, 2, "Unassigned");
+    let path = std::env::temp_dir().join(format!("symphos-routing-{}.symphos", std::process::id()));
+    crate::project::Project::capture(editor.workspace(&ctx))
+        .save(&path)
+        .unwrap();
+    let mut reopened = app();
+    reopened.open_project(&path);
+    std::fs::remove_file(path).unwrap();
+    assert!(reopened.capture_scene().validate());
+    let bank = reopened.signal_ui.lock().unwrap().bank.clone();
+    assert_eq!(bank.audio_inputs.len(), 1);
+    let mut frame = crate::analysis::test_audio_frame(&[(60., 0.05), (5400., 0.45)]);
+    frame.signals = Some(Processor::default().step(&bank, &frame, 0.1, true).into());
+    for i in [0, 1] {
+        assert_eq!(reopened.panes[i].audio_input, Connection::Input(bass));
+        let low = reopened.panes[i].routed_frame(&frame);
+        assert!(low.mix_rms > 0.01 && low.mix_rms < frame.mix_rms * 0.5);
+    }
+    assert_eq!(reopened.panes[2].routed_frame(&frame).mix_rms, 0.);
+    assert_eq!(
+        reopened.panes[3].routed_frame(&frame).mix_rms,
+        frame.mix_rms
+    );
+}
+
+#[test]
+fn master_pane_drags_to_edges_and_resizes_outside_the_scene_tree() {
+    let mut app = app();
+    app.output = crate::output::Window::new(None);
+    app.open_mixer();
+    let original = app.tiles.clone();
+    let ctx = egui::Context::default();
+    let now = Instant::now();
+    let drag = |app: &mut SymphosApp, from: Pos2, to: Pos2| {
+        workspace_frame(
+            app,
+            &ctx,
+            now,
+            vec![egui::Event::PointerMoved(from), button(from, true)],
+        );
+        workspace_frame(
+            app,
+            &ctx,
+            now,
+            vec![egui::Event::PointerMoved(from.lerp(to, 0.5))],
+        );
+        workspace_frame(app, &ctx, now, vec![egui::Event::PointerMoved(to)]);
+        workspace_frame(app, &ctx, now, vec![button(to, false)]);
+        workspace_frame(app, &ctx, now, vec![]);
+    };
+    workspace_frame(&mut app, &ctx, now, vec![]);
+    workspace_frame(&mut app, &ctx, now, vec![]);
+    let canvas = app.scene_library.canvas.unwrap();
+    for (edge, pos) in [
+        (Edge::Left, canvas.left_center() + Vec2::X * 6.),
+        (Edge::Top, canvas.center_top() + Vec2::Y * 6.),
+        (Edge::Bottom, canvas.center_bottom() - Vec2::Y * 6.),
+        (Edge::Right, canvas.right_center() - Vec2::X * 6.),
+    ] {
+        let start = ctx
+            .data(|d| d.get_temp::<Rect>(egui::Id::new("test-master-pane")))
+            .unwrap()
+            .center();
+        drag(&mut app, start, pos);
+        assert_eq!(app.studio.master_pane, Some(edge));
+    }
+    drag(&mut app, canvas.center(), canvas.center() + Vec2::X * 72.);
+    assert!(app.studio.master_fraction > 0.55);
+    assert_eq!(app.tiles, original);
 }

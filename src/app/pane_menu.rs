@@ -25,7 +25,113 @@ pub(super) enum Action {
     Swap(usize),
     Balance,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PaneContent {
+    Visualizer(usize),
+    Master,
+}
+
+pub(super) fn pane_title_button(ui: &mut egui::Ui, name: &str) -> egui::Response {
+    let width = (ui.available_width() - 72.0 - 3.0 * ui.spacing().item_spacing.x).clamp(0.0, 192.0);
+    let title = egui::WidgetText::from(name).into_galley(
+        ui,
+        Some(egui::TextWrapMode::Truncate),
+        (width - 16.0).max(0.0),
+        egui::TextStyle::Button,
+    );
+    let (rect, response) = ui.allocate_exact_size(
+        Vec2::new((title.size().x + 16.0).min(width), 24.0),
+        Sense::click(),
+    );
+    let color = ui.visuals().text_color();
+    let painter = ui.painter_at(rect);
+    painter.galley(
+        Pos2::new(rect.left(), rect.center().y - title.size().y / 2.0),
+        title,
+        color,
+    );
+    let arrow = rect.right_center() - Vec2::new(6.0, 0.0);
+    painter.add(egui::Shape::line(
+        vec![
+            arrow + Vec2::new(-3., -1.),
+            arrow + Vec2::new(0., 2.),
+            arrow + Vec2::new(3., -1.),
+        ],
+        Stroke::new(1.0, color),
+    ));
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            egui::WidgetType::Button,
+            true,
+            format!("Choose content for {name}"),
+        )
+    });
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text("Choose what this pane shows")
+}
+
 impl SymphosApp {
+    pub(super) fn pane_content(&self, index: usize) -> PaneContent {
+        self.studio
+            .pane_views
+            .get(&index)
+            .copied()
+            .unwrap_or(PaneContent::Visualizer(index))
+    }
+
+    pub(super) fn pane_content_picker(
+        &self,
+        ui: &mut egui::Ui,
+        index: usize,
+        picker_id: egui::Id,
+    ) -> Option<PaneContent> {
+        let current = self.pane_content(index);
+        let title = match current {
+            PaneContent::Visualizer(source) => self.panes[source].display_name(),
+            PaneContent::Master => "Master".into(),
+        };
+        let button = pane_title_button(ui, &title);
+        #[cfg(test)]
+        ui.data_mut(|d| d.insert_temp(egui::Id::new(("pane-content-picker", index)), button.rect));
+        let mut choice = None;
+        let menu = egui::Popup::menu(&button).id(picker_id);
+        crate::dropdown::context_popup(ui, menu).show(|ui| {
+            ui.set_min_width(190.0);
+            for (position, source) in self.open_panes().into_iter().enumerate() {
+                let content = PaneContent::Visualizer(source);
+                if ui
+                    .selectable_label(
+                        current == content,
+                        format!("{} · {}", position + 1, self.panes[source].display_name()),
+                    )
+                    .clicked()
+                {
+                    choice = Some(content);
+                    ui.close();
+                }
+            }
+            crate::dropdown::menu_separator(ui);
+            if ui
+                .selectable_label(current == PaneContent::Master, "Master")
+                .clicked()
+            {
+                choice = Some(PaneContent::Master);
+                ui.close();
+            }
+        });
+        choice
+    }
+
+    pub(super) fn apply_pane_content(&mut self, index: usize, choice: PaneContent) {
+        if choice == PaneContent::Visualizer(index) {
+            self.studio.pane_views.remove(&index);
+        } else {
+            self.studio.pane_views.insert(index, choice);
+        }
+    }
+
     pub(super) fn pane_context_menu(
         &mut self,
         ui: &mut egui::Ui,

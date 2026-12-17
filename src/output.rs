@@ -29,6 +29,13 @@ pub struct Window {
     notice: Option<String>,
 }
 impl Window {
+    pub(crate) fn new_preview(&self) -> Self {
+        Self {
+            previewing: true,
+            ..Self::new(self.state.clone())
+        }
+    }
+
     pub fn new(state: Option<egui_wgpu::RenderState>) -> Self {
         Self {
             state,
@@ -237,9 +244,14 @@ impl Window {
     }
     pub fn monitor(&self, ui: &mut egui::Ui, rect: Rect) {
         ui.painter().rect_filled(rect, 3., Color32::BLACK);
-        if let Some((id, size)) = self.image {
-            paint(ui, id, fit(rect, size));
-        }
+        self.paint_preview(ui, rect);
+    }
+    pub(crate) fn paint_preview(&self, ui: &egui::Ui, rect: Rect) -> bool {
+        let Some((id, size)) = self.image else {
+            return false;
+        };
+        paint(ui, id, fit(rect, size));
+        true
     }
     pub fn show(&mut self, ctx: &egui::Context) {
         if !self.open {

@@ -2,6 +2,16 @@
 use super::*;
 use crate::layers::{self, Blend, Effects, LevelCc};
 
+pub(super) fn channel_color(theme: &AppTheme, index: usize) -> Color32 {
+    let colors = [
+        theme.accent,
+        theme.accent_alt,
+        Color32::from_rgb(211, 138, 250),
+        Color32::from_rgb(69, 204, 155),
+    ];
+    colors[index % colors.len()]
+}
+
 pub(super) fn blend(ui: &mut egui::Ui, value: &mut Blend, width: f32) {
     crate::dropdown::ComboBox::from_id_salt("blend")
         .width(width)
@@ -331,11 +341,16 @@ impl SymphosApp {
     }
 
     pub(super) fn mixer_dock(&mut self, ui: &mut egui::Ui, rect: Rect) {
-        let rect = rect.shrink(8.);
+        let show_gaps = self.appearance.show_panel_gaps;
+        let rect = rect.shrink(workspace_ui::dock_inset(show_gaps));
         if rect.width() < 32. || rect.height() < 32. {
             return;
         }
-        ui.painter().rect_filled(rect, 4., self.theme.navigation);
+        ui.painter().rect_filled(
+            rect,
+            if show_gaps { 7.0 } else { 0.0 },
+            self.theme.navigation,
+        );
         let mut panel = ui.new_child(
             egui::UiBuilder::new()
                 .max_rect(rect.shrink(8.))
@@ -365,6 +380,7 @@ impl SymphosApp {
                 self.manager.library_open = true;
                 self.manager.browser_tab = workspace_ui::BrowserTab::Layers;
             }
+            self.master_pane_button(ui);
             self.add_layer_menu(ui, &ids, &stack);
             if stack.is_empty() && ids.len() > 1 && ui.button("Mix panes").clicked() {
                 for &i in ids.iter().take(layers::MAX_LAYERS) {
@@ -388,7 +404,7 @@ impl SymphosApp {
             }
             if !narrow && ui.available_width() > 145. {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    self.output_button(ui)
+                    self.mixer_output_controls(ui)
                 });
             }
         });
@@ -402,7 +418,9 @@ impl SymphosApp {
             ((available - 240.) / channels - 6.).clamp(110., 158.)
         };
         let fixed = (width + 6.) * channels;
-        let preview = !self.studio.master_view && available >= fixed + 420.;
+        let preview = self.studio.master_pane.is_none()
+            && !self.studio.master_view
+            && available >= fixed + 420.;
         let rack_width = if only_fx {
             available.max(198.)
         } else {
@@ -419,7 +437,7 @@ impl SymphosApp {
                             Layout::top_down(Align::Min),
                             |ui| {
                                 ui.strong("Master preview");
-                                self.monitor(ui, (h - 62.).clamp(68., 158.));
+                                self.mixer_monitor(ui, (h - 62.).clamp(68., 158.));
                                 if ui.button("View Master").clicked() {
                                     self.studio.master_view = true;
                                 }
@@ -436,12 +454,7 @@ impl SymphosApp {
                             master(self, ui);
                         }
                         for (n, &i) in stack.iter().enumerate() {
-                            let color = [
-                                self.theme.accent,
-                                self.theme.accent_alt,
-                                Color32::from_rgb(211, 138, 250),
-                                Color32::from_rgb(69, 204, 155),
-                            ][n];
+                            let color = channel_color(&self.theme, n);
                             ui.push_id(i, |ui| self.strip(ui, Some(i), h, width, color));
                         }
                         if !narrow {

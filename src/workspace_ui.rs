@@ -30,6 +30,10 @@ fn sidebar_blend(a: Color32, b: Color32, amount: f32) -> Color32 {
         channel(a.b(), b.b()),
     )
 }
+pub(crate) fn dock_inset(show_gaps: bool) -> f32 {
+    if show_gaps { 8.0 } else { 0.0 }
+}
+
 pub fn dock_style(ui: &mut egui::Ui) {
     let panel = ui.visuals().panel_fill;
     let text = ui.visuals().text_color();

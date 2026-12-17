@@ -198,6 +198,7 @@ mod tests {
                     &AnalysisFrame::default(),
                     false,
                     &AppTheme::default(),
+                    true,
                 );
             },
         );
