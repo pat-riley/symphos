@@ -156,6 +156,8 @@ fn sixteen_component_projects_upgrade_without_changing_existing_settings() {
             && v.get("Undertow").is_none()
             && v.get("Tunnel").is_none()
             && v.get("Hologram").is_none()
+            && v.get("Image").is_none()
+            && v.get("Video").is_none()
     });
     let restored: PaneState = serde_json::from_value(json).unwrap();
     assert_eq!(original, restored);
@@ -270,6 +272,8 @@ fn seventeen_component_projects_gain_bloom_without_changing_saved_settings() {
             && v.get("Undertow").is_none()
             && v.get("Tunnel").is_none()
             && v.get("Hologram").is_none()
+            && v.get("Image").is_none()
+            && v.get("Video").is_none()
     });
     let restored: PaneState = serde_json::from_value(json).unwrap();
     assert_eq!(original, restored);
@@ -303,6 +307,7 @@ fn shared_and_layer_palettes_roundtrip_without_resetting_particle_history() {
             count: 8,
             alpha: [255; 8],
             cyclic: true,
+            positions: None,
         });
         wave.set_palette(palette);
         wave.settings.layers[1].custom = true;

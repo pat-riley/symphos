@@ -193,6 +193,55 @@ the UI lane and the bounded writer runs separately. Existing command contents
 are ignored on app launch, so a rebuild does not silently restart a recording.
 Always record the build, pane configuration, display target, capture source,
 window visibility and competing CPU/GPU workloads when interpreting results.
+Master diagnostics include canvas dimensions, the target and measured
+render cadence, and the count of skips while the GPU queue was occupied.
+
+### Master composition performance
+
+Run the compositor and Retina editor probes separately to avoid GPU contention:
+
+```sh
+cargo test --locked --features development benchmark_master_preview -- --ignored --nocapture
+cargo test --locked --features development benchmark_master_editor -- --ignored --nocapture
+```
+
+The first waits for GPU completion for each frame at 960 × 540, 1080p and
+1440p canvases with two and four layers, with and without bloom. The second
+renders the editor and mix together for 25 seconds at each of four
+configurations, using generated audio features, a 1440 × 900 point viewport
+at Retina scale, and Waterfall, Filament, Cymatics and Spectrum.
+
+Measured on the Apple M4 Pro on December 18, 2026:
+
+| Configuration | Before | Optimized |
+| --- | ---: | ---: |
+| 1080p, four layers with bloom, median frame time | 4.46 ms | 3.54 ms |
+| 1440p, four layers with bloom, frame-time p95 | 5.44 ms | 4.25 ms |
+| 1080p, two shader layers with bloom, frame-time p95 | 3.32 ms | 2.46 ms |
+
+| Retina editor test | Canvas | Mean Master render FPS | GPU-busy skips |
+| --- | --- | ---: | ---: |
+| Expanded, 60 FPS target | 2880 × 1620 | 60.0 | 0 |
+| Expanded, 120 FPS target | 2880 × 1620 | 119.2 | 0 |
+| Docked, 60 FPS target | 1600 × 900 | 60.0 | 0 |
+| Docked, 120 FPS target | 1600 × 900 | 120.0 | 0 |
+
+Native testing used an isolated four-layer workspace with demo audio at
+120 FPS. The windowed audience view ran at 1920 × 1080 near 120 render FPS;
+automatic fullscreen reached 3840 × 2160 at approximately 118 render-loop FPS
+over 28 seconds after warmup. Frame-interval p95 was roughly 12.6 ms and
+physical footprint was approximately 881–885 MiB at 4K. No GPU-busy skips
+or audio capture drops were observed. The native test included resizing and
+fullscreen transitions, which can produce a temporary allocation hitch. These
+measurements describe render cadence on this machine, and longer unattended
+playback and physical external display tests remain part of release verification.
+
+The existing `benchmark_all_output_paths_at_120_fps` probe also passed for
+all 24 built-in visualizers at 1080p, including GPU readback. Undertow and
+Holographic Knot had the highest p95 times at 8.65 and 8.94 ms, respectively,
+slightly above the 8.33 ms frame budget. Their internal shader quality and
+composition complexity remain relevant when selecting a 120 FPS target.
+
 An accelerated signal-only lifecycle soak is available as
 `cargo test --features development soak_one_hour_of_guided_signal_processing -- --ignored --nocapture`.
 It is not a real-time renderer/memory soak. On macOS, the ignored

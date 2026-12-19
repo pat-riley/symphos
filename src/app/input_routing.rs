@@ -1,11 +1,45 @@
 use super::*;
 use crate::signals::audio::Connection;
 use crate::signals::ui::audio_channel;
+#[cfg(all(test, feature = "development"))]
+use crate::signals::{Bank, Input, inserts::Effect};
+
+// These create ordinary, editable scene sources. Choosing the same source
+// on another strip reuses its processed frame and never adds another filter.
+#[cfg(all(test, feature = "development"))]
+pub(super) fn add_route(bank: &mut Bank, name: &str, effect: Effect) -> Option<Connection> {
+    let id = bank.add_source(Input::System)?;
+    let source = bank.channels.last_mut().unwrap();
+    source.name = name.to_owned();
+    source
+        .inserts
+        .as_mut()
+        .unwrap()
+        .add(Input::System, 0, effect);
+    bank.sync_audio_channels();
+    Some(Connection::Input(id))
+}
 
 impl SymphosApp {
     pub(super) fn signals_dock(&mut self, ui: &mut egui::Ui, rect: Rect, frame: &AnalysisFrame) {
+        let ids = self.open_panes();
+        self.signal_ui
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .signals_dock(
+                ui,
+                rect,
+                frame,
+                &mut self.panes,
+                &ids,
+                &self.theme,
+                self.appearance.show_panel_gaps,
+            );
+        self.consume_signal_inspector_requests();
+    }
+
+    fn consume_signal_inspector_requests(&mut self) {
         let mut panel = self.signal_ui.lock().unwrap_or_else(|e| e.into_inner());
-        panel.dock(ui, rect, frame, &self.theme);
         if std::mem::take(&mut panel.master_settings_requested) {
             self.settings_window.open = true;
             self.settings_window.category = settings::Category::Audio;
@@ -32,6 +66,7 @@ impl SymphosApp {
         }
         panel.selected = Some(id);
         panel.selected_insert = None;
+        self.studio.mixer = false;
         self.recording.open = false;
         panel.show_signals = true;
         self.scene_macros.open = false;
@@ -92,7 +127,7 @@ impl SymphosApp {
             } else {
                 "Audio input"
             },
-            &format!("System audio · {} kHz", frame.sample_rate / 1000),
+            &crate::signals::audio::hardware_label(ui.ctx(), &bus.hardware),
             "Close audio inspector",
         )
         .clicked()
@@ -142,7 +177,7 @@ impl SymphosApp {
                         ui.push_id(id, |ui| {
                                 let pane = &mut self.panes[id];
                                 let mut connected = pane.audio_input == Connection::Input(bus.id);
-                                if ui.checkbox(&mut connected, format!("{} · {}", id + 1, pane.kind.label()))
+                                if ui.checkbox(&mut connected, format!("{} · {}", id + 1, pane.display_name()))
                                     .help_text("Feed this channel's waveform, spectrum and measurements to the sketch. Uncheck to disconnect; no replacement source is created.").changed() {
                                     pane.audio_input = if connected { Connection::Input(bus.id) } else { Connection::Off };
                                 }

@@ -423,6 +423,7 @@ pub(super) fn resolved_palette(palette: Option<Palette>, legacy: [[u8; 3]; 3]) -
             count: 3,
             alpha: [255; 8],
             cyclic: false,
+            positions: None,
         })
     })
 }
@@ -461,6 +462,7 @@ impl Settings {
                 b: color(legacy[1]),
                 c: color(legacy[2]),
                 gradient: gradient.gpu(),
+                gradient_positions: gradient.gpu_positions(),
                 palette: [
                     if palette.is_some() {
                         gradient.count.clamp(2, 8) as f32
@@ -469,7 +471,7 @@ impl Settings {
                     },
                     f32::from(gradient.cyclic),
                     0.0,
-                    0.0,
+                    f32::from(gradient.positions.is_some()),
                 ],
             }
         })

@@ -13,6 +13,8 @@ pub struct Snapshots {
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Look {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub master: Option<crate::layers::Master>,
     pub values: Vec<Value>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub layers: Vec<LayerLook>,
@@ -20,6 +22,8 @@ pub struct Look {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct LayerLook {
     pub pane: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    fx: Option<crate::layers::Effects>,
     opacity: f32,
     scale: f32,
     x: f32,
@@ -33,6 +37,9 @@ impl LayerLook {
             .and_then(|p| p.layer.as_mut())
         {
             let mix = |a: f32, b: f32| egui::lerp(a..=b, t);
+            if let (Some(a), Some(b)) = (self.fx, other.fx) {
+                layer.fx = a.morph(b, t);
+            }
             layer.opacity = mix(self.opacity, other.opacity);
             layer.scale = mix(self.scale, other.scale);
             layer.x = mix(self.x, other.x);
@@ -40,7 +47,8 @@ impl LayerLook {
         }
     }
     fn valid(&self) -> bool {
-        (0.0..=1.).contains(&self.opacity)
+        self.fx.is_none_or(|fx| fx == fx.bounded())
+            && (0.0..=1.).contains(&self.opacity)
             && (0.1..=3.).contains(&self.scale)
             && (-1.0..=1.).contains(&self.x)
             && (-1.0..=1.).contains(&self.y)
@@ -98,6 +106,7 @@ impl Snapshots {
                 let l = p.layer?;
                 Some(LayerLook {
                     pane: p.instance_id().into(),
+                    fx: Some(l.fx),
                     opacity: l.opacity,
                     scale: l.scale,
                     x: l.x,
@@ -106,7 +115,11 @@ impl Snapshots {
             })
             .collect();
         if !values.is_empty() || !layers.is_empty() {
-            self.looks[index] = Some(Look { values, layers });
+            self.looks[index] = Some(Look {
+                values,
+                layers,
+                master: None,
+            });
             self.position = index as f32;
         }
     }
@@ -116,7 +129,8 @@ impl Snapshots {
             && self.looks.iter().flatten().all(|look| {
                 let mut keys = std::collections::HashSet::new();
                 let mut layer_ids = std::collections::HashSet::new();
-                (!look.values.is_empty() || !look.layers.is_empty())
+                (look.master.is_some() || !look.values.is_empty() || !look.layers.is_empty())
+                    && look.master.is_none_or(crate::layers::Master::valid)
                     && look.layers.len() <= crate::layers::MAX_LAYERS
                     && look.layers.iter().all(|l| {
                         l.valid()
@@ -152,7 +166,7 @@ impl Snapshots {
                     .values
                     .retain(|v| ids.contains(&v.target.pane.as_str()));
                 saved.layers.retain(|l| ids.contains(&l.pane.as_str()));
-                if saved.values.is_empty() && saved.layers.is_empty() {
+                if saved.master.is_none() && saved.values.is_empty() && saved.layers.is_empty() {
                     *look = None;
                 }
             }
@@ -162,10 +176,11 @@ impl Snapshots {
         let (Some(a), Some(b)) = (&self.looks[0], &self.looks[1]) else {
             return 0;
         };
-        a.values
-            .iter()
-            .filter(|v| b.values.iter().any(|w| compatible(v, w)))
-            .count()
+        usize::from(a.master.is_some() && b.master.is_some())
+            + a.values
+                .iter()
+                .filter(|v| b.values.iter().any(|w| compatible(v, w)))
+                .count()
             + a.layers
                 .iter()
                 .filter(|l| b.layers.iter().any(|w| w.pane == l.pane))

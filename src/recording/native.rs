@@ -12,6 +12,8 @@ unsafe extern "C" {
         height: i32,
         fps: i32,
         rate: i32,
+        hevc: i32,
+        bitrate: u64,
         error: *mut c_char,
         size: usize,
     ) -> *mut c_void;
@@ -63,7 +65,17 @@ fn message(error: &[c_char]) -> String {
     }
 }
 impl Encoder {
+    #[cfg(test)]
     pub fn open(path: &Path, size: [u32; 2], fps: u32, rate: u32) -> Result<Self, String> {
+        Self::open_with_encoding(path, size, fps, rate, super::Encoding::default())
+    }
+    pub fn open_with_encoding(
+        path: &Path,
+        size: [u32; 2],
+        fps: u32,
+        rate: u32,
+        encoding: super::Encoding,
+    ) -> Result<Self, String> {
         if size.iter().any(|v| !(64..=4096).contains(v) || v % 2 != 0)
             || size[0] * size[1] > 4096 * 2160
             || ![30, 60, 120].contains(&fps)
@@ -80,6 +92,8 @@ impl Encoder {
                 size[1] as i32,
                 fps as i32,
                 rate as i32,
+                i32::from(encoding.codec == super::Codec::Hevc),
+                encoding.video_bitrate(size, fps),
                 error.as_mut_ptr(),
                 error.len(),
             )
@@ -246,5 +260,43 @@ mod tests {
         writer.finish(1.0).unwrap();
         assert!(std::fs::metadata(&path).unwrap().len() > 4000);
         eprintln!("Encoded test movie: {}", path.display());
+    }
+
+    #[test]
+    #[ignore = "requires macOS hardware video encoder"]
+    fn encoder_preserves_final_image_when_capture_misses_the_tail() {
+        let path =
+            std::env::temp_dir().join(format!("symphos-recording-tail-{}.mp4", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let mut writer = Encoder::open_with_encoding(
+            &path,
+            [320, 180],
+            60,
+            48000,
+            super::super::Encoding {
+                codec: super::super::Codec::Hevc,
+                quality: super::super::Quality::High,
+            },
+        )
+        .unwrap();
+        let pixels = [40, 80, 240, 255].repeat(320 * 180);
+        for frame in 0..60 {
+            let time = f64::from(frame) / 60.;
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+            if frame < 20 {
+                while !writer.video(&pixels, time).unwrap() {
+                    assert!(std::time::Instant::now() < deadline);
+                    std::thread::sleep(std::time::Duration::from_millis(2));
+                }
+            }
+            let audio = [[0.1, 0.1]; 800];
+            while !writer.audio(&audio, time).unwrap() {
+                assert!(std::time::Instant::now() < deadline);
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        }
+        writer.finish(1.0).unwrap();
+        assert!(std::fs::metadata(&path).unwrap().len() > 4000);
+        eprintln!("Encoded tail-hold test movie: {}", path.display());
     }
 }

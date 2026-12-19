@@ -1,14 +1,11 @@
 # Imagined worlds and Cymatics
 
-Open **+ → Imagined Worlds** to add Cathedral, Asterion or Undertow. These are
+Open **+ → Imagined Worlds** to add Asterion or Undertow. These are
 original procedural sculptures with three forms each, not imported videos or
 variations of the existing spectrum renderer. Their resting geometry is artistic;
 measured audio deforms local structure. They do not estimate a song's key, model
 real organisms or claim calibrated physical behavior.
 
-- **Cathedral:** spectral ribs form a resonant nave, a rose choir or a crystalline
-  basilica. Individual frequency regions change the vaults while bass breathes
-  through the whole structure.
 - **Asterion:** repeated spatial folds grow coral-like branches, crystalline
   recursion or orbital seeds. Different frequency regions act on successive
   generations. Structure is bounded to six generations.
@@ -31,9 +28,9 @@ and dense recursive structures should be measured on the intended hardware.
 Persistent resources resize only when their target/format changes and are released
 when switching away from a type. No geometry, history or GPU state is serialized.
 
-**Library → Scene packs → Imagined worlds** includes Choir of Ice, Alien Orchard
+**Library → Scene packs → Imagined worlds** includes Alien Orchard
 and Tidal Paradox. Each supplies four mapped macros and prepared A/B looks. Adding
-one retains existing scenes. The complete library now has nine original scenes.
+one retains existing scenes. Cathedral and Choir of Ice have been retired from the creation catalog; existing saved projects still load. The factory library has eight original scenes. The Performance studies collection adds three more.
 
 ## Cymatics refinements
 
@@ -74,3 +71,7 @@ for all nine forms and five Cymatics starting looks. It checks nontrivial output
 and distinct images, writes previews when requested and reports render/readback
 timings. It needs native graphics access. Frame-perfect output, external displays
 and sustained memory/cadence behavior still require the release hardware gates.
+
+## Performance studies
+
+Brass Tapestry uses the new Woven knot Filament sculpture, with dense antialiased threads and copper-to-teal color. Prismatic Chamber uses Holographic Knot’s Crystal lattice standing waves with adjustable node width and phase. Violet Transit uses the axial history mapping in Spectrum Tunnel’s double helix. All three have four pre-mapped creative controls and two performance looks. Holographic Knot also includes Twin helices and Quasicrystal forms. Near-side pressure now absorbs farther light to give the field layered depth.

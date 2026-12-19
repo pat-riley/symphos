@@ -12,7 +12,8 @@ pub struct Layer {
     pub b: [f32; 4],
     pub c: [f32; 4],
     pub gradient: [[f32; 4]; 8],
-    pub palette: [f32; 4], // count (zero keeps legacy blend), cyclic, reserved
+    pub palette: [f32; 4], // count (zero keeps legacy blend), cyclic, reserved, positioned
+    pub gradient_positions: [[f32; 4]; 2],
 }
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
@@ -128,7 +129,14 @@ impl Library {
         });
         let shader = d.create_shader_module(w::ShaderModuleDescriptor {
             label: Some("Particle Waves"),
-            source: w::ShaderSource::Wgsl(include_str!("particle_waves.wgsl").into()),
+            source: w::ShaderSource::Wgsl(
+                concat!(
+                    include_str!("gradient.wgsl"),
+                    "\n",
+                    include_str!("particle_waves.wgsl")
+                )
+                .into(),
+            ),
         });
         let sl = d.create_pipeline_layout(&w::PipelineLayoutDescriptor {
             label: None,
@@ -148,7 +156,11 @@ impl Library {
             compilation_options: Default::default(),
             cache: None,
         });
-        let source = include_str!("particle_waves.wgsl");
+        let source = concat!(
+            include_str!("gradient.wgsl"),
+            "\n",
+            include_str!("particle_waves.wgsl")
+        );
         let start = source.find("@compute").unwrap();
         let end = source.find("// RENDER_START").unwrap();
         let render_source = format!("{}{}", &source[..start], &source[end..])
@@ -594,6 +606,7 @@ mod tests {
                 c: [0.92, 1.0, 1.0, 1.0],
                 gradient: [[0.0; 4]; 8],
                 palette: [0.0; 4],
+                gradient_positions: [[0.0; 4]; 2],
             }; 8],
         }
     }
@@ -855,11 +868,11 @@ mod tests {
     }
     #[test]
     fn shader_abi_and_history_size_are_aligned() {
-        assert_eq!(std::mem::size_of::<Layer>(), 240);
+        assert_eq!(std::mem::size_of::<Layer>(), 272);
         assert_eq!(std::mem::offset_of!(Layer, gradient), 96);
         assert_eq!(std::mem::offset_of!(Layer, palette), 224);
         assert_eq!(std::mem::offset_of!(Frame, layers), 320);
-        assert_eq!(std::mem::size_of::<Frame>(), 2240);
+        assert_eq!(std::mem::size_of::<Frame>(), 2496);
         assert_eq!(BANDS * ROWS, 6144);
     }
     #[test]
@@ -893,13 +906,15 @@ mod tests {
                 };
                 f.fragments = [0.25, 0.3, 0.7, 1.0];
                 f.feedback[0] = if mode == 4 { 0.3 } else { 0.0 };
-                for (count, cyclic, t, expected) in [
-                    (3, false, 0.5, green),
-                    (3, false, 0.25, [0.5, 0.5, 0.0, 1.0]),
-                    (3, true, 1.0 / 3.0, green),
-                    (3, true, 1.0, red),
-                    (8, false, 6.0 / 7.0, blue),
-                    (8, true, 6.0 / 8.0, blue),
+                for (count, cyclic, t, expected, positioned) in [
+                    (3, false, 0.5, green, false),
+                    (3, false, 0.25, [0.5, 0.5, 0.0, 1.0], false),
+                    (3, true, 1.0 / 3.0, green, false),
+                    (3, true, 1.0, red, false),
+                    (8, false, 6.0 / 7.0, blue, false),
+                    (8, true, 6.0 / 8.0, blue, false),
+                    (3, false, 0.2, green, true),
+                    (3, false, 0.1, [0.5, 0.5, 0.0, 1.0], true),
                 ] {
                     f.color = [0.0, 0.0, t, 1.0];
                     for layer in &mut f.layers {
@@ -907,7 +922,9 @@ mod tests {
                         layer.gradient = [red; 8];
                         layer.gradient[1] = green;
                         layer.gradient[6] = blue;
-                        layer.palette = [count as f32, f32::from(cyclic), 0.0, 0.0];
+                        layer.palette =
+                            [count as f32, f32::from(cyclic), 0.0, f32::from(positioned)];
+                        layer.gradient_positions = [[0.0, 0.2, 1.0, 1.0], [1.0; 4]];
                     }
                     // Each layer carries its own gradient; showing either one
                     // proves it is not accidentally sampling the first layer.

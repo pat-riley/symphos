@@ -15,6 +15,8 @@ pub(super) struct Outcome {
     pub active: String,
     pub modified: Option<bool>,
     pub error: Option<String>,
+    #[cfg(test)]
+    pub cached: bool,
 }
 impl Outcome {
     fn disconnected() -> Self {
@@ -22,6 +24,8 @@ impl Outcome {
             active: String::new(),
             modified: None,
             error: Some("Workspace save worker stopped. Previous recovery file retained.".into()),
+            #[cfg(test)]
+            cached: false,
         }
     }
 }
@@ -36,14 +40,37 @@ impl Writer {
         let (sender, jobs) = mpsc::sync_channel::<Job>(1);
         let (results_tx, results) = mpsc::channel();
         let worker = std::thread::spawn(move || {
-            let mut last_bytes = Vec::new();
+            // Retain a single immutable snapshot of the last successful save.
+            // Image assets and previews are shared by Arc, so this avoids
+            // retaining a second potentially 64 MB serialized document.
+            let mut last: Option<(Job, Option<bool>)> = None;
             while let Ok(job) = jobs.recv() {
                 let mut outcome = Outcome {
                     active: job.session.active_preset.clone(),
                     modified: None,
                     error: None,
+                    #[cfg(test)]
+                    cached: false,
                 };
-                if !job.session.validate() {
+                let same_session = last
+                    .as_ref()
+                    .is_some_and(|(previous, _)| previous.session == job.session);
+                let same_preset = last
+                    .as_ref()
+                    .is_some_and(|(previous, _)| previous.preset == job.preset);
+                if same_session {
+                    outcome.modified = if same_preset {
+                        #[cfg(test)]
+                        {
+                            outcome.cached = true;
+                        }
+                        last.as_ref().and_then(|(_, modified)| *modified)
+                    } else {
+                        job.preset
+                            .as_ref()
+                            .map(|p| !crate::project::matches(&job.session, p))
+                    };
+                } else if !job.session.validate() {
                     outcome.error =
                         Some("Invalid workspace. Previous recovery file retained.".into());
                 } else {
@@ -57,17 +84,18 @@ impl Writer {
                         Ok(bytes) if bytes.len() > crate::scenes::MAX_DOCUMENT_BYTES => {
                             outcome.error = Some("Workspace exceeds the 64 MB document limit. Previous recovery file retained.".into());
                         }
-                        Ok(bytes) if bytes != last_bytes => match atomic_write(&path, &bytes) {
-                            Ok(()) => last_bytes = bytes,
-                            Err(error) => {
-                                outcome.error = Some(format!("Workspace save failed: {error}"))
+                        Ok(bytes) => {
+                            if let Err(error) = atomic_write(&path, &bytes) {
+                                outcome.error = Some(format!("Workspace save failed: {error}"));
                             }
-                        },
-                        Ok(_) => {}
+                        }
                         Err(error) => {
-                            outcome.error = Some(format!("Workspace save failed: {error}"))
+                            outcome.error = Some(format!("Workspace save failed: {error}"));
                         }
                     }
+                }
+                if outcome.error.is_none() {
+                    last = Some((job, outcome.modified));
                 }
                 if results_tx.send(outcome).is_err() {
                     break;

@@ -90,6 +90,9 @@ impl Kind {
                 "Twin nuclei",
                 "Honeycomb",
                 "Orbital shell",
+                "Crystal lattice",
+                "Twin helices",
+                "Quasicrystal",
             ],
         }
     }
@@ -334,8 +337,14 @@ impl super::registered::Instance for RegisteredDream {
     fn controls(&mut self, ui: &mut egui::Ui) {
         self.0.controls(ui);
     }
+    fn current_palette(&self) -> Palette {
+        self.0.settings.palette
+    }
     fn set_palette(&mut self, palette: Palette) {
         self.0.set_palette(palette);
+    }
+    fn studio_look(&mut self) {
+        self.0.studio_look();
     }
     fn camera(&mut self) -> Option<&mut dyn camera::Controlled> {
         Some(&mut self.0)
@@ -459,6 +468,55 @@ pub(super) struct Dream {
     ripples: Option<Box<RippleHistory>>,
 }
 impl Dream {
+    pub(super) fn studio_look(&mut self) {
+        let s = &mut self.settings;
+        match self.kind {
+            Kind::Cathedral => {
+                s.form = 1;
+                s.zoom = 0.84;
+                s.thickness = 0.048;
+                s.roughness = 0.19;
+                s.twist = 1.35;
+                s.rim = 1.1;
+                s.flow = 0.45;
+            }
+            Kind::Asterion => {
+                s.form = 1;
+                s.complexity = 4.0;
+                s.zoom = 1.09;
+                s.roughness = 0.16;
+                s.rim = 1.1;
+                s.specular = 1.2;
+            }
+            Kind::Undertow => {
+                s.zoom = 1.18;
+                s.flow = 0.95;
+                s.reactivity = 1.7;
+                s.twist = 1.5;
+                s.roughness = 0.17;
+                s.specular = 1.1;
+            }
+            Kind::Tunnel => {
+                s.twist = 0.66;
+                s.palette = Palette::BlackLight;
+                s.roughness = 0.25;
+                s.rim = 0.55;
+                s.reactivity = 1.55;
+            }
+            Kind::Hologram => {
+                s.complexity = 5.4;
+                s.reactivity = 1.65;
+                s.thickness = 0.075;
+                s.glow = 0.65;
+                s.rim = 0.25;
+                s.roughness = 0.21;
+                s.zoom = 1.02;
+                s.brightness = 2.1;
+                s.specular = 1.15;
+            }
+        }
+    }
+
     pub fn new(kind: Kind) -> Self {
         Self {
             kind,
@@ -482,6 +540,9 @@ impl Dream {
         if self.kind == Kind::Asterion {
             self.settings.complexity = self.settings.complexity.min(6.);
         }
+    }
+    pub(super) fn current_palette(&self) -> Palette {
+        self.settings.palette
     }
     pub fn set_palette(&mut self, palette: Palette) {
         self.settings.palette = palette;
@@ -876,10 +937,11 @@ impl Dream {
                     gradient.count as f32,
                     u8::from(gradient.cyclic) as f32,
                     travel,
-                    0.,
+                    f32::from(gradient.positions.is_some()),
                 ],
                 bands,
                 history,
+                gradient_positions: gradient.gpu_positions(),
             },
             s.quality,
         );
@@ -1055,9 +1117,17 @@ mod tests {
         let original = ModulePane::new(ModuleKind::Filament).snapshot();
         let mut json = serde_json::to_value(&original).unwrap();
         json["settings"].as_array_mut().unwrap().retain(|v| {
-            ["Cathedral", "Asterion", "Undertow", "Tunnel", "Hologram"]
-                .iter()
-                .all(|k| v.get(*k).is_none())
+            [
+                "Cathedral",
+                "Asterion",
+                "Undertow",
+                "Tunnel",
+                "Hologram",
+                "Image",
+                "Video",
+            ]
+            .iter()
+            .all(|k| v.get(*k).is_none())
         });
         json["sections"].as_array_mut().unwrap().truncate(19);
         json["macros"]["banks"].as_array_mut().unwrap().truncate(19);

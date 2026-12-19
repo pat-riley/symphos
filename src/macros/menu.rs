@@ -76,8 +76,22 @@ pub(super) fn macro_menu(
     can_undo: bool,
 ) -> Option<MacroAction> {
     ui.set_min_width(328.0);
+    if super::mapping::available(ui.ctx())
+        && ui
+            .button(if bank[index].parameter.is_some() {
+                "Map another parameter…"
+            } else {
+                "Map parameter…"
+            })
+            .clicked()
+    {
+        super::mapping::arm(ui.ctx(), index);
+        ui.close();
+    }
     if let (Some(target), Some(spec)) = (&bank[index].target, &bank[index].parameter) {
         crate::midi::mapping::menu(ui, target, spec);
+        #[cfg(target_os = "macos")]
+        crate::controller::menu(ui, target, spec);
     }
     let mut action = None;
     let occupied = bank[index].parameter.is_some();

@@ -12,7 +12,7 @@ Symphos turns the music playing on your computer into live visuals. Start with a
 
 ## Run Symphos
 
-Symphos is available to build from source. The macOS app captures system playback on macOS 14.2 or later. Apple Silicon has been tested locally. On Linux, Symphos captures system output and microphones through PipeWire 1.0 or later.
+Symphos is available to build from source. The macOS app captures system playback on macOS 14.2 or later and can simultaneously capture selected mono or stereo hardware inputs. Apple Silicon has been tested locally. On Linux, Symphos captures system output and microphones through PipeWire 1.0 or later.
 
 Install Rust 1.95 or newer, CMake 3.21 or newer, and a C++17 compiler. On macOS, install the Xcode command line tools. On Linux, install the native audio and graphics dependencies for your distribution. [macOS setup](docs/macos-development.md) · [Linux setup](docs/user-guide.md#linux-requirements)
 
@@ -39,8 +39,10 @@ cargo run --release --locked
 1. Play a song and select **System audio** as the source. Watch the level meter to confirm capture. On macOS, **Settings → Audio → Retry audio capture** reconnects after a permission change.
 2. Open **+** in the left rail. Drag **Frequency spectrum** to the center of a pane to replace it, or to an edge to add it alongside the current visualizer.
 3. Add **Cymatics** alongside the spectrum to see the same sound move grains across a plate. Open its inspector to change the plate shape and material.
-4. Open **Signals** to derive a control such as bass energy from the sound. Its audio output feeds visualizers. Its modulation output can drive a parameter through **Macros**.
-5. Save your project to keep the layout and mappings. Use **Layers** to mix panes, then open the **Output Window** to perform or [Export](docs/live-recording.md) to record stereo MP4 on macOS. [Output and performance controls](docs/output-performance.md)
+4. Open **Signals** to route audio to visualizers and create audio responses, LFOs, and MIDI sources for **Macros**. System audio is always available. Right-click to add a source and select interface inputs from its capture menu.
+5. Open **Mixer** to reorder layers, choose blend modes and adjust opacity. Drag a channel header or Master into the pane layout. Inspect Master to set output resolution, frame rate, add and tune effects, and open a separate output window. Use **Layers** for stacking, transforms and still images.
+6. Open **Media** to import photos, videos or GIFs. Drag an asset onto a pane or double-click it to add an Image or Video component. [Project media](docs/media.md) covers playback, framing and the portable Assets folder.
+7. Save your project to keep the set. Launch looks from the **Scenes** grid, open the [audience window](docs/output-performance.md) to perform or [Export](docs/live-recording.md) to record high-quality H.264 or HEVC with stereo audio on macOS.
 
 ## Build a visualizer
 

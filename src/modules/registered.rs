@@ -19,7 +19,9 @@ pub(super) trait Instance {
     fn snapshot(&self) -> ModuleSettings;
     fn apply(&mut self, settings: &ModuleSettings);
     fn controls(&mut self, ui: &mut Ui);
+    fn current_palette(&self) -> Palette;
     fn set_palette(&mut self, palette: Palette);
+    fn studio_look(&mut self);
     fn camera(&mut self) -> Option<&mut dyn camera::Controlled>;
     fn clear_input(&mut self);
     fn draw(&mut self, ctx: Draw<'_>, camera: &mut camera::Runtime);
@@ -32,6 +34,7 @@ pub(super) struct Draw<'a> {
     pub theme: &'a AppTheme,
     pub now: Instant,
     pub live: bool,
+    pub frozen: bool,
 }
 
 pub(crate) const FACTORIES: &[&Registration] = &[
@@ -39,6 +42,8 @@ pub(crate) const FACTORIES: &[&Registration] = &[
     &super::dream::TUNNEL,
     &super::dream::HOLOGRAM,
     &super::filament::REGISTRATION,
+    &super::media_component::IMAGE,
+    &super::media_component::VIDEO,
 ];
 
 enum State {
@@ -100,6 +105,9 @@ impl Instances {
     }
     pub fn live(&mut self, kind: ModuleKind) -> &mut dyn Instance {
         self.slot(kind).live()
+    }
+    pub fn studio_look(&mut self, kind: ModuleKind) {
+        self.live(kind).studio_look();
     }
     pub fn snapshot(&self, kind: ModuleKind) -> ModuleSettings {
         let slot = self

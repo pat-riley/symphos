@@ -10,6 +10,10 @@ impl ComboBox {
         self.1 = Some(height);
         self
     }
+    pub fn close_behavior(mut self, behavior: egui::PopupCloseBehavior) -> Self {
+        self.0 = self.0.close_behavior(behavior);
+        self
+    }
     pub fn selected_text(mut self, text: impl Into<WidgetText>) -> Self {
         self.0 = self.0.selected_text(text);
         self

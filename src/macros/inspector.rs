@@ -104,7 +104,16 @@ impl SceneMacros {
                             &format!(
                                 "{} · {}",
                                 pane_index.map_or(0, |i| i + 1),
-                                target.external_id.as_deref().unwrap_or(target.kind.label())
+                                pane_index
+                                    .filter(|&i| panes[i].kind == target.kind)
+                                    .map_or_else(
+                                        || target
+                                            .external_id
+                                            .as_deref()
+                                            .unwrap_or(target.kind.label())
+                                            .into(),
+                                        |i| panes[i].display_name()
+                                    )
                             ),
                         );
                         if pane_index.is_some_and(|i| panes[i].kind != target.kind) {
@@ -112,9 +121,17 @@ impl SceneMacros {
                         }
                     }
                 } else {
-                    ui.weak(
-                        "Empty macro. Drag a parameter from a component inspector onto this slot.",
-                    );
+                    ui.weak("Drag a parameter here, or choose one with Map parameter.");
+                }
+                if ui
+                    .button(if slot.parameter.is_some() {
+                        "Map another parameter…"
+                    } else {
+                        "Map parameter…"
+                    })
+                    .clicked()
+                {
+                    super::mapping::arm(ui.ctx(), index);
                 }
             });
             if let Some(parameter) = slot.parameter.clone() {
@@ -158,6 +175,12 @@ impl SceneMacros {
                         }
                     } else {
                         ui.weak("Target component unavailable.");
+                    }
+                    if let Some(target) = &target {
+                        ui.separator();
+                        crate::midi::mapping::menu(ui, target, &parameter);
+                        #[cfg(target_os = "macos")]
+                        crate::controller::menu(ui, target, &parameter);
                     }
                     if ui.button("Remove assignment").clicked() {
                         slot.parameter = None;

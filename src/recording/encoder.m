@@ -11,8 +11,14 @@
 @property int width;
 @property int height;
 @property int rate;
+@property int fps;
+@property double lastVideoTime;
+@property CVPixelBufferRef lastPixel;
 @end
 @implementation SymphosRecorder
+- (void)dealloc {
+    if (_lastPixel) CVPixelBufferRelease(_lastPixel);
+}
 @end
 static void report(char *error, size_t size, NSString *message) {
     if (error && size) snprintf(error, size, "%s", (message ?: @"Recording failed").UTF8String);
@@ -26,7 +32,7 @@ char *symphos_record_choose(void) {
     if ([panel runModal] != NSModalResponseOK) return NULL;
     return strdup(panel.URL.path.UTF8String);
 }
-void *symphos_record_open(const char *path, int width, int height, int fps, int rate, char *error, size_t size) {
+void *symphos_record_open(const char *path, int width, int height, int fps, int rate, int hevc, uint64_t bitrate, char *error, size_t size) {
     @autoreleasepool {
         SymphosRecorder *r = [SymphosRecorder new];
         NSError *failure = nil;
@@ -35,9 +41,13 @@ void *symphos_record_open(const char *path, int width, int height, int fps, int 
         r.writer = [[AVAssetWriter alloc] initWithURL:url fileType:type error:&failure];
         r.writer.shouldOptimizeForNetworkUse = YES;
         if (!r.writer) { report(error,size,failure.localizedDescription); return NULL; }
-        r.width = width; r.height = height; r.rate = rate;
-        NSDictionary *video = @{AVVideoCodecKey:AVVideoCodecTypeH264, AVVideoWidthKey:@(width), AVVideoHeightKey:@(height),
-            AVVideoCompressionPropertiesKey:@{AVVideoAverageBitRateKey:@(MAX(8000000, (long long)width*height*fps/5)), AVVideoExpectedSourceFrameRateKey:@(fps), AVVideoMaxKeyFrameIntervalKey:@(fps*2)}};
+        r.width = width; r.height = height; r.rate = rate; r.fps = fps;
+        NSMutableDictionary *compression = [@{AVVideoAverageBitRateKey:@(bitrate),AVVideoExpectedSourceFrameRateKey:@(fps),AVVideoMaxKeyFrameIntervalKey:@(fps*2),AVVideoAllowFrameReorderingKey:@NO} mutableCopy];
+        if (!hevc) compression[AVVideoProfileLevelKey]=AVVideoProfileLevelH264HighAutoLevel;
+        NSDictionary *video = @{AVVideoCodecKey:hevc ? AVVideoCodecTypeHEVC : AVVideoCodecTypeH264,
+            AVVideoWidthKey:@(width), AVVideoHeightKey:@(height),
+            AVVideoCompressionPropertiesKey:compression,
+            AVVideoColorPropertiesKey:@{AVVideoColorPrimariesKey:AVVideoColorPrimaries_ITU_R_709_2,AVVideoTransferFunctionKey:AVVideoTransferFunction_ITU_R_709_2,AVVideoYCbCrMatrixKey:AVVideoYCbCrMatrix_ITU_R_709_2}};
         NSDictionary *audio = @{AVFormatIDKey:@(kAudioFormatMPEG4AAC),AVSampleRateKey:@(rate),AVNumberOfChannelsKey:@2,AVEncoderBitRateKey:@256000};
         if (![r.writer canApplyOutputSettings:video forMediaType:AVMediaTypeVideo] ||
             ![r.writer canApplyOutputSettings:audio forMediaType:AVMediaTypeAudio]) {
@@ -78,6 +88,13 @@ int symphos_record_video(void *handle, const uint8_t *bytes, size_t sourceStride
         }
         CVPixelBufferUnlockBaseAddress(pixel,0);
         BOOL ok = [r.pixels appendPixelBuffer:pixel withPresentationTime:CMTimeMakeWithSeconds(seconds,600000)];
+        if (ok) {
+            // Retain only the most recent completed buffer. A heavily loaded
+            // renderer may miss its final deadline while audio remains live.
+            if (r.lastPixel) CVPixelBufferRelease(r.lastPixel);
+            r.lastPixel = CVPixelBufferRetain(pixel);
+            r.lastVideoTime = seconds;
+        }
         CVPixelBufferRelease(pixel);
         if (!ok) { report(error,size,r.writer.error.localizedDescription); return -1; }
         return 1;
@@ -110,6 +127,21 @@ int symphos_record_audio(void *handle, const float *samples, int frames, double 
 int symphos_record_finish(void *handle, double seconds, char *error, size_t size) {
     @autoreleasepool {
         SymphosRecorder *r = (__bridge_transfer SymphosRecorder *)handle;
+        // Give the final displayed image a duration spanning any late frame
+        // deadlines. Preserve the captured audio clock without a black tail.
+        if (r.lastPixel && seconds - r.lastVideoTime > 2.0 / r.fps) {
+            double endFrame = seconds - 1.0 / r.fps;
+            for (int attempt = 0; attempt < 500 && !r.video.readyForMoreMediaData; attempt++) {
+                if (r.writer.status == AVAssetWriterStatusFailed) break;
+                [NSThread sleepForTimeInterval:0.001];
+            }
+            if (!r.video.readyForMoreMediaData ||
+                ![r.pixels appendPixelBuffer:r.lastPixel withPresentationTime:CMTimeMakeWithSeconds(endFrame,600000)]) {
+                report(error,size,r.writer.error.localizedDescription ?: @"Could not extend the final video image");
+                [r.writer cancelWriting];
+                return 0;
+            }
+        }
         [r.writer endSessionAtSourceTime:CMTimeMakeWithSeconds(seconds,600000)];
         [r.video markAsFinished]; [r.audio markAsFinished];
         dispatch_semaphore_t done=dispatch_semaphore_create(0);

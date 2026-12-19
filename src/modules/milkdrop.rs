@@ -1080,6 +1080,7 @@ mod tests {
                         &theme,
                         "milkdrop-scene",
                         &mut panes,
+                        true,
                     );
                     let bounds =
                         Rect::from_min_size(egui::pos2(1040.0, 0.0), egui::vec2(360.0, 640.0));

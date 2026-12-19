@@ -7,7 +7,12 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use super::{AudioEvent, AudioSource, AudioStatus, SourceKind};
+use super::{
+    AudioEvent, AudioSource, AudioStatus, HardwareDevice, HardwareInput, HardwareStreams,
+    SourceKind,
+};
+use std::collections::BTreeSet;
+mod hardware;
 use crate::analysis::{AnalysisRuntime, AnalysisSettings, StereoSample};
 
 const AUDIO_RING_CAPACITY: usize = 262_144;
@@ -150,6 +155,7 @@ impl Drop for Capture {
 enum Command {
     Select,
     Refresh,
+    Hardware(BTreeSet<HardwareInput>),
     Stop,
 }
 enum Event {
@@ -162,6 +168,9 @@ pub struct AudioEngine {
     command: mpsc::Sender<Command>,
     events: mpsc::Receiver<Event>,
     worker: Option<thread::JoinHandle<()>>,
+    hardware_devices: Arc<arc_swap::ArcSwap<Vec<HardwareDevice>>>,
+    hardware_streams: Arc<arc_swap::ArcSwap<HardwareStreams>>,
+    hardware_requested: BTreeSet<HardwareInput>,
 }
 
 impl AudioEngine {
@@ -176,15 +185,50 @@ impl AudioEngine {
         let settings = analysis.settings.clone();
         let (command, commands) = mpsc::channel();
         let (sender, events) = mpsc::channel();
+        let hardware_devices = Arc::new(arc_swap::ArcSwap::from_pointee(Vec::new()));
+        let hardware_streams = Arc::new(arc_swap::ArcSwap::from_pointee(HardwareStreams::new()));
+        let devices = hardware_devices.clone();
+        let streams = hardware_streams.clone();
         let worker = thread::Builder::new()
             .name("symphos-coreaudio".into())
-            .spawn(move || capture_worker(commands, sender, settings))
+            .spawn(move || {
+                capture_worker(
+                    commands,
+                    sender,
+                    settings,
+                    hardware::Manager::new(devices, streams),
+                )
+            })
             .expect("start Core Audio worker");
         Self {
             analysis,
             command,
             events,
             worker: Some(worker),
+            hardware_devices,
+            hardware_streams,
+            hardware_requested: Default::default(),
+        }
+    }
+
+    pub fn hardware_devices(&self) -> Vec<HardwareDevice> {
+        self.hardware_devices.load_full().as_ref().clone()
+    }
+
+    pub fn hardware_streams(&self) -> Arc<HardwareStreams> {
+        self.hardware_streams.load_full()
+    }
+
+    pub fn sync_hardware(&mut self, bank: &crate::signals::Bank) {
+        let requested = bank
+            .audio_inputs
+            .iter()
+            .filter_map(|bus| bus.hardware.clone())
+            .filter(HardwareInput::valid)
+            .collect::<BTreeSet<_>>();
+        if requested != self.hardware_requested {
+            self.hardware_requested = requested.clone();
+            let _ = self.command.send(Command::Hardware(requested));
         }
     }
 
@@ -223,6 +267,7 @@ fn capture_worker(
     commands: mpsc::Receiver<Command>,
     sender: mpsc::Sender<Event>,
     settings: Arc<Mutex<AnalysisSettings>>,
+    mut hardware: hardware::Manager,
 ) {
     let send_status = |status| {
         let _ = sender.send(Event::Audio(AudioEvent::Status(status)));
@@ -245,6 +290,10 @@ fn capture_worker(
                 false
             }
             Ok(Command::Select) => true,
+            Ok(Command::Hardware(inputs)) => {
+                hardware.request(inputs);
+                false
+            }
             Err(mpsc::RecvTimeoutError::Timeout) => capture.as_ref().is_some_and(Capture::changed),
         };
         if reconnect {
@@ -264,6 +313,7 @@ fn capture_worker(
                 Err(error) => send_status(AudioStatus::Error(error)),
             }
         }
+        hardware.poll(&settings);
         if let Some(active) = &capture {
             let received = active.received();
             if received != last_received {

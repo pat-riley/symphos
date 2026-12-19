@@ -240,6 +240,21 @@ struct Vertex {
     color: Color32,
 }
 impl Rings {
+    pub(super) fn studio_look(&mut self) {
+        let s = &mut self.settings;
+        s.zoom = 1.5;
+        s.rings = 6;
+        s.guides = false;
+        s.auto_scale = true;
+        s.auto_orbit = true;
+        s.orbit_speed = 5.0;
+        s.color_by = ColorBy::Position;
+        s.pulse_amount = 0.55;
+        s.glow = 0.6;
+        s.audio_light = 0.8;
+        s.thickness = 1.5;
+    }
+
     pub fn settings_snapshot(&self) -> RingsSettings {
         self.settings.clone()
     }

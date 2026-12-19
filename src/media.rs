@@ -1,9 +1,11 @@
-//! Project image catalog and browser. Saved scenes keep their embedded images;
-//! the catalog retains imports which are not referenced by a saved scene.
+//! Project media catalog and browser, including legacy embedded images and disk assets.
+//! The catalog retains imports even when no saved scene references them.
+pub mod files;
+pub mod video;
 use egui::{Color32, FontId, Pos2, Rect, RichText, Sense, Vec2};
 
 use crate::{
-    modules::{ImageAsset, ModulePane, ModuleSettings},
+    modules::{ImageAsset, ModuleKind, ModulePane, ModuleSettings},
     project::SceneState,
     theme::AppTheme,
     workspace_ui,
@@ -11,6 +13,7 @@ use crate::{
 
 pub const MAX_ASSETS: usize = 128;
 pub const CHOOSE_IMAGE_REQUEST: &str = "choose-project-image";
+pub const CHOOSE_MEDIA_REQUEST: &str = "choose-project-media";
 pub const PROJECT_SCOPE: &str = "project-media-scope";
 const IMPORTS: &str = "project-media-imports";
 
@@ -33,17 +36,17 @@ pub fn take_imports(ctx: &egui::Context, scope: u64) -> Vec<ImageAsset> {
 }
 
 pub fn scene_images(state: &SceneState) -> impl Iterator<Item = &ImageAsset> {
-    state
-        .panes
-        .iter()
-        .flat_map(|pane| &pane.settings)
-        .filter_map(|settings| {
-            if let ModuleSettings::Waterfall(settings) = settings {
-                settings.imported_image()
-            } else {
-                None
-            }
-        })
+    state.panes.iter().flat_map(|pane| {
+        pane.layer_image
+            .iter()
+            .chain(pane.settings.iter().filter_map(|settings| {
+                if let ModuleSettings::Waterfall(settings) = settings {
+                    settings.imported_image()
+                } else {
+                    None
+                }
+            }))
+    })
 }
 
 /// Generic project resources. Opaque files are cataloged without decoding video
@@ -51,6 +54,7 @@ pub fn scene_images(state: &SceneState) -> impl Iterator<Item = &ImageAsset> {
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
 pub enum Resource {
+    Disk(files::AssetRef),
     Image(ImageAsset),
     File(std::sync::Arc<StoredFile>),
 }
@@ -71,6 +75,7 @@ impl Resource {
     }
     pub fn valid(&self) -> bool {
         match self {
+            Self::Disk(asset) => asset.valid(),
             Self::Image(_) => true, // ImageAsset validates its embedded data on decode.
             Self::File(file) => {
                 !file.name.is_empty()
@@ -86,6 +91,19 @@ impl Resource {
             }
         }
     }
+}
+
+pub fn remember_asset(media: &mut Vec<Resource>, asset: files::AssetRef) -> bool {
+    if !asset.valid()
+        || media.len() >= MAX_ASSETS
+        || media
+            .iter()
+            .any(|resource| matches!(resource, Resource::Disk(existing) if existing == &asset))
+    {
+        return false;
+    }
+    media.push(Resource::Disk(asset));
+    true
 }
 
 pub fn remember(images: &mut Vec<Resource>, image: ImageAsset) -> bool {
@@ -123,6 +141,9 @@ pub fn scene_files(state: &SceneState) -> impl Iterator<Item = (&str, &str)> {
 }
 
 pub fn preserve_scene(media: &mut Vec<Resource>, state: &SceneState) {
+    for asset in files::scene_assets(state) {
+        remember_asset(media, asset.clone());
+    }
     for image in scene_images(state) {
         remember(media, image.clone());
     }
@@ -172,7 +193,7 @@ pub fn entries(book: &crate::scenes::Book, panes: &[ModulePane]) -> Vec<Entry> {
         .current()
         .map_or("Current scene", |scene| scene.name.as_str());
     for pane in panes {
-        if let Some(image) = pane.imported_image() {
+        for image in pane.imported_image().into_iter().chain(&pane.layer_image) {
             add(image, Some(current_name.to_owned()));
         }
     }
@@ -214,6 +235,7 @@ fn file_kind(name: &str) -> &'static str {
 pub struct Catalog {
     pub images: Vec<Entry>,
     pub files: Vec<FileEntry>,
+    pub disk: Vec<files::AssetRef>,
 }
 
 pub fn catalog(book: &crate::scenes::Book, panes: &[ModulePane]) -> Catalog {
@@ -267,9 +289,38 @@ pub fn catalog(book: &crate::scenes::Book, panes: &[ModulePane]) -> Catalog {
         })
         .collect();
     textures.sort_by_cached_key(|entry| entry.name.to_lowercase());
+    let mut disk: Vec<files::AssetRef> = book
+        .media
+        .iter()
+        .filter_map(|resource| match resource {
+            Resource::Disk(asset) => Some(asset.clone()),
+            _ => None,
+        })
+        .collect();
+    for state in book.scenes.iter().map(|scene| &scene.state) {
+        for asset in files::scene_assets(state) {
+            if !disk.contains(asset) {
+                disk.push(asset.clone());
+            }
+        }
+    }
+    for pane in panes {
+        for kind in [
+            crate::modules::ModuleKind::Image,
+            crate::modules::ModuleKind::Video,
+        ] {
+            if let Some(asset) = pane.settings_for(kind).media_asset()
+                && !disk.contains(asset)
+            {
+                disk.push(asset.clone());
+            }
+        }
+    }
+    disk.sort_by_cached_key(|asset| asset.name.to_lowercase());
     Catalog {
         images: entries(book, panes),
         files: textures,
+        disk,
     }
 }
 
@@ -278,10 +329,62 @@ struct Thumbnail {
     texture: egui::TextureHandle,
 }
 
+// A single thumbnail task is kept in flight. The library never decodes
+// video for every repaint, and keeps small thumbnail textures only.
+struct DiskThumbnail {
+    asset: files::AssetRef,
+    texture: Option<egui::TextureHandle>,
+}
+fn thumbnail_pixels(asset: &files::AssetRef) -> Result<egui::ColorImage, String> {
+    if !asset.available() {
+        return Err("Missing asset".into());
+    }
+    let frame = match asset.kind {
+        files::Kind::Image => crate::modules::load_media_image(&asset.path())?,
+        files::Kind::Video => {
+            let video = video::Video::open(&asset.path())?;
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            loop {
+                if let Some(frame) = video.frame(0., false, 1.) {
+                    break frame;
+                }
+                if let Some(error) = video.error() {
+                    return Err(error);
+                }
+                if std::time::Instant::now() >= deadline {
+                    return Err("Thumbnail decode timed out".into());
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        }
+        _ => return Err("No picture thumbnail".into()),
+    };
+    let [width, height] = frame.size;
+    let scale = (96.0 / width.max(height) as f32).min(1.);
+    let w = (width as f32 * scale).round().max(1.) as usize;
+    let h = (height as f32 * scale).round().max(1.) as usize;
+    let pixels = (0..h)
+        .flat_map(|y| {
+            let frame = &frame;
+            (0..w).map(move |x| frame.pixels[(y * height / h) * width + x * width / w])
+        })
+        .collect();
+    Ok(egui::ColorImage::new([w, h], pixels))
+}
+
 pub struct Browser {
     selected: Option<ImageAsset>,
     thumbnails: Vec<Thumbnail>,
+    disk_thumbnails: Vec<DiskThumbnail>,
+    thumbnail_pending: Option<(
+        files::AssetRef,
+        std::sync::mpsc::Receiver<Result<egui::ColorImage, String>>,
+    )>,
     pub picking_for: Option<String>,
+    pub picking_kind: Option<files::Kind>,
+    pending: Option<std::sync::mpsc::Receiver<Result<files::AssetRef, String>>>,
+    notice: Option<String>,
+    selected_file: Option<files::AssetRef>,
     pub scope: u64,
     seen_presets: Vec<std::sync::Weak<crate::milkdrop::preset::Preset>>,
 }
@@ -291,7 +394,13 @@ impl Default for Browser {
         Self {
             selected: None,
             thumbnails: Vec::new(),
+            disk_thumbnails: Vec::new(),
+            thumbnail_pending: None,
             picking_for: None,
+            picking_kind: None,
+            pending: None,
+            notice: None,
+            selected_file: None,
             scope: SCOPE.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             seen_presets: Vec::new(),
         }
@@ -301,13 +410,110 @@ impl Default for Browser {
 pub struct Response {
     pub close: bool,
     pub apply: Option<ImageAsset>,
+    pub asset: Option<files::AssetRef>,
+    pub add: Option<crate::workspace_ui::MediaPayload>,
 }
 
 impl Browser {
+    fn disk_thumbnail(
+        &mut self,
+        asset: &files::AssetRef,
+        ctx: &egui::Context,
+    ) -> Option<egui::TextureHandle> {
+        if let Some((pending, receiver)) = &self.thumbnail_pending {
+            match receiver.try_recv() {
+                Ok(result) => {
+                    self.disk_thumbnails.push(DiskThumbnail {
+                        asset: pending.clone(),
+                        texture: result.ok().map(|image| {
+                            ctx.load_texture("media thumbnail", image, egui::TextureOptions::LINEAR)
+                        }),
+                    });
+                    self.thumbnail_pending = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.disk_thumbnails.push(DiskThumbnail {
+                        asset: pending.clone(),
+                        texture: None,
+                    });
+                    self.thumbnail_pending = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            }
+        }
+        if let Some(entry) = self
+            .disk_thumbnails
+            .iter()
+            .find(|entry| entry.asset == *asset)
+        {
+            return entry.texture.clone();
+        }
+        if self.thumbnail_pending.is_none() {
+            let pending = asset.clone();
+            let owned = asset.clone();
+            let ctx = ctx.clone();
+            let (send, receive) = std::sync::mpsc::sync_channel(1);
+            self.thumbnail_pending = Some((pending, receive));
+            std::thread::spawn(move || {
+                let _ = send.send(thumbnail_pixels(&owned));
+                ctx.request_repaint();
+            });
+        }
+        None
+    }
+    pub fn import(&mut self, ctx: &egui::Context, path: std::path::PathBuf) {
+        if self.pending.is_some() {
+            self.notice = Some("An import is already running.".into());
+            return;
+        }
+        let (send, receive) = std::sync::mpsc::sync_channel(1);
+        self.notice = None;
+        self.pending = Some(receive);
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let _ = send.send(files::import(&path));
+            ctx.request_repaint();
+        });
+    }
+    pub fn poll_import(&mut self, ctx: &egui::Context, media: &mut Vec<Resource>) {
+        if let Some(receiver) = &self.pending {
+            match receiver.try_recv() {
+                Ok(Ok(asset)) => {
+                    self.pending = None;
+                    if remember_asset(media, asset.clone())
+                        || media
+                            .iter()
+                            .any(|r| matches!(r,Resource::Disk(existing) if existing==&asset))
+                    {
+                        self.selected = None;
+                        self.selected_file = Some(asset);
+                    } else {
+                        self.notice = Some("Project media library is full.".into());
+                    }
+                }
+                Ok(Err(error)) => {
+                    self.pending = None;
+                    self.notice = Some(error);
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.pending = None;
+                    self.notice = Some("Import stopped.".into());
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    ctx.request_repaint_after(std::time::Duration::from_millis(50))
+                }
+            }
+        }
+    }
     pub fn retain_uploads(&mut self, media: &mut Vec<Resource>, panes: &[ModulePane]) {
         self.seen_presets.retain(|preset| preset.strong_count() > 0);
         for pane in panes {
-            if let Some(image) = pane.imported_image() {
+            for kind in [ModuleKind::Image, ModuleKind::Video] {
+                if let Some(asset) = pane.settings_for(kind).media_asset() {
+                    remember_asset(media, asset.clone());
+                }
+            }
+            for image in pane.imported_image().into_iter().chain(&pane.layer_image) {
                 remember(media, image.clone());
             }
             for preset in pane
@@ -336,8 +542,19 @@ impl Browser {
         let entries = &catalog.images;
         let (mut child, close) = workspace_ui::browser_frame(ui, rect, theme, "Media");
         let mut apply = None;
+        let mut asset = None;
+        let mut add = None;
+        self.disk_thumbnails
+            .retain(|thumb| catalog.disk.contains(&thumb.asset));
         self.thumbnails
             .retain(|thumb| entries.iter().any(|entry| entry.image == thumb.image));
+        if self
+            .selected_file
+            .as_ref()
+            .is_some_and(|file| !catalog.disk.contains(file))
+        {
+            self.selected_file = None;
+        }
         if self
             .selected
             .as_ref()
@@ -347,14 +564,54 @@ impl Browser {
         }
         egui::Frame::new().inner_margin(10).show(&mut child, |ui| {
             ui.label(RichText::new("Project media").strong());
-            let count = entries.len() + catalog.files.len();
+            if ui
+                .add_enabled(self.pending.is_none(), egui::Button::new("+ Import media…"))
+                .clicked()
+            {
+                match video::choose() {
+                    Ok(Some(path)) => self.import(ui.ctx(), path),
+                    Ok(None) => {}
+                    Err(error) => self.notice = Some(error),
+                }
+            }
+            if self.picking_for.is_none() {
+                let selection = self
+                    .selected_file
+                    .as_ref()
+                    .filter(|file| matches!(file.kind, files::Kind::Image | files::Kind::Video))
+                    .map(|file| workspace_ui::MediaPayload::Disk(file.clone()))
+                    .or_else(|| {
+                        self.selected
+                            .clone()
+                            .map(workspace_ui::MediaPayload::Embedded)
+                    });
+                if let Some(selection) = selection
+                    && ui.button("Add selected to canvas").clicked()
+                {
+                    add = Some(selection);
+                }
+            }
+            if self.pending.is_some() {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label("Importing…");
+                });
+            }
+            if let Some(notice) = &self.notice {
+                ui.colored_label(ui.visuals().error_fg_color, notice);
+            }
+            let count = entries.len() + catalog.files.len() + catalog.disk.len();
             ui.weak(format!(
                 "{count} asset{}",
                 if count == 1 { "" } else { "s" }
             ));
             if self.picking_for.is_some() {
-                ui.label("Choose an image");
-                ui.weak("Click an image to use it, or press Esc to cancel.");
+                ui.label(if self.picking_kind == Some(files::Kind::Video) {
+                    "Choose a video"
+                } else {
+                    "Choose an image"
+                });
+                ui.weak("Click an asset to use it, or press Esc to cancel.");
             }
         });
         workspace_ui::sidebar_rule(&mut child, rect);
@@ -373,8 +630,13 @@ impl Browser {
                     });
                 }
                 for (index, entry) in entries.iter().enumerate() {
-                    let (row, response) = ui
-                        .allocate_exact_size(Vec2::new(ui.available_width(), 82.0), Sense::click());
+                    if self.picking_for.is_some() && self.picking_kind == Some(files::Kind::Video) {
+                        break;
+                    }
+                    let (row, response) = ui.allocate_exact_size(
+                        Vec2::new(ui.available_width(), 82.0),
+                        Sense::click_and_drag(),
+                    );
                     #[cfg(test)]
                     ui.data_mut(|data| {
                         data.insert_temp(egui::Id::new(("test-media-image", index)), row)
@@ -457,7 +719,16 @@ impl Browser {
                             );
                         }
                     }
+                    if self.picking_for.is_none() {
+                        response.dnd_set_drag_payload(workspace_ui::DragPayload::Media(
+                            workspace_ui::MediaPayload::Embedded(entry.image.clone()),
+                        ));
+                        if response.double_clicked() {
+                            add = Some(workspace_ui::MediaPayload::Embedded(entry.image.clone()));
+                        }
+                    }
                     if response.clicked() {
+                        self.selected_file = None;
                         self.selected = Some(entry.image.clone());
                         if self.picking_for.is_some() {
                             apply = Some(entry.image.clone());
@@ -474,6 +745,108 @@ impl Browser {
                                 entry.locations.join("\n")
                             }
                         ));
+                }
+                if !catalog.disk.is_empty() {
+                    workspace_ui::sidebar_rule(ui, rect);
+                    for file in &catalog.disk {
+                        let wants = self
+                            .picking_kind
+                            .or_else(|| self.picking_for.as_ref().map(|_| files::Kind::Image));
+                        if self.picking_for.is_some() && wants != Some(file.kind) {
+                            continue;
+                        }
+                        let (row, response) = ui.allocate_exact_size(
+                            Vec2::new(ui.available_width(), 55.),
+                            Sense::click_and_drag(),
+                        );
+                        #[cfg(test)]
+                        ui.data_mut(|d| {
+                            d.insert_temp(egui::Id::new(("test-media-disk", &file.id)), row)
+                        });
+                        if response.hovered() || self.selected_file.as_ref() == Some(file) {
+                            ui.painter().rect_filled(
+                                row,
+                                0.,
+                                theme.foreground.gamma_multiply(0.07),
+                            );
+                        }
+                        let can_add = matches!(file.kind, files::Kind::Image | files::Kind::Video);
+                        let icon = match file.kind {
+                            files::Kind::Audio => crate::icons::Icon::AudioMappings,
+                            _ => crate::icons::Icon::Media,
+                        };
+                        let center = Pos2::new(row.left() + 34., row.center().y);
+                        if can_add
+                            && ui.is_rect_visible(row)
+                            && let Some(texture) = self.disk_thumbnail(file, ui.ctx())
+                        {
+                            let size = texture.size_vec2();
+                            let rect =
+                                Rect::from_center_size(center, size * (48. / size.max_elem()));
+                            ui.painter().image(
+                                texture.id(),
+                                rect,
+                                Rect::from_min_max(Pos2::ZERO, Pos2::new(1., 1.)),
+                                Color32::WHITE,
+                            );
+                        } else {
+                            crate::icons::paint(
+                                ui,
+                                Rect::from_center_size(center, Vec2::splat(23.)),
+                                icon,
+                                theme.foreground,
+                            );
+                        }
+                        let width = (row.width() - 81.).max(1.);
+                        let mut job = egui::text::LayoutJob::simple(
+                            file.name.clone(),
+                            FontId::proportional(12.),
+                            theme.foreground,
+                            width,
+                        );
+                        job.wrap.max_rows = 1;
+                        let label = ui.painter().layout_job(job);
+                        ui.painter().galley(
+                            Pos2::new(row.left() + 71., row.top() + 9.),
+                            label,
+                            theme.foreground,
+                        );
+                        let kind = match file.kind {
+                            files::Kind::Image => "Image",
+                            files::Kind::Video => "Video",
+                            files::Kind::Audio => "Audio",
+                            files::Kind::Texture => "Texture",
+                        };
+                        let subtitle = format!("{kind} · {:.1} MB", file.bytes as f64 / 1_000_000.);
+                        ui.painter().text(
+                            Pos2::new(row.left() + 71., row.top() + 30.),
+                            egui::Align2::LEFT_TOP,
+                            subtitle,
+                            FontId::proportional(10.),
+                            theme.muted,
+                        );
+                        if response.clicked() {
+                            self.selected = None;
+                            self.selected_file = Some(file.clone());
+                            if self.picking_for.is_some() {
+                                asset = Some(file.clone());
+                            }
+                        }
+                        if can_add && self.picking_for.is_none() {
+                            response.dnd_set_drag_payload(workspace_ui::DragPayload::Media(
+                                workspace_ui::MediaPayload::Disk(file.clone()),
+                            ));
+                            if response.double_clicked() {
+                                add = Some(workspace_ui::MediaPayload::Disk(file.clone()));
+                            }
+                            workspace_ui::drag_cursor(response).on_hover_text(format!(
+                                "{}\nDrag into the canvas or double-click to add a pane.",
+                                file.name
+                            ));
+                        } else {
+                            response.on_hover_text(&file.name);
+                        }
+                    }
                 }
                 if !catalog.files.is_empty() {
                     workspace_ui::sidebar_rule(ui, rect);
@@ -499,7 +872,12 @@ impl Browser {
                         });
                 }
             });
-        Response { close, apply }
+        Response {
+            close,
+            apply,
+            asset,
+            add,
+        }
     }
 }
 
@@ -614,6 +992,7 @@ pub(crate) mod tests {
                 placeholder: false,
             }],
             files: Vec::new(),
+            disk: Vec::new(),
         };
         let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(300.0, 700.0));
         let mut texture = None;

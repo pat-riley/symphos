@@ -2,9 +2,39 @@
 use super::*;
 
 pub(super) const STRIP_WIDTH: f32 = 180.0;
-pub(super) const MIN_STRIP_HEIGHT: f32 = 450.0;
-pub(super) const MAX_CONTENT_HEIGHT: f32 = 530.0;
-pub(super) const FOOTER_HEIGHT: f32 = 152.0;
+pub(super) const MIN_STRIP_HEIGHT: f32 = 244.0;
+const COMPACT_FOOTER_HEIGHT: f32 = 68.0;
+pub(super) const FOOTER_HEIGHT: f32 = 104.0;
+/// Keep controls and graph headers visible while using all available dock space.
+/// Short docks retain the same information in a compact horizontal footer.
+pub(super) fn footer_height(height: f32) -> f32 {
+    if height < 300.0 {
+        COMPACT_FOOTER_HEIGHT
+    } else {
+        FOOTER_HEIGHT
+    }
+}
+pub(super) fn pad(rect: Rect) -> f32 {
+    if rect.height() < 300.0 { 6.0 } else { 10.0 }
+}
+pub(super) fn top_controls(rect: Rect) -> Rect {
+    let pad = pad(rect);
+    Rect::from_min_size(
+        rect.min + egui::vec2(8.0, 28.0 + pad),
+        egui::vec2(rect.width() - 16.0, 76.0),
+    )
+}
+pub(super) fn graph(rect: Rect, controls_bottom: f32) -> Rect {
+    let pad = pad(rect);
+    let top = controls_bottom + pad;
+    Rect::from_min_max(
+        egui::pos2(rect.left() + 8., top),
+        egui::pos2(
+            rect.right() - 8.,
+            (rect.bottom() - footer_height(rect.height()) - pad).max(top),
+        ),
+    )
+}
 
 fn header(ui: &egui::Ui, rect: Rect, title: &str, destination: &str, value: &str) -> Rect {
     let painter = ui.painter_at(rect);
@@ -29,17 +59,20 @@ fn header(ui: &egui::Ui, rect: Rect, title: &str, destination: &str, value: &str
         egui::FontId::monospace(9.0),
         ui.visuals().weak_text_color(),
     );
-    painter.text(
-        rect.min + egui::vec2(5.0, 17.0),
-        egui::Align2::LEFT_TOP,
-        destination,
-        egui::FontId::proportional(9.0),
-        ui.visuals().weak_text_color(),
-    );
-    Rect::from_min_max(
-        rect.min + egui::vec2(5.0, 30.0),
-        rect.max - egui::vec2(5.0, 5.0),
-    )
+    let compact =
+        rect.height() < 54.0 && ((value != "—" && value != "Off") || rect.height() < 32.0);
+    if !compact {
+        painter.text(
+            rect.min + egui::vec2(5.0, 17.0),
+            egui::Align2::LEFT_TOP,
+            destination,
+            egui::FontId::proportional(9.0),
+            ui.visuals().weak_text_color(),
+        );
+    }
+    let min = rect.min + egui::vec2(5.0, if compact { 17.0 } else { 30.0 });
+    let max = rect.max - egui::vec2(5.0, if compact { 3.0 } else { 5.0 });
+    Rect::from_min_max(min, max.max(min))
 }
 
 pub(super) fn audio(
@@ -70,7 +103,7 @@ pub(super) fn audio(
         },
         if available { &db } else { "—" },
     );
-    if available && plot.height() > 8.0 {
+    if available && plot.height() > 4.0 {
         audio_channel::spectrum_bars(ui, plot, frame, color);
     }
     ui.interact(rect, ui.id().with("audio-output-help"), egui::Sense::hover())
@@ -102,7 +135,7 @@ pub(super) fn modulation(
         },
         &value,
     );
-    if active && plot.height() > 8.0 {
+    if active && plot.height() > 4.0 {
         let signed = d.kind() == OutputKind::Bipolar;
         let high = history
             .into_iter()
@@ -143,20 +176,25 @@ pub(super) fn modulation(
 }
 
 pub(super) fn layout(bounds: Rect, audio: bool, modulation: bool) -> (Rect, Rect) {
-    let gap = 8.0;
+    let height = bounds.height().max(0.0);
+    let gap = if height < 120.0 { 5.0 } else { 8.0 };
+    let available = (height - gap).max(0.0);
     let audio_height = if !audio {
-        32.0
+        32.0_f32.min(available * 0.5)
     } else if !modulation {
-        bounds.height() - 40.0
+        (available - 32.0).max(available * 0.5)
     } else {
-        (bounds.height() - gap) * 0.5
+        available * 0.5
     };
     let audio_rect = Rect::from_min_max(
         bounds.min,
         egui::pos2(bounds.right(), bounds.top() + audio_height),
     );
     let modulation_rect = Rect::from_min_max(
-        egui::pos2(bounds.left(), audio_rect.bottom() + gap),
+        egui::pos2(
+            bounds.left(),
+            (audio_rect.bottom() + gap).min(bounds.bottom()),
+        ),
         bounds.max,
     );
     (audio_rect, modulation_rect)

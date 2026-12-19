@@ -53,7 +53,7 @@ pub(super) fn response_controls(ui: &mut egui::Ui, d: &mut Definition, snapshot:
                     crate::dropdown::ComboBox::from_id_salt(("response-feel",d.id))
                         .selected_text(current.map_or("Custom",Feel::label)).show_ui(ui,|ui| {
                             for feel in Feel::ALL {if ui.selectable_label(current==Some(feel),feel.label()).clicked() {feel.apply(config);}}
-                        }).response.help_text("Snappy follows short attacks; Balanced gives gentle motion; Swell builds and fades slowly. Changes only detector envelope timing. Final smoothing and Advanced processors still apply.");
+                        }).response.help_text("Snappy and Punchy follow short attacks; Balanced and Fluid smooth movement; Swell and Ambient build and fade slowly. Changes only detector envelope timing. Final smoothing and Advanced processors still apply.");
                 });
             }
             super::inserts::effect_controls(ui, &mut stage.effect, monitor);
@@ -291,7 +291,7 @@ mod tests {
         for label in ["Response feel", "Final smoothing", "Decay", "Sustain"] {
             position(&out, label);
         }
-        let out = click(&mut panel, &ctx, id, position(&out, "Custom"));
+        let out = click(&mut panel, &ctx, id, position(&out, "Punchy"));
         click(&mut panel, &ctx, id, position(&out, "Snappy"));
         let mut expected = before;
         let Effect::Detect(config) =

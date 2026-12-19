@@ -246,6 +246,25 @@ impl Default for SpectralSurface {
 impl SurfaceSettings {}
 
 impl SpectralSurface {
+    pub(super) fn studio_look(&mut self) {
+        self.zoom = if self.is_cylinder() { 1.23 } else { 1.22 };
+        self.displacement = 1.12;
+        self.guides = false;
+        self.brightness = 1.9;
+        self.idle_brightness = 0.44;
+        self.rear_opacity = 0.14;
+        self.auto_orbit = true;
+        self.orbit_speed = 4.5;
+        if self.is_cylinder() {
+            self.cylinder.top_radius = 0.82;
+            self.cylinder.bottom_radius = 1.16;
+            self.twist = 65.0;
+        } else {
+            self.twist = 28.0;
+        }
+        self.mesh_cache = None;
+    }
+
     fn cached_mesh(
         &mut self,
         rect: Rect,

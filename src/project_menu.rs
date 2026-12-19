@@ -263,7 +263,7 @@ pub fn menus() -> &'static [Entry] {
                         "Component",
                         ModuleKind::ALL
                             .into_iter()
-                            .filter(|kind| crate::visualizer_catalog::season::available(*kind))
+                            .filter(|kind| crate::visualizer_catalog::season::creatable(*kind))
                             .map(|kind| plain(Add(kind), kind.label()))
                             .collect(),
                     ),
@@ -638,7 +638,10 @@ mod tests {
             }
         }
         for kind in ModuleKind::ALL {
-            assert!(commands().any(|c| c.action == Action::Add(kind)));
+            assert_eq!(
+                commands().any(|c| c.action == Action::Add(kind)),
+                kind != ModuleKind::Cathedral
+            );
         }
         for method in [Method::Intensity, Method::Lfo, Method::Midi] {
             assert!(commands().any(|c| c.action == Action::Signal(method)));

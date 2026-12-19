@@ -98,6 +98,10 @@ pub(super) fn tabs(ui: &mut egui::Ui, pane: &mut ModulePane) -> egui::Response {
 
 impl SymphosApp {
     pub(super) fn component_actions_contents(&mut self, ui: &mut egui::Ui) {
+        if ui.button("Rename channel…").clicked() {
+            self.begin_channel_rename(self.selected_pane);
+            ui.close();
+        }
         if ui.button("Browse component presets…").clicked() {
             self.manager.open_presets(Scope::Component);
             ui.close();

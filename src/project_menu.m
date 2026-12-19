@@ -130,7 +130,7 @@ char *symphos_project_choose(int save, const char *initial) {
     } else if (save) panel.nameFieldStringValue = @"Untitled.symphos.json";
     if (!save) {
         NSOpenPanel *open = (NSOpenPanel *)panel;
-        open.canChooseDirectories = NO; open.canChooseFiles = YES; open.allowsMultipleSelection = NO;
+        open.canChooseDirectories = YES; open.canChooseFiles = YES; open.allowsMultipleSelection = NO;
     }
     if ([panel runModal] != NSModalResponseOK) return NULL;
     return strdup(panel.URL.path.UTF8String);

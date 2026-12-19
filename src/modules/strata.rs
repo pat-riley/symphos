@@ -229,6 +229,16 @@ pub struct Strata {
     render_settings: Option<StrataSettings>,
 }
 impl Strata {
+    pub(super) fn studio_look(&mut self) {
+        self.settings.zoom = 1.25;
+        self.settings.resolution = 32;
+        self.settings.twist = 0.42;
+        self.settings.ripple_amount = 1.1;
+        self.settings.shimmer_amount = 0.55;
+        self.settings.line_width = 0.8;
+        self.settings.glow = 0.55;
+    }
+
     pub(crate) fn macro_controls() -> [super::performance::Control; 12] {
         use super::performance::Control;
         [

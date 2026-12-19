@@ -3,6 +3,9 @@
 macro_rules! module_palette {
     ($module:ident, $($field:ident).+) => {
         impl $module {
+            pub(super) fn current_palette(&self) -> crate::colors::Palette {
+                self.$($field).+
+            }
             pub(super) fn set_palette(&mut self, palette: crate::colors::Palette) {
                 self.$($field).+ = palette;
             }
@@ -33,6 +36,7 @@ macro_rules! module_settings {
 mod camera;
 mod camera_gizmo;
 mod camera_motion;
+mod creative;
 mod cymatics;
 mod dream;
 pub(crate) mod external;
@@ -41,6 +45,7 @@ mod flux;
 mod frequency;
 #[cfg(test)]
 mod inspector_tests;
+mod media_component;
 mod milkdrop;
 mod orbital;
 mod oscilloscope;
@@ -87,6 +92,7 @@ use crate::icons::Icon;
 use crate::{analysis::AnalysisFrame, theme::AppTheme};
 use cymatics::Cymatics;
 use flux::Flux;
+pub(crate) use media_component::load_image as load_media_image;
 use milkdrop::Milkdrop;
 use orbital::Orbital;
 use oscilloscope::Oscilloscope;
@@ -100,7 +106,7 @@ use stereometer::Stereometer;
 use strata::Strata;
 use veroni::Veroni;
 use waterfall::Waterfall;
-pub(crate) use waterfall::texture::Asset as ImageAsset;
+pub(crate) use waterfall::texture::{Asset as ImageAsset, choose as choose_image};
 use waveform::Waveform;
 
 #[derive(Clone, Copy)]
@@ -135,11 +141,13 @@ pub enum ModuleKind {
     Undertow,
     Tunnel,
     Hologram,
+    Image,
+    Video,
     External,
 }
 
 impl ModuleKind {
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 26] = [
         Self::Waterfall,
         Self::Spectrum,
         Self::Waveform,
@@ -164,6 +172,8 @@ impl ModuleKind {
         Self::Undertow,
         Self::Tunnel,
         Self::Hologram,
+        Self::Image,
+        Self::Video,
     ];
 
     pub fn label(self) -> &'static str {
@@ -176,6 +186,7 @@ impl ModuleKind {
     pub fn icon(self) -> Icon {
         match self {
             Self::External => Icon::Flux,
+            Self::Image | Self::Video => Icon::Media,
             Self::Cathedral => Icon::Cathedral,
             Self::Asterion => Icon::Asterion,
             Self::Undertow => Icon::Undertow,
@@ -214,6 +225,12 @@ impl ModuleKind {
 
     pub fn description(self) -> &'static str {
         match self {
+            Self::Image => {
+                "Place a project image on the canvas. Adjust fit, zoom, position, rotation and opacity; combine it with any visualizer in the Mixer."
+            }
+            Self::Video => {
+                "Play a video from project media with speed, trim, looping, playback and framing controls. The picture participates in Master output and recording."
+            }
             Self::External => {
                 "Project visualizer with settings and mappings addressed by package ID."
             }
@@ -300,12 +317,14 @@ pub struct ModulePane {
     pub audio_input: crate::signals::audio::Connection,
     response: response::Mode,
     pub(crate) layer: Option<crate::layers::Layer>,
+    pub(crate) layer_image: Option<ImageAsset>,
     pub(crate) featured: bool,
     tuning: response::Tuning,
     dynamics: response::Follower,
     input_revision: Option<(crate::signals::audio::Connection, u64, u64)>,
     silent_input: Option<AnalysisFrame>,
     instance_id: String,
+    channel_name: String,
     pub(crate) external: external::ExternalPanes,
     external_clock: Instant,
     pub(crate) macros: crate::macros::State,
@@ -370,19 +389,46 @@ pub enum ModuleSettings {
     Veroni(veroni::VeroniSettings),
     Strata(strata::StrataSettings),
     Flux(flux::FluxSettings),
+    Image(media_component::ImageSettings),
+    Video(media_component::VideoSettings),
 }
 
 impl ModuleSettings {
     /// Modulation edits numeric parameters, never portable binary assets. Keep
     /// large image payloads out of the per-frame JSON parameter round-trip.
+    pub(crate) fn media_valid(&self) -> bool {
+        match self {
+            Self::Image(s) => s.valid(),
+            Self::Video(s) => s.valid(),
+            _ => true,
+        }
+    }
+    pub(crate) fn media_asset(&self) -> Option<&crate::media::files::AssetRef> {
+        match self {
+            Self::Image(settings) => settings.asset.as_ref(),
+            Self::Video(settings) => settings.asset.as_ref(),
+            _ => None,
+        }
+    }
     pub(crate) fn parameter_document(&self) -> Result<serde_json::Value, serde_json::Error> {
         if let Self::External { settings, .. } = self {
             return Ok(serde_json::json!({"External": settings}));
         }
-        if let Self::Waterfall(settings) = self {
-            serde_json::to_value(Self::Waterfall(settings.without_image()))
-        } else {
-            serde_json::to_value(self)
+        match self {
+            Self::Waterfall(settings) => {
+                serde_json::to_value(Self::Waterfall(settings.without_image()))
+            }
+            Self::Image(settings) => {
+                let mut settings = settings.clone();
+                settings.asset = None;
+                serde_json::to_value(Self::Image(settings))
+            }
+            Self::Video(settings) => {
+                let mut settings = settings.clone();
+                settings.asset = None;
+                serde_json::to_value(Self::Video(settings))
+            }
+            _ => serde_json::to_value(self),
         }
     }
 
@@ -397,8 +443,17 @@ impl ModuleSettings {
             });
         }
         let mut updated: Self = serde_json::from_value(document)?;
-        if let (Self::Waterfall(original), Self::Waterfall(settings)) = (self, &mut updated) {
-            settings.restore_image(original);
+        match (self, &mut updated) {
+            (Self::Waterfall(original), Self::Waterfall(settings)) => {
+                settings.restore_image(original)
+            }
+            (Self::Image(original), Self::Image(settings)) => {
+                settings.asset.clone_from(&original.asset)
+            }
+            (Self::Video(original), Self::Video(settings)) => {
+                settings.asset.clone_from(&original.asset)
+            }
+            _ => {}
         }
         Ok(updated)
     }
@@ -415,6 +470,8 @@ impl ModuleSettings {
     pub fn kind(&self) -> ModuleKind {
         match self {
             Self::External { .. } => ModuleKind::External,
+            Self::Image(_) => ModuleKind::Image,
+            Self::Video(_) => ModuleKind::Video,
             Self::Orbital(_) => ModuleKind::Orbital,
             Self::Milkdrop(_) => ModuleKind::Milkdrop,
             Self::Cymatics(_) => ModuleKind::Cymatics,
@@ -447,6 +504,8 @@ impl ModuleSettings {
 pub struct PaneState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) layer: Option<crate::layers::Layer>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) layer_image: Option<ImageAsset>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) featured: bool,
     #[serde(default, skip_serializing_if = "response::Tuning::is_default")]
@@ -463,6 +522,8 @@ pub struct PaneState {
     pub macros: Option<crate::macros::State>,
     #[serde(default = "new_instance_id")]
     pub instance_id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub(crate) channel_name: String,
     pub kind: ModuleKind,
     #[serde(deserialize_with = "decode_sections")]
     pub sections: [usize; ModuleKind::ALL.len()],
@@ -678,6 +739,37 @@ impl ModulePane {
             self.copy_settings()
         }
     }
+    pub(crate) fn layer_name(&self) -> std::borrow::Cow<'_, str> {
+        if let Some(image) = &self.layer_image
+            && self.channel_name.is_empty()
+        {
+            return format!("{} · {}", image.name(), self.visualizer_name()).into();
+        }
+        self.display_name()
+    }
+    pub(crate) fn is_media(&self) -> bool {
+        matches!(self.kind, ModuleKind::Image | ModuleKind::Video)
+    }
+    pub(crate) fn use_media(&mut self, asset: crate::media::files::AssetRef) -> bool {
+        use crate::media::files::Kind;
+        let mut settings = self.copy_settings();
+        match &mut settings {
+            ModuleSettings::Image(s) if asset.kind == Kind::Image && asset.valid() => {
+                s.asset = Some(asset);
+            }
+            ModuleSettings::Video(s) if asset.kind == Kind::Video && asset.valid() => {
+                s.asset = Some(asset);
+            }
+            _ => return false,
+        }
+        if self.paste_settings(&settings) {
+            self.layer_image = None;
+            self.audio_input = crate::signals::audio::Connection::Off;
+            true
+        } else {
+            false
+        }
+    }
     pub(crate) fn imported_image(&self) -> Option<&ImageAsset> {
         self.waterfall.imported_image()
     }
@@ -699,7 +791,36 @@ impl ModulePane {
         self.waterfall.use_image(image);
         true
     }
+    /// The saved channel name is independent of the visualizer and its stable identity.
+    pub(crate) fn channel_name(&self) -> &str {
+        &self.channel_name
+    }
+
+    pub(crate) fn rename_channel(&mut self, name: &str) -> bool {
+        let name = name.trim();
+        if !name.is_empty() && !crate::workspace::valid_name(name) {
+            return false;
+        }
+        self.channel_name = name.into();
+        true
+    }
+
     pub fn display_name(&self) -> std::borrow::Cow<'_, str> {
+        let kind = self.visualizer_name();
+        if self.channel_name.is_empty()
+            && self.is_media()
+            && let Some(asset) = self.copy_settings().media_asset()
+        {
+            return format!("{} · {kind}", asset.name()).into();
+        }
+        if self.channel_name.is_empty() || self.channel_name == kind {
+            kind
+        } else {
+            format!("{} · {kind}", self.channel_name).into()
+        }
+    }
+
+    pub(crate) fn visualizer_name(&self) -> std::borrow::Cow<'_, str> {
         if self.kind == ModuleKind::External
             && let Some(id) = self.external.active.as_deref()
         {
@@ -827,9 +948,11 @@ impl ModulePane {
             audio_input: self.audio_input,
             response: self.response,
             layer: self.layer,
+            layer_image: self.layer_image.clone(),
             featured: self.featured,
             tuning: self.tuning,
             instance_id: self.instance_id.clone(),
+            channel_name: self.channel_name.clone(),
             macros: Some(self.macros.clone()),
             kind: self.kind,
             sections: self.active_sections,
@@ -844,8 +967,10 @@ impl ModulePane {
 
     /// Restore an edit while preserving simulation/capture state and inspector navigation.
     pub fn restore_edit(&mut self, state: &PaneState) {
+        self.channel_name.clone_from(&state.channel_name);
         self.response = state.response;
         self.layer = state.layer.map(crate::layers::Layer::bounded);
+        self.layer_image.clone_from(&state.layer_image);
         self.featured = state.featured;
         self.tuning = state.tuning.bounded();
         if self.audio_input != state.audio_input {
@@ -870,8 +995,10 @@ impl ModulePane {
     }
 
     pub fn restore(&mut self, state: &PaneState) {
+        self.channel_name.clone_from(&state.channel_name);
         self.response = state.response;
         self.layer = state.layer.map(crate::layers::Layer::bounded);
+        self.layer_image.clone_from(&state.layer_image);
         self.featured = state.featured;
         self.tuning = state.tuning.bounded();
         self.camera_runtime = std::array::from_fn(|_| Default::default());
@@ -909,21 +1036,62 @@ impl ModulePane {
 
     pub(crate) fn new_with_palette(kind: ModuleKind, palette: Palette) -> Self {
         let mut pane = Self::new(kind);
+        creative::apply(&mut pane);
         pane.set_initial_palette(palette);
         pane
     }
 
     pub(crate) fn start_look(&mut self, palette: Palette) {
+        // A replacement can return to a component whose settings were edited
+        // earlier in this pane. Give untouched kinds the new starting geometry
+        // while retaining settings the user already authored.
+        if self.kind != ModuleKind::External
+            && self.copy_settings() == Self::new(self.kind).copy_settings()
+        {
+            creative::apply(self);
+        }
         self.response = response::Mode::Punch;
-        self.tuning = Default::default();
+        self.tuning = response::Tuning::studio();
         self.set_initial_palette(palette);
     }
     pub(crate) fn set_initial_palette(&mut self, palette: Palette) {
         let palette = if palette == Palette::Theme {
-            self.kind.studio_palette()
+            creative::initial_palette(self.kind)
         } else {
             palette
         };
+        self.apply_palette(palette);
+    }
+    pub(crate) fn current_palette(&mut self) -> Option<Palette> {
+        Some(match self.kind {
+            ModuleKind::Waterfall => self.waterfall.current_palette(),
+            ModuleKind::Sphere => self.sphere.current_palette(),
+            ModuleKind::Cylinder => self.cylinder.current_palette(),
+            ModuleKind::Rings => self.rings.current_palette(),
+            ModuleKind::Resonance => self.resonance.current_palette(),
+            ModuleKind::Cathedral => self.cathedral.current_palette(),
+            ModuleKind::Asterion => self.asterion.current_palette(),
+            ModuleKind::Spectrum => self.spectrum.current_palette(),
+            ModuleKind::Waveform => self.waveform.current_palette(),
+            ModuleKind::Spectrogram => self.spectrogram.current_palette(),
+            ModuleKind::Stereometer => self.stereometer.current_palette(),
+            ModuleKind::Oscilloscope => self.oscilloscope.current_palette(),
+            ModuleKind::Veroni => self.veroni.current_palette(),
+            ModuleKind::Strata => self.strata.current_palette(),
+            ModuleKind::Flux => self.flux.current_palette(),
+            ModuleKind::Orbital => self.orbital.current_palette(),
+            ModuleKind::Cymatics => self.cymatics.current_palette(),
+            ModuleKind::ParticleWaves => self.particle_waves.current_palette(),
+            ModuleKind::SpectralBloom => self.spectral_bloom.current_palette(),
+            // Preset shader engines keep their authored colors.
+            ModuleKind::Milkdrop | ModuleKind::External | ModuleKind::Image | ModuleKind::Video => {
+                return None;
+            }
+            registered => self.registered.live(registered).current_palette(),
+        })
+    }
+
+    pub(crate) fn apply_palette(&mut self, palette: Palette) {
         match self.kind {
             ModuleKind::Waterfall => self.waterfall.set_palette(palette),
             ModuleKind::Sphere => self.sphere.set_palette(palette),
@@ -945,7 +1113,8 @@ impl ModulePane {
             ModuleKind::ParticleWaves => self.particle_waves.set_palette(palette),
             ModuleKind::SpectralBloom => self.spectral_bloom.set_palette(palette),
             // Preset shader engines keep their authored colors.
-            ModuleKind::Milkdrop | ModuleKind::External => {}
+            ModuleKind::Milkdrop | ModuleKind::External | ModuleKind::Image | ModuleKind::Video => {
+            }
             registered => self.registered.live(registered).set_palette(palette),
         }
     }
@@ -953,16 +1122,22 @@ impl ModulePane {
     pub fn new(kind: ModuleKind) -> Self {
         Self {
             background: Default::default(),
-            audio_input: Default::default(),
+            audio_input: if matches!(kind, ModuleKind::Image | ModuleKind::Video) {
+                crate::signals::audio::Connection::Off
+            } else {
+                Default::default()
+            },
             response: response::Mode::Punch,
             layer: None,
+            layer_image: None,
             featured: false,
-            tuning: Default::default(),
+            tuning: response::Tuning::studio(),
             dynamics: Default::default(),
             gamepad: Vec::new(),
             input_revision: None,
             silent_input: None,
             instance_id: new_instance_id(),
+            channel_name: String::new(),
             external: Default::default(),
             external_clock: Instant::now(),
             macros: crate::macros::State::default(),
@@ -1102,7 +1277,8 @@ impl ModulePane {
             registered => self.registered.reset_settings(registered),
         }
         self.response = response::Mode::Punch;
-        self.tuning = Default::default();
+        self.tuning = response::Tuning::studio();
+        creative::apply(self);
         self.set_initial_palette(Palette::Theme);
     }
 
@@ -1254,19 +1430,25 @@ impl ModulePane {
             ));
             return;
         }
-        let mut state = crate::macros::State::default();
-        for kind in ModuleKind::ALL {
-            for (index, slot) in macros.slots.iter().enumerate() {
-                if slot
-                    .target
-                    .as_ref()
-                    .is_some_and(|target| target.pane == self.instance_id && target.kind == kind)
-                {
-                    state.banks[kind as usize][index] = slot.clone();
+        let state = self
+            .scene_macros
+            .get_or_insert_with(crate::macros::State::default);
+        // Only the active visualizer's bank can be consumed by drawing. Reuse
+        // the allocated state and synchronize its twelve slots in one pass.
+        let bank = &mut state.banks[self.kind as usize];
+        for (destination, source) in bank.iter_mut().zip(&macros.slots) {
+            if source
+                .target
+                .as_ref()
+                .is_some_and(|target| target.pane == self.instance_id && target.kind == self.kind)
+            {
+                if destination != source {
+                    destination.clone_from(source);
                 }
+            } else if destination.parameter.is_some() || destination.target.is_some() {
+                *destination = crate::macros::Slot::default();
             }
         }
-        self.scene_macros = Some(state);
     }
     fn performance_state(&self) -> &crate::macros::State {
         self.scene_macros.as_ref().unwrap_or(&self.macros)
@@ -1654,7 +1836,8 @@ impl ModulePane {
         };
         let revision = (
             self.audio_input,
-            frame.capture_epoch,
+            feed.as_ref()
+                .map_or(frame.capture_epoch, |f| f.frame.capture_epoch),
             feed.as_ref().map_or(0, |f| f.revision),
         );
         if self.input_revision != Some(revision) {
@@ -1704,14 +1887,8 @@ impl ModulePane {
     }
 
     pub fn routed_frame(&mut self, main: &AnalysisFrame) -> AnalysisFrame {
-        use crate::signals::audio::Connection;
-        let feed = match self.audio_input {
-            Connection::Main => return main.clone(),
-            Connection::Input(id) => main.signals.as_ref().and_then(|s| s.audio.get(&id)),
-            Connection::Off => None,
-        };
-        let mut frame = if let Some(feed) = feed {
-            (*feed.frame).clone()
+        let mut frame = if let Some(feed) = self.audio_input.feed(main) {
+            feed.clone()
         } else {
             if self.silent_input.as_ref().is_none_or(|s| {
                 s.capture_epoch != main.capture_epoch
@@ -1763,6 +1940,15 @@ impl ModulePane {
         theme: &AppTheme,
         live: bool,
     ) {
+        let live = match self.audio_input {
+            crate::signals::audio::Connection::Input(id) => frame
+                .signals
+                .as_ref()
+                .and_then(|snapshot| snapshot.values.get(&id))
+                .map_or(live, |sample| sample.status == crate::signals::Status::Live),
+            crate::signals::audio::Connection::Off => false,
+            _ => live,
+        };
         if self.kind == ModuleKind::External {
             self.registered.suspend_except(None);
             if !crate::background::pane_painted(ui) {
@@ -1796,7 +1982,7 @@ impl ModulePane {
                     ui.painter_at(rect).text(
                         rect.center(),
                         egui::Align2::CENTER_CENTER,
-                        format!("Missing visualizer · {}", self.display_name()),
+                        format!("Missing visualizer · {}", self.visualizer_name()),
                         FontId::proportional(14.),
                         theme.foreground,
                     );
@@ -2028,6 +2214,7 @@ impl ModulePane {
                     theme,
                     now,
                     live,
+                    frozen,
                 },
                 &mut self.camera_runtime[self.kind as usize],
             ),
@@ -2063,6 +2250,8 @@ impl ModulePane {
                     | ModuleKind::Cymatics
                     | ModuleKind::ParticleWaves
                     | ModuleKind::SpectralBloom
+                    | ModuleKind::Image
+                    | ModuleKind::Video
             )
         {
             ui.painter().text(

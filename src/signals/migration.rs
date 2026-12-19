@@ -88,6 +88,7 @@ impl Bank {
                 color: bus.color,
                 solo: bus.solo,
                 enabled: bus.enabled,
+                hardware: bus.hardware.clone(),
                 ..Default::default()
             };
         }

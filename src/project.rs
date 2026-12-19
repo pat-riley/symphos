@@ -8,7 +8,7 @@ use crate::{
     workspace::{PresetContent, Session, Tile},
 };
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct SceneState {
     #[serde(
@@ -76,6 +76,7 @@ impl SceneState {
         let session = Session {
             background: self.background,
             render_fps: 60,
+            output: Default::default(),
             macros: self.macros.clone(),
             project_path: None,
             scenes: None,
@@ -112,6 +113,61 @@ pub struct Project {
     pub scenes: crate::scenes::Book,
 }
 impl Project {
+    /// A new document owns its directory. Existing file paths remain usable, so
+    /// Save can keep an older project at its original location.
+    pub fn normalize_save_path(path: &Path) -> PathBuf {
+        let filename = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("Untitled");
+        let name = filename
+            .strip_suffix(".symphos.json")
+            .or_else(|| filename.strip_suffix(".json"))
+            .or_else(|| filename.strip_suffix(".symphos"))
+            .filter(|name| !name.is_empty())
+            .unwrap_or(filename);
+        let name = if matches!(name, "." | "..") {
+            "Untitled"
+        } else {
+            name
+        };
+        let parent = path.parent().unwrap_or(Path::new("."));
+        let filename = format!("{name}.symphos.json");
+        if parent.file_name().and_then(|n| n.to_str()) == Some(name) {
+            parent.join(filename)
+        } else {
+            parent.join(name).join(filename)
+        }
+    }
+
+    pub fn resolve_open_path(path: &Path) -> Result<PathBuf, String> {
+        if !path.is_dir() {
+            return Ok(path.into());
+        }
+        if let Some(name) = path.file_name().and_then(|name| name.to_str()) {
+            let expected = path.join(format!("{name}.symphos.json"));
+            if expected.is_file() {
+                return Ok(expected);
+            }
+        }
+        // The folder may have been renamed after a project was packaged.
+        let mut documents = std::fs::read_dir(path)
+            .map_err(|e| e.to_string())?
+            .filter_map(Result::ok)
+            .filter(|entry| {
+                entry.file_type().is_ok_and(|t| t.is_file())
+                    && entry
+                        .file_name()
+                        .to_str()
+                        .is_some_and(|name| name.ends_with(".symphos.json"))
+            })
+            .map(|entry| entry.path());
+        match (documents.next(), documents.next()) {
+            (Some(document), None) => Ok(document),
+            (None, _) => Err("The folder does not contain a Symphos project.".into()),
+            _ => Err("Choose a project file inside this folder.".into()),
+        }
+    }
     pub fn capture(session: Session) -> Self {
         let mut scenes = session
             .scenes
@@ -155,6 +211,13 @@ impl Project {
         Ok(project)
     }
     pub fn save(&self, path: &Path) -> Result<(), String> {
+        self.save_with_assets(path, crate::media::files::save_project)
+    }
+    pub(super) fn save_with_assets(
+        &self,
+        path: &Path,
+        save_assets: impl FnOnce(&crate::scenes::Book, &Path) -> Result<(), String>,
+    ) -> Result<(), String> {
         if !self.validate() {
             return Err("Project contains invalid settings. No file was changed.".into());
         }
@@ -162,15 +225,25 @@ impl Project {
         if data.len() > crate::scenes::MAX_DOCUMENT_BYTES {
             return Err("Project exceeds the 64 MB document limit.".into());
         }
+        save_assets(&self.scenes, path)?;
         crate::workspace::atomic_write(path, &data).map_err(|e| e.to_string())
     }
     pub fn open(path: &Path) -> Result<Self, String> {
-        let size = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
+        Self::open_with_assets(path, crate::media::files::open_project)
+    }
+    pub(super) fn open_with_assets(
+        path: &Path,
+        open_assets: impl FnOnce(&mut crate::scenes::Book, &Path),
+    ) -> Result<Self, String> {
+        let path = Self::resolve_open_path(path)?;
+        let size = std::fs::metadata(&path).map_err(|e| e.to_string())?.len();
         if size > crate::scenes::MAX_DOCUMENT_BYTES as u64 {
             return Err("Project exceeds the 64 MB document limit.".into());
         }
-        let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-        Self::decode(&bytes)
+        let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
+        let mut project = Self::decode(&bytes)?;
+        open_assets(&mut project.scenes, &path);
+        Ok(project)
     }
 }
 #[derive(Default)]
@@ -776,6 +849,7 @@ mod tests {
         let mut session = Session {
             background: Default::default(),
             render_fps: 60,
+            output: Default::default(),
             macros: None,
             project_path: None,
             scenes: None,

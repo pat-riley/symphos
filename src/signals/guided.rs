@@ -9,21 +9,31 @@ pub enum Kind {
     Audio,
     Loudness,
     Bass,
+    SubBass,
+    Mid,
+    High,
     Band,
+    Attacks,
     Hits,
     Change,
     Balance,
     Beat,
+    BeatPhase,
 }
 impl Kind {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 13] = [
         Self::Loudness,
         Self::Bass,
+        Self::SubBass,
+        Self::Mid,
+        Self::High,
         Self::Band,
+        Self::Attacks,
         Self::Hits,
         Self::Change,
         Self::Balance,
         Self::Beat,
+        Self::BeatPhase,
         Self::Audio,
     ];
     pub fn label(self) -> &'static str {
@@ -31,11 +41,16 @@ impl Kind {
             Self::Audio => "Audio only",
             Self::Loudness => "Loudness",
             Self::Bass => "Bass Energy",
+            Self::SubBass => "Sub-bass Energy",
+            Self::Mid => "Mid Energy",
+            Self::High => "Treble Energy",
+            Self::Attacks => "Percussive Attacks",
             Self::Band => "Band Energy",
             Self::Hits => "Bass Hits",
             Self::Change => "Spectral Change",
             Self::Balance => "Stereo Balance",
             Self::Beat => "Beat",
+            Self::BeatPhase => "Beat Phase",
         }
     }
     pub fn description(self) -> &'static str {
@@ -49,6 +64,18 @@ impl Kind {
             Self::Bass => {
                 "Follows sustained low-frequency energy. A held bass note stays active instead of producing repeated hits."
             }
+            Self::SubBass => {
+                "Low rumble and deep bass (20–70 Hz). Useful for expanding whole objects on low-frequency music."
+            }
+            Self::Mid => {
+                "Voices, chords and melodic instruments (180 Hz–4 kHz). Use for broader musical motion."
+            }
+            Self::High => {
+                "Treble and cymbals (4–20 kHz). Use for sparkle, fine detail or fast ripples."
+            }
+            Self::Attacks => {
+                "Short-window energy rises across stereo audio. Great for percussion and accents without requiring strong bass."
+            }
             Self::Band => {
                 "Follows energy within a frequency range you choose. Useful for giving different parts of the music their own movement."
             }
@@ -61,6 +88,9 @@ impl Kind {
             Self::Balance => {
                 "Follows the stereo balance: left is negative, center is zero, and right is positive."
             }
+            Self::BeatPhase => {
+                "A rising 0–1 ramp over each confidently detected beat. Use for cyclic motion, wipes, or synchronizing patterns. Manual tempo is available."
+            }
             Self::Beat => {
                 "Estimates rhythmic hits or beat phase. Use manual tempo when the music has no clear pulse; confidence shows how stable the estimate is."
             }
@@ -69,16 +99,25 @@ impl Kind {
     pub fn effect(self) -> Option<Effect> {
         let detector = match self {
             Self::Audio => return None,
-            Self::Beat => {
+            Self::Beat | Self::BeatPhase => {
                 return Some(Effect::Beat {
                     sensitivity: 1.5,
                     manual: false,
                     bpm: 120.0,
-                    output: super::inserts::BeatOutput::Pulse,
+                    output: if self == Self::BeatPhase {
+                        super::inserts::BeatOutput::Phase
+                    } else {
+                        super::inserts::BeatOutput::Pulse
+                    },
+                    adaptive: true,
                 });
             }
             Self::Loudness => Detector::Level,
             Self::Bass => Detector::Bass,
+            Self::SubBass => Detector::SubBass,
+            Self::Mid => Detector::Mid,
+            Self::High => Detector::High,
+            Self::Attacks => Detector::Attacks,
             Self::Band => Detector::Band,
             Self::Hits => Detector::Hits,
             Self::Change => Detector::Change,
@@ -91,13 +130,21 @@ impl Kind {
             Effect::Detect(d) => Some(match d.detector {
                 Detector::Level => Self::Loudness,
                 Detector::Bass => Self::Bass,
+                Detector::SubBass => Self::SubBass,
+                Detector::Mid => Self::Mid,
+                Detector::High => Self::High,
+                Detector::Attacks => Self::Attacks,
                 Detector::Band => Self::Band,
                 Detector::Hits => Self::Hits,
                 Detector::Change => Self::Change,
                 Detector::Balance => Self::Balance,
                 Detector::Beat => Self::Beat,
             }),
-            Effect::Beat { .. } => Some(Self::Beat),
+            Effect::Beat { output, .. } => Some(if *output == super::inserts::BeatOutput::Phase {
+                Self::BeatPhase
+            } else {
+                Self::Beat
+            }),
             _ => None,
         }
     }
@@ -106,14 +153,27 @@ impl Kind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Feel {
     Snappy,
+    Punchy,
     Balanced,
+    Fluid,
     Swell,
+    Ambient,
 }
 impl Feel {
-    pub const ALL: [Self; 3] = [Self::Snappy, Self::Balanced, Self::Swell];
+    pub const ALL: [Self; 6] = [
+        Self::Snappy,
+        Self::Punchy,
+        Self::Balanced,
+        Self::Fluid,
+        Self::Swell,
+        Self::Ambient,
+    ];
     pub fn label(self) -> &'static str {
         match self {
             Self::Snappy => "Snappy",
+            Self::Punchy => "Punchy",
+            Self::Fluid => "Fluid",
+            Self::Ambient => "Ambient",
             Self::Balanced => "Balanced",
             Self::Swell => "Swell",
         }
@@ -121,6 +181,9 @@ impl Feel {
     fn times(self) -> [f32; 3] {
         match self {
             Self::Snappy => [2.0, 65.0, 90.0],
+            Self::Punchy => [2.0, 85.0, 110.0],
+            Self::Fluid => [55.0, 250.0, 450.0],
+            Self::Ambient => [280.0, 1000.0, 1600.0],
             Self::Balanced => [15.0, 180.0, 250.0],
             Self::Swell => [120.0, 500.0, 900.0],
         }

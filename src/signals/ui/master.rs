@@ -2,10 +2,10 @@
 use super::*;
 
 pub(super) fn layout(content: Rect) -> (Rect, Rect) {
-    let split = (content.right() - outputs::STRIP_WIDTH).max(content.left());
+    let split = (content.left() + outputs::STRIP_WIDTH).min(content.right());
     (
-        Rect::from_min_max(content.min, egui::pos2(split, content.bottom())),
         Rect::from_min_max(egui::pos2(split, content.top()), content.max),
+        Rect::from_min_max(content.min, egui::pos2(split, content.bottom())),
     )
 }
 
@@ -13,7 +13,7 @@ fn levels(ui: &mut egui::Ui, frame: &AnalysisFrame, color: egui::Color32) {
     for (index, name) in ["L", "R"].into_iter().enumerate() {
         ui.horizontal(|ui| {
             ui.add_sized(
-                [10.0, 18.0],
+                [10.0, ui.spacing().interact_size.y],
                 egui::Label::new(egui::RichText::new(name).size(10.0)),
             );
             let width = (ui.available_width() - 43.0).max(10.0);
@@ -43,12 +43,15 @@ fn levels(ui: &mut egui::Ui, frame: &AnalysisFrame, color: egui::Color32) {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn strip(
     ui: &mut egui::Ui,
     rect: Rect,
     frame: &AnalysisFrame,
     selected: bool,
     color: egui::Color32,
+    panes: &mut [crate::modules::ModulePane],
+    ids: &[usize],
 ) -> (bool, bool) {
     let mut strip = ui.new_child(
         egui::UiBuilder::new()
@@ -58,67 +61,86 @@ pub(super) fn strip(
     );
     strip.set_clip_rect(rect.intersect(ui.clip_rect()));
     let ui = &mut strip;
-    let text = ui.visuals().text_color();
-    ui.painter()
-        .rect_filled(rect, 0.0, workspace_ui::strip_background(ui, selected));
-    ui.painter().vline(
-        rect.left(),
-        rect.y_range(),
-        egui::Stroke::new(1.0, text.gamma_multiply(0.18)),
-    );
-    let response = ui.interact(rect, ui.id().with("select-master"), egui::Sense::click())
-        .help_text("Default audio input · always available. Change the capture source in Audio settings. Add a scene audio channel for inserts and modulation.");
+    workspace_ui::strip_surface(ui, rect, color, selected);
+    let ink = if color.r() as f32 * 0.2126 + color.g() as f32 * 0.7152 + color.b() as f32 * 0.0722
+        < 110.
+    {
+        egui::Color32::WHITE
+    } else {
+        egui::Color32::BLACK
+    };
     let header = Rect::from_min_size(rect.min, egui::vec2(rect.width(), 28.0));
+    let response = ui.interact(header, ui.id().with("select-master"), egui::Sense::click());
     workspace_ui::strip_title(
         ui,
         header.shrink2(egui::vec2(8.0, 0.0)),
         audio::default_source_label(ui.ctx()),
-        text,
+        ink,
+    );
+    let row = outputs::top_controls(rect);
+    let mut controls = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt("master-audio-source")
+            .max_rect(row)
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+    );
+    controls.set_clip_rect(row.intersect(ui.clip_rect()));
+    controls.style_mut().override_font_id = Some(egui::FontId::proportional(11.0));
+    controls.spacing_mut().interact_size.y = 22.0;
+    controls.spacing_mut().item_spacing.y = 4.0;
+    // Equal-sized source controls and graph cards to the regular strips.
+    let settings = controls
+        .add_sized([row.width(), 22.0], egui::Button::new("Audio settings…"))
+        .help_text("Choose the default system or device input.")
+        .clicked();
+    controls.add_sized(
+        [row.width(), 22.0],
+        egui::Label::new(egui::RichText::new("Always available").weak()).truncate(),
+    );
+    super::compact::destinations(&mut controls, panes, ids, audio::Connection::Main);
+    let graph = outputs::graph(rect, controls.min_rect().bottom());
+    outputs::audio(ui, graph, Some(frame), color, true);
+    let compact = rect.height() < 300.;
+    let footer = Rect::from_min_max(
+        egui::pos2(
+            rect.left(),
+            rect.bottom() - outputs::footer_height(rect.height()),
+        ),
+        rect.max,
     );
     ui.painter().hline(
-        rect.x_range(),
-        header.bottom(),
-        egui::Stroke::new(1.0, text.gamma_multiply(0.12)),
+        footer.x_range(),
+        footer.top(),
+        ui.visuals().widgets.noninteractive.bg_stroke,
     );
-    let inner = rect.shrink2(egui::vec2(8.0, 0.0));
-    let mut body = ui.new_child(
+    let mut meter_ui = ui.new_child(
         egui::UiBuilder::new()
-            .layout(egui::Layout::top_down(egui::Align::Min))
-            .max_rect(Rect::from_min_max(
-                inner.min + egui::vec2(0.0, 38.0),
-                inner.max - egui::vec2(0.0, 8.0),
-            )),
+            .id_salt("master-levels")
+            .max_rect(footer.shrink2(egui::vec2(8.0, if compact { 4.0 } else { 10.0 })))
+            .layout(egui::Layout::top_down(egui::Align::Min)),
     );
-    let settings = egui::ScrollArea::vertical()
-        .id_salt("master-audio-body")
-        .auto_shrink([false, false])
-        .show(&mut body, |body| {
-            body.label(egui::RichText::new("Always available").weak().size(10.0));
-            body.label(
-                egui::RichText::new(format!(
-                    "Stereo · {:.0} kHz",
-                    frame.sample_rate as f32 / 1000.0
-                ))
-                .weak()
-                .size(10.0),
+    meter_ui.set_clip_rect(footer.intersect(ui.clip_rect()));
+    meter_ui.spacing_mut().interact_size.y = if compact { 14.0 } else { 18.0 };
+    meter_ui.spacing_mut().item_spacing.y = if compact { 1.0 } else { 5.0 };
+    meter_ui.horizontal(|ui| {
+        ui.label(egui::RichText::new("Input level").size(11.0));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(format!("{:.0} kHz", frame.sample_rate as f32 / 1000.))
+                        .weak()
+                        .size(10.0),
+                )
+                .truncate(),
             );
-            body.add_space(8.0);
-            let plot_height = (body.available_height() - 100.0).clamp(64.0, 240.0);
-            let (plot, _) = body.allocate_exact_size(
-                egui::vec2(body.available_width(), plot_height),
-                egui::Sense::hover(),
-            );
-            outputs::audio(body, plot, Some(frame), color, true);
-            body.add_space(8.0);
-            levels(body, frame, color);
-            body.add_space(6.0);
-            body.add_sized(
-                [body.available_width(), 22.0],
-                egui::Button::new(egui::RichText::new("Audio settings…").size(11.0)),
-            )
-            .clicked()
-        })
-        .inner;
+        });
+    });
+    levels(&mut meter_ui, frame, color);
+    #[cfg(test)]
+    ui.data_mut(|d| {
+        d.insert_temp(egui::Id::new(("signal-audio-output", MASTER_ID)), graph);
+        d.insert_temp(egui::Id::new(("signal-output-footer", MASTER_ID)), footer);
+    });
     (response.clicked() || settings, settings)
 }
 
@@ -198,6 +220,7 @@ mod tests {
                     &AnalysisFrame::default(),
                     false,
                     &AppTheme::default(),
+                    true,
                 );
             },
         );
@@ -239,8 +262,8 @@ mod tests {
             let mut panel = Panel::default();
             let out = render(&ctx, &mut panel, width, vec![]);
             let title = text_rect(&out, "Studio capture");
-            assert!(title.left() > width - outputs::STRIP_WIDTH && title.right() <= width);
-            assert!(text_rect(&out, "Always available").left() > width - outputs::STRIP_WIDTH);
+            assert!(title.left() >= 0. && title.right() <= outputs::STRIP_WIDTH);
+            assert!(text_rect(&out, "Always available").left() < outputs::STRIP_WIDTH);
             click(&ctx, &mut panel, width, title.center());
             assert_eq!(panel.selected, Some(MASTER_ID));
             assert!(panel.inspect_requested);
@@ -264,7 +287,7 @@ mod tests {
                 &mut panel,
                 width,
                 vec![
-                    egui::Event::PointerMoved(egui::pos2(80.0, 180.0)),
+                    egui::Event::PointerMoved(egui::pos2(220.0, 180.0)),
                     egui::Event::MouseWheel {
                         unit: egui::MouseWheelUnit::Point,
                         delta: egui::vec2(-1200.0, 0.0),

@@ -502,6 +502,8 @@ impl SymphosApp {
                 row(ui, "Capture source", |ui| {
                     self.source_selector(ui);
                 });
+                #[cfg(target_os = "macos")]
+                ui.small("For simultaneous hardware inputs, create an audio source in Signals and select an interface and its channels. macOS may ask for microphone access when you select a hardware input.");
                 row(ui, "Capture status", |ui| {
                     ui.label(self.status.label());
                 });

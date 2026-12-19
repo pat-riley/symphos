@@ -115,6 +115,7 @@ impl SymphosApp {
                         self.apply_scene(state);
                         if let Some(scene) = self.scenes.current_mut() {
                             scene.note = pack.description.into();
+                            scene.preview = crate::scenes::packs::scene_preview(index);
                         }
                         self.scene_library.open = false;
                     }

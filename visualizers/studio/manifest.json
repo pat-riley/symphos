@@ -137,6 +137,22 @@
       "category": "shaders",
       "settings_version": 1,
       "entrypoint": "Milkdrop"
+    },
+    {
+      "id": "io.symphos.studio.image",
+      "name": "Image",
+      "summary": "Still image layer",
+      "category": "media",
+      "settings_version": 1,
+      "entrypoint": "Image"
+    },
+    {
+      "id": "io.symphos.studio.video",
+      "name": "Video",
+      "summary": "Video playback layer",
+      "category": "media",
+      "settings_version": 1,
+      "entrypoint": "Video"
     }
   ]
 }

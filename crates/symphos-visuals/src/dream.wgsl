@@ -1,5 +1,5 @@
 // Original fields: resonant arches, folded crystal growth, tidal membranes.
-struct Frame {clock:vec4f,shape:vec4f,motion:vec4f,audio:vec4f,view:vec4f,axis_x:vec4f,axis_y:vec4f,axis_z:vec4f,light:vec4f,color:vec4f,gradient:array<vec4f,8>,palette:vec4f,bands:array<vec4f,24>}
+struct Frame {clock:vec4f,shape:vec4f,motion:vec4f,audio:vec4f,view:vec4f,axis_x:vec4f,axis_y:vec4f,axis_z:vec4f,light:vec4f,color:vec4f,gradient:array<vec4f,8>,palette:vec4f,bands:array<vec4f,24>,history:array<array<vec4u,6>,24>,gradient_positions:array<vec4f,2>}
 @group(0) @binding(0) var<uniform> f:Frame;
 const PI:f32=3.14159265;
 const TAU:f32=6.2831853;
@@ -14,7 +14,8 @@ fn band(t:f32)->f32 {
 fn palette(t:f32)->vec4f {
  let n=u32(clamp(f.palette.x,2.0,8.0));let u=clamp(t*f.color.y+f.color.x,0.0,1.0);
  let x=select(u*f32(n-1u),fract(u)*f32(n),f.palette.y>0.5);let i=min(u32(x),n-1u);
- let c=mix(f.gradient[i],f.gradient[select(min(i+1u,n-1u),(i+1u)%n,f.palette.y>0.5)],fract(x));
+ var c=mix(f.gradient[i],f.gradient[select(min(i+1u,n-1u),(i+1u)%n,f.palette.y>0.5)],fract(x));
+ if f.palette.w>0.5 { c=positioned_gradient(f.gradient,f.gradient_positions,n,f.palette.y>0.5,u,1.0); }
  return vec4f(pow(max(c.rgb,vec3f(0)),vec3f(2.2)),c.a);
 }
 fn cathedral(p:vec3f)->vec2f {

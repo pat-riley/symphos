@@ -37,7 +37,7 @@ pub(crate) fn spectrum(
     ui.interact(rect,ui.id().with("audio-spectrum-help"),egui::Sense::hover()).help_text("Audio spectrum · low frequencies on the left, high frequencies on the right. Bar height shows the processed audio level. This channel carries waveform, spectrum and measurements into connected sketches; control signals show a time-history curve instead.");
 }
 
-pub(super) fn spectrum_bars(
+pub(crate) fn spectrum_bars(
     ui: &egui::Ui,
     rect: Rect,
     frame: Option<&AnalysisFrame>,
@@ -141,12 +141,7 @@ pub(super) fn strip(
     controls.spacing_mut().item_spacing.y = 3.0;
     controls.spacing_mut().interact_size.y = 21.0;
     controls.small("Source");
-    crate::dropdown::ComboBox::from_id_salt("audio-source")
-        .width(142.0)
-        .selected_text("System audio")
-        .show_ui(&mut controls, |ui| {
-            ui.label("System audio · selected in Settings");
-        });
+    audio::hardware_picker(&mut controls, &mut bus.hardware, None);
     controls.small("Audio signal");
     let bottom = rect.bottom() - 144.0;
     let graph = Rect::from_min_max(
@@ -169,17 +164,18 @@ pub(super) fn footer(
 ) {
     let bottom = rect.bottom()
         - if combined {
-            outputs::FOOTER_HEIGHT
+            outputs::footer_height(rect.height())
         } else {
             144.0
         };
+    let compact = combined && rect.height() < 300.;
     ui.painter().hline(
         rect.x_range(),
         bottom,
         ui.visuals().widgets.noninteractive.bg_stroke,
     );
     ui.painter().text(
-        egui::pos2(rect.left() + 8.0, bottom + 15.0),
+        egui::pos2(rect.left() + 8.0, bottom + if compact { 9. } else { 15. }),
         egui::Align2::LEFT_CENTER,
         "Input gain",
         egui::FontId::proportional(11.0),
@@ -187,10 +183,23 @@ pub(super) fn footer(
     );
     let knob = Rect::from_center_size(
         egui::pos2(
-            rect.left() + 40.0,
-            bottom + if combined { 60.0 } else { 58.0 },
+            rect.left() + if combined { 35.0 } else { 40.0 },
+            bottom
+                + if compact {
+                    42.
+                } else if combined {
+                    56.0
+                } else {
+                    58.0
+                },
         ),
-        egui::Vec2::splat(54.0),
+        egui::Vec2::splat(if compact {
+            38.
+        } else if combined {
+            50.0
+        } else {
+            54.0
+        }),
     );
     let response=ui.interact(knob,ui.id().with("audio-gain"),egui::Sense::click_and_drag()).on_hover_and_drag_cursor(egui::CursorIcon::ResizeVertical).help_text("Audio input gain · drag vertically · Shift: fine · double-click: 0 dB. Applies to this channel's waveform, spectrum and measurements.");
     if response.dragged() {
@@ -207,9 +216,13 @@ pub(super) fn footer(
         bus.gain_db = 0.0;
     }
     let t = (bus.gain_db + 48.0) / 84.0;
+    let scale = knob.width() / 54.0;
     let arc = |end: f32| {
         (0..=40)
-            .map(|i| knob.center() + egui::Vec2::angled(2.35 + 4.72 * end * i as f32 / 40.0) * 23.0)
+            .map(|i| {
+                knob.center()
+                    + egui::Vec2::angled(2.35 + 4.72 * end * i as f32 / 40.0) * (23.0 * scale)
+            })
             .collect()
     };
     ui.painter().add(egui::Shape::line(
@@ -219,21 +232,28 @@ pub(super) fn footer(
     ui.painter()
         .add(egui::Shape::line(arc(t), egui::Stroke::new(2.5, color)));
     ui.painter()
-        .circle_filled(knob.center(), 18.0, ui.visuals().extreme_bg_color);
+        .circle_filled(knob.center(), 18.0 * scale, ui.visuals().extreme_bg_color);
     let direction = egui::Vec2::angled(2.35 + 4.72 * t);
     ui.painter().line_segment(
         [
-            knob.center() + direction * 9.0,
-            knob.center() + direction * 16.0,
+            knob.center() + direction * (9.0 * scale),
+            knob.center() + direction * (16.0 * scale),
         ],
         egui::Stroke::new(1.5, ui.visuals().text_color()),
     );
     let value_rect = Rect::from_min_size(
         egui::pos2(
-            rect.left() + 12.0,
-            bottom + if combined { 92.0 } else { 88.0 },
+            rect.left() + if combined { 65.0 } else { 12.0 },
+            bottom
+                + if compact {
+                    16.
+                } else if combined {
+                    36.0
+                } else {
+                    88.0
+                },
         ),
-        egui::vec2(76.0, 22.0),
+        egui::vec2(76.0, if compact { 18. } else { 22.0 }),
     );
     let mut value = ui.new_child(egui::UiBuilder::new().max_rect(value_rect));
     value.set_clip_rect(value_rect.intersect(ui.clip_rect()));
@@ -252,10 +272,26 @@ pub(super) fn footer(
     });
     let meter = Rect::from_min_size(
         egui::pos2(
-            rect.left() + if combined { rect.width() - 36.0 } else { 113.0 },
-            bottom + 35.0,
+            rect.left() + if combined { rect.width() - 22.0 } else { 113.0 },
+            bottom
+                + if compact {
+                    17.
+                } else if combined {
+                    30.0
+                } else {
+                    35.0
+                },
         ),
-        egui::vec2(9.0, 65.0),
+        egui::vec2(
+            9.0,
+            if compact {
+                32.0
+            } else if combined {
+                48.0
+            } else {
+                65.0
+            },
+        ),
     );
     ui.painter()
         .rect_filled(meter, 2.0, ui.visuals().extreme_bg_color);
@@ -337,7 +373,7 @@ pub(crate) fn controls(ui: &mut egui::Ui, bus: &mut audio::InputBus) {
             bus.name = "Main audio".into();
         }
         property_row(ui, "Source", |ui| {
-            ui.label("System audio").help_text("Uses the main capture selected in Settings. This channel carries audio and its complete spectrum, rather than a single modulation curve.");
+            audio::hardware_picker(ui, &mut bus.hardware, None);
         });
         property_row(ui, "Channels", |ui| {
             crate::dropdown::ComboBox::from_id_salt("audio-channels")

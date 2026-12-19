@@ -8,7 +8,12 @@ use crate::{
 use egui::{self, Rect, Vec2};
 use serde::{Deserialize, Serialize};
 mod inspector;
+mod mapping;
 mod menu;
+pub(crate) use mapping::{
+    MappingOutcome, armed_slot, cancel_mapping_shortcut, map_clicked_parameter, mapped_slot,
+    mapping_banner, parameter_menu, process_mapping_request, publish_mapping,
+};
 pub mod scene;
 pub mod snapshots;
 pub const INSPECT_REQUEST: &str = "macro-inspect-request";
@@ -402,7 +407,7 @@ pub fn bar(
     state: &mut State,
     settings: &mut ModuleSettings,
 ) -> (bool, bool) {
-    bar_impl(ui, rect, theme, pane, kind, state, settings, None)
+    bar_impl(ui, rect, theme, pane, kind, state, settings, None, true)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -415,8 +420,10 @@ fn bar_impl(
     state: &mut State,
     settings: &mut ModuleSettings,
     mut scene: Option<&mut [scene::Component]>,
+    show_gaps: bool,
 ) -> (bool, bool) {
-    let rect = rect.shrink2(Vec2::new(0.0, 8.0));
+    let rect = rect.shrink2(Vec2::new(0.0, crate::workspace_ui::dock_inset(show_gaps)));
+    let radius = if show_gaps { 7.0 } else { 0.0 };
     let mut child = ui.new_child(
         egui::UiBuilder::new()
             .id_salt(("assignable-macros", pane, kind as usize))
@@ -425,7 +432,7 @@ fn bar_impl(
     child.set_clip_rect(rect.shrink(1.0).intersect(ui.clip_rect()));
     crate::workspace_ui::dock_style(&mut child);
     ui.painter()
-        .rect_filled(rect, 7.0, child.visuals().extreme_bg_color);
+        .rect_filled(rect, radius, child.visuals().extreme_bg_color);
     child.style_mut().override_font_id = Some(egui::FontId::proportional(11.0));
     child.spacing_mut().item_spacing = Vec2::new(0.0, 4.0);
     child.spacing_mut().interact_size.y = 24.0;
@@ -698,10 +705,12 @@ fn bar_impl(
                                         // Keep the actual parameter explicit beneath the knob/value.
                                         ui.vertical_centered(|ui| {
                                             ui.spacing_mut().item_spacing.y = 2.0;
-                                            ui.add_sized([width, 16.0], egui::Label::new(
-                                                egui::RichText::new(&p.label).size(12.0).strong()
-                                            ).truncate()).help_text(format!("{} · {}", owner, p.label));
-                                            if expansion > 0.15 && scene.is_some() {
+                                            if slot.name.is_some() || scene.is_none() {
+                                                ui.add_sized([width, 16.0], egui::Label::new(
+                                                    egui::RichText::new(&p.label).size(12.0).strong()
+                                                ).truncate()).help_text(format!("{} · {}", owner, p.label));
+                                            }
+                                            if scene.is_some() {
                                                 ui.add_sized([width, 14.0], egui::Label::new(
                                                     egui::RichText::new(&owner).size(10.0).color(theme.muted)
                                                 ).truncate()).help_text(&owner);
@@ -720,82 +729,28 @@ fn bar_impl(
                                             )
                                             .truncate(),
                                         );
-                                        let editor_key =
-                                            egui::Id::new("assignable-macro-source-popup");
-                                        let mut opened = ui
-                                            .data(|d| d.get_temp::<egui::Id>(editor_key))
-                                            == Some(badge.id);
-                                        if badge.clicked() {
-                                            opened = !opened;
-                                            if opened {
-                                                ui.data_mut(|d| {
-                                                    d.insert_temp(editor_key, badge.id)
-                                                });
-                                            }
-                                        }
-                                        let nested = egui::Popup::is_any_open(ui.ctx());
-                                        let popup = crate::dropdown::editor_popup(ui, egui::Popup::from_response(&badge)
-                                            .open_bool(&mut opened)
-                                            .close_behavior(egui::PopupCloseBehavior::IgnoreClicks)
-                                            .width(280.0), theme)
-                                            .show(|ui| {
-                                                crate::workspace_ui::inspector_controls_style(ui, theme);
-                                                ui.visuals_mut().panel_fill = theme.navigation;
-                                                ui.strong(&p.label);
-                                                if let Some(shared) = &shared {
-                                                    let mut panel = shared
-                                                        .lock()
-                                                        .unwrap_or_else(|e| e.into_inner());
-                                                    let mut signal = slot.signal;
-                                                    let selected = signal
-                                                        .and_then(|id| {
-                                                            panel
-                                                                .bank
-                                                                .channels
-                                                                .iter()
-                                                                .find(|d| d.id == id)
-                                                        })
-                                                        .map_or("Choose source", |d| {
-                                                            d.name.as_str()
-                                                        });
-                                                    ui.label("Source");
-                                                    crate::dropdown::ComboBox::from_id_salt("source")
-                                                        .width(260.0)
-                                                        .selected_text(selected)
-                                                        .show_ui(ui, |ui| {
-                                                            signals::ui::modulation_source_options(ui, &mut panel.bank, &mut signal);
-                                                        });
-                                                    if signal != slot.signal {
-                                                        slot.signal = signal;
-                                                        slot.enabled = true;
-                                                    }
-                                                    if ui
-                                                        .add_enabled(
-                                                            slot.signal.is_some(),
-                                                            egui::Button::new("Disconnect"),
-                                                        )
-                                                        .clicked()
-                                                    {
-                                                        slot.signal = None;
-                                                        ui.close();
-                                                    }
+                                        crate::dropdown::editor_popup(ui,egui::Popup::menu(&badge).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside),theme).show(|ui| {
+                                            crate::workspace_ui::inspector_controls_style(ui,theme);
+                                            ui.set_min_width(235.0);
+                                            ui.strong(&p.label);
+                                            if let Some(shared)=&shared {
+                                                let mut panel=shared.lock().unwrap_or_else(|e| e.into_inner());
+                                                let mut signal=slot.signal;
+                                                ui.weak("Modulation source");
+                                                signals::ui::modulation_source_options(ui,&mut panel.bank,&mut signal);
+                                                if signal!=slot.signal {
+                                                    slot.signal=signal;
+                                                    slot.enabled=true;
+                                                    ui.close();
                                                 }
-                                            });
-                                        if !badge.clicked()
-                                            && !nested
-                                            && !egui::Popup::is_any_open(ui.ctx())
-                                            && popup
-                                                .as_ref()
-                                                .is_some_and(|p| p.response.clicked_elsewhere())
-                                        {
-                                            opened = false;
-                                        }
-                                        if !opened
-                                            && ui.data(|d| d.get_temp::<egui::Id>(editor_key))
-                                                == Some(badge.id)
-                                        {
-                                            ui.data_mut(|d| d.remove::<egui::Id>(editor_key));
-                                        }
+                                            }
+                                            if let Some(target)=&slot.target {
+                                                crate::dropdown::menu_separator(ui);
+                                                crate::midi::mapping::menu(ui,target,&p);
+                                                #[cfg(target_os="macos")]
+                                                crate::controller::menu(ui,target,&p);
+                                            }
+                                        });
                                         ui.horizontal(|ui| {
                                             ui.spacing_mut().interact_size.y = 20.0 + expansion * 4.0;
                                             if slot.signal.is_some() {
@@ -822,17 +777,17 @@ fn bar_impl(
                                             }
                                         });
                                     } else {
-                                        let (area, _) = ui.allocate_exact_size(
-                                            Vec2::new(width, (row_height - 38.0).max(30.0)),
-                                            egui::Sense::hover(),
-                                        );
-                                        ui.painter().text(
-                                            area.center(),
-                                            egui::Align2::CENTER_CENTER,
-                                            "Drop parameter",
-                                            egui::FontId::proportional(10.0),
-                                            theme.muted,
-                                        );
+                                        if scene.is_some() && mapping::available(ui.ctx()) {
+                                            let armed = mapping::armed_slot(ui.ctx()) == Some(i);
+                                            ui.add_space(((row_height - 100.0) * 0.5).max(1.0));
+                                            if ui.add_sized([width, 26.0],egui::Button::new(if armed { "Mapping…" } else { "+ Map parameter" }).selected(armed).truncate())
+                                                .help_text("Click, then choose a numeric parameter in a component inspector. You can also drag a parameter label here.").clicked() {
+                                                mapping::arm(ui.ctx(),i);
+                                            }
+                                        } else {
+                                            let (area, _) = ui.allocate_exact_size(Vec2::new(width,(row_height-38.0).max(30.0)),egui::Sense::hover());
+                                            ui.painter().text(area.center(),egui::Align2::CENTER_CENTER,"Drop parameter",egui::FontId::proportional(10.0),theme.muted);
+                                        }
                                     }
                                 });
                         });
@@ -947,15 +902,17 @@ fn bar_impl(
     }
     menu_state.remember(&state.banks[bank_index(kind)]);
     ui.data_mut(|d| d.insert_temp(ui_key, menu_state));
-    crate::workspace_ui::rounded_content_corners(
-        &child,
-        rect.shrink(1.0),
-        6.0,
-        child.visuals().extreme_bg_color,
-    );
+    if show_gaps {
+        crate::workspace_ui::rounded_content_corners(
+            &child,
+            rect.shrink(1.0),
+            radius - 1.0,
+            child.visuals().extreme_bg_color,
+        );
+    }
     ui.painter().rect_stroke(
         rect,
-        7.0,
+        radius,
         egui::Stroke::new(1.0, child.visuals().text_color().gamma_multiply(0.22)),
         egui::StrokeKind::Inside,
     );
@@ -1624,7 +1581,6 @@ mod source_picker_tests {
         };
         let out = click(egui::pos2(30.0, 10.0));
         let out = click(position(&out, "Connect…"));
-        let out = click(position(&out, "Choose source"));
         assert_eq!(
             shared.lock().unwrap().bank,
             original,
@@ -1636,7 +1592,6 @@ mod source_picker_tests {
             "Band energy"
         };
         let out = click(position(&out, audio_label));
-        position(&out, "Disconnect");
         let source_name = if audio_only {
             "brightness-beat"
         } else {
@@ -1644,8 +1599,8 @@ mod source_picker_tests {
         };
         let out = click(position(&out, source_name));
         let out = click(position(&out, "LFO"));
-        position(&out, "Disconnect");
-        click(position(&out, "Disconnect"));
+        let out = click(position(&out, "LFO"));
+        click(position(&out, "No modulation"));
         assert_eq!(pane.macros.banks[0][0].signal, None);
         assert!(pane.macros.banks[0][0].parameter.is_some());
         assert_eq!(pane.macros.banks[0][0].depth, 0.35);

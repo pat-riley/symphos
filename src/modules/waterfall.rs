@@ -301,6 +301,23 @@ impl WaterfallSettings {
 }
 
 impl Waterfall {
+    pub(super) fn studio_look(&mut self) {
+        self.height = 1.0;
+        self.detail = 144;
+        self.smooth_surface = true;
+        self.zoom = 1.48;
+        self.yaw = -0.48;
+        self.elevation = 0.54;
+        self.guides = false;
+        self.axes = false;
+        self.floor_grid = false;
+        self.surface_walls = false;
+        self.history.data.settings.frequency_smoothing = 1;
+        self.history.data.settings.floor = -78.0;
+        self.history.data.settings.ceiling = -6.0;
+        self.mesh_cache = None;
+    }
+
     pub(super) fn imported_image(&self) -> Option<&texture::Asset> {
         self.image.as_ref()
     }

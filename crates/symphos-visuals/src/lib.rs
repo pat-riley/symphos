@@ -64,6 +64,7 @@ pub struct Frame {
     pub particle_stops: [[f32; 4]; 8], // shared sRGB stops with opacity
     pub particle_physics: [f32; 4], // center-gravity mode, spring, damping, reserved
     pub field_contact: [f32; 4], // behavior: 0 legacy/soft, 1 solid/slide, 2 hard/bounce; restitution, expansion boost
+    pub particle_positions: [[f32; 4]; 2],
 }
 
 /// Bound VRAM/fill-rate at Retina resolutions. Rendering quality is per component.
@@ -92,23 +93,41 @@ mod tests {
     #[test]
     fn shaders_validate_without_a_gpu() {
         for code in [
-            include_str!("cymatics.wgsl"),
-            include_str!("dream.wgsl"),
+            concat!(
+                include_str!("gradient.wgsl"),
+                "\n",
+                include_str!("cymatics.wgsl")
+            ),
+            dream::BUNDLED_SHADER,
             dream::STUDIO_SHADER,
-            include_str!("particle_waves.wgsl"),
+            concat!(
+                include_str!("gradient.wgsl"),
+                "\n",
+                include_str!("particle_waves.wgsl")
+            ),
             include_str!("spectral_bloom_feedback.wgsl"),
             include_str!("particle_waves_blit.wgsl"),
             include_str!("cymatics_blit.wgsl"),
             concat!(
                 include_str!("orbital.wgsl"),
                 "\n",
-                include_str!("optics.wgsl")
+                include_str!("optics.wgsl"),
+                "\n",
+                include_str!("gradient.wgsl")
             ),
-            concat!(include_str!("post.wgsl"), "\n", include_str!("optics.wgsl")),
+            concat!(
+                include_str!("post.wgsl"),
+                "\n",
+                include_str!("optics.wgsl"),
+                "\n",
+                include_str!("gradient.wgsl")
+            ),
             concat!(
                 include_str!("paths.wgsl"),
                 "\n",
-                include_str!("optics.wgsl")
+                include_str!("optics.wgsl"),
+                "\n",
+                include_str!("gradient.wgsl")
             ),
         ] {
             let module = naga::front::wgsl::parse_str(code).unwrap();
@@ -189,6 +208,7 @@ mod tests {
                 field_contact: [0.0; 4],
                 particle_palette: [0.0; 4],
                 particle_stops: [[0.0; 4]; 8],
+                particle_positions: [[0.0; 4]; 2],
                 orb_cluster: [0.0; 4],
                 orb_poses: [[0.0; 4]; 5],
                 orb_previous: [[0.0; 4]; 5],
@@ -544,14 +564,17 @@ mod tests {
                                 sums
                             })
                     };
-                    for (count, t, index, cyclic) in [
-                        (2, 1.0, 1, false),
-                        (3, 0.5, 1, false),
-                        (5, 0.5, 2, false),
-                        (8, 6.0 / 7.0, 6, false),
-                        (3, 1.0, 0, true),
+                    for (count, t, index, cyclic, positioned) in [
+                        (2, 1.0, 1, false, false),
+                        (3, 0.5, 1, false, false),
+                        (5, 0.5, 2, false, false),
+                        (8, 6.0 / 7.0, 6, false, false),
+                        (3, 1.0, 0, true, false),
+                        (3, 0.2, 1, false, true),
                     ] {
-                        shared.particle_palette = [count as f32, f32::from(cyclic), 0.0, 0.0];
+                        shared.particle_palette =
+                            [count as f32, f32::from(cyclic), 0.0, f32::from(positioned)];
+                        shared.particle_positions = [[0.0, 0.2, 1.0, 1.0], [1.0; 4]];
                         shared.particle_stops = [[0.0, 0.0, 1.0, 1.0]; 8];
                         shared.particle_stops[index] = [1.0, 0.0, 0.0, 1.0];
                         shared.look[3] = t;

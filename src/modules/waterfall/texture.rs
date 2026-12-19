@@ -128,8 +128,18 @@ impl Asset {
     pub(crate) fn name(&self) -> &str {
         &self.0.name
     }
+    pub(crate) fn encoded_png(&self) -> &str {
+        &self.0.png
+    }
     pub(crate) fn size(&self) -> [usize; 2] {
         self.0.pixels.size
+    }
+    pub(crate) fn upload(&self, ctx: &egui::Context) -> egui::TextureHandle {
+        ctx.load_texture(
+            "layer image",
+            self.0.pixels.clone(),
+            egui::TextureOptions::LINEAR,
+        )
     }
     pub(crate) fn thumbnail(&self) -> egui::ColorImage {
         let [width, height] = self.size();

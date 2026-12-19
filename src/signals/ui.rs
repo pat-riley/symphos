@@ -26,10 +26,8 @@ mod processor;
 pub(crate) const MASTER_ID: u64 = 0;
 
 pub type Shared = Arc<Mutex<Panel>>;
-pub const MIN_DOCK_HEIGHT: f32 = 180.0;
 pub const CONTEXT_KEY: &str = "shared-musical-signals";
 pub struct Panel {
-    advanced: bool,
     pub bank: Bank,
     pub snapshot: Arc<Snapshot>,
     pub midi_snapshot: Arc<crate::midi::Snapshot>,
@@ -44,6 +42,7 @@ pub struct Panel {
     pub audio_consumers: BTreeMap<u64, Vec<String>>,
     span: Option<f32>,
     deleted: Option<(Definition, usize)>,
+    deleted_bus: Option<audio::InputBus>,
     deleted_audio: Option<(audio::InputBus, usize)>,
     history: BTreeMap<u64, history::History>,
     raw_history: BTreeMap<u64, history::History>,
@@ -52,6 +51,7 @@ pub struct Panel {
     midi_history: BTreeMap<u64, midi_preview::History>,
     last_history_time: f64,
     clipboard: Option<(Definition, bool)>,
+    clipboard_bus: Option<audio::InputBus>,
     rename: Option<(u64, String, bool)>,
     learning: Option<RangeLearning>,
     learning_notice: Option<(u64, String)>,
@@ -116,7 +116,6 @@ impl RangeLearning {
 impl Default for Panel {
     fn default() -> Self {
         Self {
-            advanced: false,
             bank: Bank::default(),
             snapshot: Arc::new(Snapshot::default()),
             midi_snapshot: Arc::new(crate::midi::Snapshot::default()),
@@ -131,6 +130,7 @@ impl Default for Panel {
             audio_consumers: BTreeMap::new(),
             span: None,
             deleted: None,
+            deleted_bus: None,
             deleted_audio: None,
             history: Default::default(),
             raw_history: Default::default(),
@@ -139,6 +139,7 @@ impl Default for Panel {
             midi_history: Default::default(),
             last_history_time: 0.0,
             clipboard: None,
+            clipboard_bus: None,
             rename: None,
             learning: None,
             learning_notice: None,
@@ -192,6 +193,7 @@ impl Panel {
         self.reveal_selected = false;
         self.master_settings_requested = false;
         self.clipboard = None;
+        self.clipboard_bus = None;
         self.snapshot = Arc::new(Snapshot::default());
         self.last_history_time = 0.0;
         self.rename = None;
@@ -199,6 +201,7 @@ impl Panel {
         self.learning_notice = None;
         self.midi_learning = None;
         self.deleted = None;
+        self.deleted_bus = None;
         self.deleted_audio = None;
         self.history.clear();
         self.raw_history.clear();
@@ -211,6 +214,7 @@ impl Panel {
                 || (*cut && self.bank.channels.iter().any(|v| v.id == d.id))
         })
     }
+    #[cfg(test)]
     pub fn show(
         &mut self,
         ui: &mut egui::Ui,
@@ -218,6 +222,7 @@ impl Panel {
         frame: &AnalysisFrame,
         inspector_open: bool,
         theme: &AppTheme,
+        show_gaps: bool,
     ) {
         self.close_inspector = false;
         let mut page = ui.new_child(
@@ -229,7 +234,16 @@ impl Panel {
         workspace_ui::sidebar_style(&mut page, theme);
         let ui = &mut page;
         self.refresh_previews();
-        self.show_mixer(ui, rect, frame, inspector_open, theme);
+        self.show_mixer(
+            ui,
+            rect,
+            frame,
+            inspector_open,
+            theme,
+            show_gaps,
+            &mut [],
+            &[],
+        );
     }
     fn refresh_previews(&mut self) {
         self.bank.sync_slots();
@@ -249,6 +263,7 @@ impl Panel {
                 .update(&definition.midi, &self.midi_snapshot, self.snapshot.time);
         }
     }
+    #[allow(clippy::too_many_arguments)]
     fn show_mixer(
         &mut self,
         ui: &mut egui::Ui,
@@ -256,6 +271,9 @@ impl Panel {
         frame: &AnalysisFrame,
         inspector_open: bool,
         theme: &AppTheme,
+        show_gaps: bool,
+        panes: &mut [crate::modules::ModulePane],
+        ids: &[usize],
     ) {
         let width = if inspector_open {
             self.inspector_width
@@ -275,10 +293,11 @@ impl Panel {
             );
         }
         // Keep the dock edges aligned with the visual panes above it.
-        let mixer = mixer.shrink2(egui::vec2(0.0, 8.0));
-        ui.painter().rect_filled(mixer, 7.0, theme.navigation);
+        let mixer = mixer.shrink2(egui::vec2(0.0, workspace_ui::dock_inset(show_gaps)));
+        let radius = if show_gaps { 7.0 } else { 0.0 };
+        ui.painter().rect_filled(mixer, radius, theme.navigation);
         let content = mixer.shrink(1.0);
-        let (tracks, master) = master::layout(content);
+        let (tracks, master_rect) = master::layout(content);
         let mut board = ui.new_child(
             egui::UiBuilder::new()
                 .id_salt("signals-mixer")
@@ -288,10 +307,16 @@ impl Panel {
         board.set_clip_rect(tracks.intersect(ui.clip_rect()));
         let mut action = None;
         board.spacing_mut().item_spacing.x = 0.0;
-        let slots = self.bank.slots.clone();
+        board
+            .painter()
+            .rect_filled(tracks, 0.0, board.visuals().extreme_bg_color);
+        let slots: Vec<_> = self.bank.slots.iter().copied().enumerate().collect();
+        let empty_boundary = self.bank.slots.len();
         let reveal_selected = std::mem::take(&mut self.reveal_selected);
         let mut scroll = egui::ScrollArea::both().id_salt("signal-strips");
-        if reveal_selected && let Some(index) = slots.iter().position(|id| *id == self.selected) {
+        if reveal_selected
+            && let Some(index) = slots.iter().position(|(_, id)| *id == self.selected)
+        {
             scroll = scroll.horizontal_scroll_offset(workspace_ui::scroll_offset_for_strip(
                 &board,
                 "signal-strips",
@@ -300,15 +325,25 @@ impl Panel {
             ));
         }
         let mixer_output = scroll.auto_shrink([false, false]).show(&mut board, |ui| {
-            let height = ui.available_height().max(if slots.is_empty() {
+            let minimum = if slots.iter().any(|(_, id)| {
+                id.is_some_and(|id| {
+                    self.bank
+                        .channels
+                        .iter()
+                        .any(|d| d.id == id && d.inserts.is_none())
+                })
+            }) {
+                282.0 // Old standalone channels retain their full controls.
+            } else if slots.is_empty() {
                 0.0
             } else {
                 outputs::MIN_STRIP_HEIGHT
-            });
+            };
+            let height = ui.available_height().max(minimum);
             let viewport_right = ui.max_rect().right();
             let mut insertion_line = None;
             ui.horizontal_top(|ui| {
-                for (slot, id) in slots.iter().copied().enumerate() {
+                for (slot, id) in slots.iter().copied() {
                     ui.push_id(("channel-slot", slot), |ui| {
                         let mut over_inserts = false;
                         let (strip, _) = ui.allocate_exact_size(
@@ -332,9 +367,9 @@ impl Panel {
                                 bus,
                                 &self.snapshot,
                                 self.selected == Some(id),
-                                self.selected_insert,
                                 self.history.get(&id),
-                                (&self.midi_snapshot, self.midi_history.get(&id)),
+                                panes,
+                                ids,
                             );
                             over_inserts = output.over_inserts;
                             if let Some(a) = output.action {
@@ -394,7 +429,6 @@ impl Panel {
                             if !over_inserts {
                                 self.selected_insert = None;
                             }
-                            self.inspect_requested = true;
                         }
                         let menu_response =
                             ui.interact(strip, ui.id().with("channel-menu"), egui::Sense::hover());
@@ -404,7 +438,6 @@ impl Panel {
                         if open_menu && let Some(id) = id {
                             self.selected = Some(id);
                             self.selected_insert = None;
-                            self.inspect_requested = true;
                         }
                         let definition =
                             id.and_then(|id| self.bank.channels.iter().find(|d| d.id == id));
@@ -434,6 +467,7 @@ impl Panel {
                                 self.can_paste(),
                                 self.bank.channels.len() < MAX_SIGNALS,
                                 self.deleted.is_some() || self.deleted_audio.is_some(),
+                                true,
                             ) {
                                 action = Some(menu_action);
                             }
@@ -459,11 +493,13 @@ impl Panel {
                 let free_width = (viewport_right - ui.next_widget_position().x - 1.0).max(0.0);
                 let (space, response) =
                     ui.allocate_exact_size(egui::vec2(free_width, height), egui::Sense::hover());
+                #[cfg(test)]
+                ui.data_mut(|d| d.insert_temp(egui::Id::new("test-new-signal-space"), space));
                 if slots.is_empty() {
                     ui.painter().text(
                         space.center(),
                         egui::Align2::CENTER_CENTER,
-                        "Right-click to add a channel",
+                        "Right-click to add a signal",
                         egui::FontId::proportional(13.0),
                         ui.visuals().weak_text_color(),
                     );
@@ -476,16 +512,17 @@ impl Panel {
                         if let Some(menu_action) = channel_menu(
                             ui,
                             None,
-                            slots.len(),
+                            empty_boundary,
                             self.can_paste(),
                             self.bank.channels.len() < MAX_SIGNALS,
                             self.deleted.is_some() || self.deleted_audio.is_some(),
+                            true,
                         ) {
                             action = Some(menu_action);
                         }
                     });
                 if ui.rect_contains_pointer(space) {
-                    insertion_line = Some((slots.len(), space.left_top(), space.left_bottom()));
+                    insertion_line = Some((empty_boundary, space.left_top(), space.left_bottom()));
                 }
             });
             // Resolve after every header has registered its payload, so moving
@@ -509,21 +546,47 @@ impl Panel {
         );
         let (selected, settings) = master::strip(
             ui,
-            master,
+            master_rect,
             frame,
             self.selected == Some(MASTER_ID),
             theme.accent,
+            panes,
+            ids,
         );
         if selected {
             self.act(StripAction::Select(MASTER_ID));
         }
         self.master_settings_requested |= settings;
+        let master_menu = ui.interact(
+            master_rect,
+            ui.id().with("master-signal-menu"),
+            egui::Sense::hover(),
+        );
+        let open_menu =
+            ui.rect_contains_pointer(master_rect) && ui.input(|i| i.pointer.secondary_clicked());
+        crate::dropdown::context_popup(ui, egui::Popup::context_menu(&master_menu))
+            .open_memory(open_menu.then_some(egui::SetOpenCommand::Bool(true)))
+            .show(|ui| {
+                if let Some(new_action) = channel_menu(
+                    ui,
+                    None,
+                    0,
+                    self.can_paste(),
+                    self.bank.channels.len() < MAX_SIGNALS,
+                    self.deleted.is_some() || self.deleted_audio.is_some(),
+                    true,
+                ) {
+                    action = Some(new_action);
+                }
+            });
         // egui's scissor is rectangular. Mask the track and scrollbar corners after
         // drawing, then paint the shared border above them for a continuous edge.
-        workspace_ui::rounded_content_corners(ui, content, 6.0, theme.navigation);
+        if show_gaps {
+            workspace_ui::rounded_content_corners(ui, content, radius - 1.0, theme.navigation);
+        }
         ui.painter().rect_stroke(
             mixer,
-            7.0,
+            radius,
             egui::Stroke::new(1.0, ui.visuals().text_color().gamma_multiply(0.22)),
             egui::StrokeKind::Inside,
         );
@@ -660,15 +723,10 @@ impl Panel {
         });
     }
 
-    /// Follow mixer order, including the fixed input at the right-hand end.
+    /// Follow mixer order, including the fixed input at the left-hand end.
     pub(crate) fn select_relative(&mut self, forward: bool) {
-        let order: Vec<_> = self
-            .bank
-            .slots
-            .iter()
-            .flatten()
-            .copied()
-            .chain(std::iter::once(MASTER_ID))
+        let order: Vec<_> = std::iter::once(MASTER_ID)
+            .chain(self.bank.slots.iter().flatten().copied())
             .collect();
         let Some(index) = self
             .selected
@@ -770,12 +828,15 @@ impl Panel {
                     self.rename = None;
                 }
                 if self.bank.channels.iter().any(|d| d.id == id) {
+                    self.deleted_bus = self.bank.audio_inputs.iter().find(|b| b.id == id).cloned();
                     self.deleted = self.bank.remove_channel(id);
                     self.deleted_audio = None;
                 } else if self.bank.audio_inputs.iter().any(|b| b.id == id) {
+                    self.deleted_bus = None;
                     self.deleted_audio = self.bank.remove_audio_input(id);
                     self.deleted = None;
                 } else {
+                    self.deleted_bus = None;
                     self.deleted = self.bank.remove_channel(id);
                     self.deleted_audio = None;
                 }
@@ -790,6 +851,8 @@ impl Panel {
                     copy.color = Some(d.color_rgb());
                     let cut = matches!(action, StripAction::Cut(_));
                     self.clipboard = Some((copy, cut));
+                    self.clipboard_bus =
+                        self.bank.audio_inputs.iter().find(|b| b.id == id).cloned();
                     if cut {
                         self.act(StripAction::Delete(id));
                     }
@@ -820,11 +883,18 @@ impl Panel {
                             let Some(id) = self.bank.allocate() else {
                                 return;
                             };
+                            if d.audio_input == audio::Connection::Input(d.id) {
+                                d.audio_input = audio::Connection::Input(id);
+                            }
                             d.id = id;
                             d.name =
                                 format!("{} copy", d.name.chars().take(70).collect::<String>());
                         }
                         self.bank.channels.push(d.clone());
+                        if let Some(mut bus) = self.clipboard_bus.clone() {
+                            bus.id = d.id;
+                            self.bank.audio_inputs.push(bus);
+                        }
                         self.bank.sync_slots();
                         self.bank
                             .insert_channel(d.id, boundary.min(self.bank.slots.len()));
@@ -833,6 +903,7 @@ impl Panel {
                     if cut {
                         if self.deleted.as_ref().is_some_and(|(v, _)| v.id == d.id) {
                             self.deleted = None;
+                            self.deleted_bus = None;
                         }
                         self.clipboard = Some((d, false));
                     }
@@ -879,15 +950,27 @@ impl Panel {
                     self.selected = Some(id);
                     self.selected_insert = None;
                     self.inspect_requested = true;
+                    self.reveal_selected = true;
                 }
             }
             StripAction::AddAudioAt(boundary) => {
                 if let Some(id) = self.bank.add_source(Input::System) {
+                    let mut number = 1;
+                    while self
+                        .bank
+                        .channels
+                        .iter()
+                        .any(|d| d.name == format!("Audio {number}"))
+                    {
+                        number += 1;
+                    }
+                    self.bank.channels.last_mut().unwrap().name = format!("Audio {number}");
                     self.bank.sync_slots();
                     self.bank
                         .insert_channel(id, boundary.min(self.bank.slots.len()));
                     self.selected = Some(id);
-                    self.inspect_requested = true;
+                    self.selected_insert = None;
+                    self.reveal_selected = true;
                 }
             }
             StripAction::AddAt(method, boundary) => {
@@ -905,6 +988,8 @@ impl Panel {
                     self.bank
                         .insert_channel(id, boundary.min(self.bank.slots.len()));
                     self.selected = Some(id);
+                    self.selected_insert = None;
+                    self.reveal_selected = true;
                 }
             }
             StripAction::Undo => {
@@ -925,6 +1010,9 @@ impl Panel {
                         self.selected = Some(d.id);
                         let id = d.id;
                         self.bank.channels.push(d);
+                        if let Some(bus) = self.deleted_bus.take() {
+                            self.bank.audio_inputs.push(bus);
+                        }
                         self.bank.sync_slots();
                         self.bank
                             .insert_channel(id, slot.min(self.bank.slots.len()));
@@ -1508,6 +1596,7 @@ fn channel_menu(
     can_paste: bool,
     can_create: bool,
     can_undo: bool,
+    show_add: bool,
 ) -> Option<StripAction> {
     ui.set_min_width(190.0);
     let mut action = None;
@@ -1551,14 +1640,22 @@ fn channel_menu(
         action = Some(StripAction::Paste(slot));
         ui.close();
     }
-    ui.add_enabled_ui(can_create, |ui| {
-        ui.menu_button(
-            if d.is_some() {
-                "Insert new channel"
-            } else {
-                "Add channel"
-            },
-            |ui| {
+    if show_add {
+        let boundary = slot + usize::from(d.is_some());
+        ui.add_enabled_ui(can_create, |ui| {
+            if ui.button("New audio source").clicked() {
+                action = Some(StripAction::AddAudioAt(boundary));
+                ui.close();
+            }
+            if ui.button("New LFO").clicked() {
+                action = Some(StripAction::AddAt(Method::Lfo, boundary));
+                ui.close();
+            }
+            if ui.button("New MIDI source").clicked() {
+                action = Some(StripAction::AddAt(Method::Midi, boundary));
+                ui.close();
+            }
+            ui.menu_button("New audio response", |ui| {
                 for kind in crate::signals::guided::Kind::ALL
                     .into_iter()
                     .filter(|k| *k != crate::signals::guided::Kind::Audio)
@@ -1568,34 +1665,13 @@ fn channel_menu(
                         .help_text(kind.description())
                         .clicked()
                     {
-                        action = Some(StripAction::AddGuided(
-                            kind,
-                            slot + usize::from(d.is_some()),
-                        ));
+                        action = Some(StripAction::AddGuided(kind, boundary));
                         ui.close();
                     }
                 }
-                crate::dropdown::menu_separator(ui);
-                if ui.button("Audio only").clicked() {
-                    action = Some(StripAction::AddAudioAt(slot + usize::from(d.is_some())));
-                    ui.close();
-                }
-                for method in [Method::Lfo, Method::Midi] {
-                    if ui
-                        .button(if method == Method::Midi {
-                            "MIDI"
-                        } else {
-                            "LFO"
-                        })
-                        .clicked()
-                    {
-                        action = Some(StripAction::AddAt(method, slot + usize::from(d.is_some())));
-                        ui.close();
-                    }
-                }
-            },
-        );
-    });
+            });
+        });
+    }
     if can_undo && ui.button("Undo delete / cut").clicked() {
         action = Some(StripAction::Undo);
         ui.close();
@@ -1621,6 +1697,10 @@ pub(crate) fn color_palette(ui: &mut egui::Ui, selected: egui::Color32) -> Optio
                     let color = egui::Color32::from_rgb(r, g, b);
                     let (hit, response) =
                         ui.allocate_exact_size(egui::vec2(22.0, 22.0), egui::Sense::click());
+                    #[cfg(test)]
+                    ui.data_mut(|data| {
+                        data.insert_temp(egui::Id::new(("channel-swatch", [r, g, b])), hit)
+                    });
                     let rect = hit.shrink(3.0);
                     ui.painter().rect_filled(rect, 1.0, color);
                     if color == selected || response.hovered() {
@@ -1856,14 +1936,20 @@ fn channel_footer_impl(
     dark: egui::Color32,
     split: bool,
 ) {
-    let bottom = rect.bottom() - if split { outputs::FOOTER_HEIGHT } else { 144.0 };
+    let footer_height = if split {
+        outputs::footer_height(rect.height())
+    } else {
+        144.0
+    };
+    let compact = split && footer_height < outputs::FOOTER_HEIGHT;
+    let bottom = rect.bottom() - footer_height;
     ui.painter().hline(
         rect.x_range(),
         bottom,
         ui.visuals().widgets.noninteractive.bg_stroke,
     );
     ui.painter().text(
-        egui::pos2(rect.left() + 8.0, bottom + 15.0),
+        egui::pos2(rect.left() + 8.0, bottom + if compact { 9.0 } else { 15.0 }),
         egui::Align2::LEFT_CENTER,
         if split {
             "Modulation amount"
@@ -1874,13 +1960,39 @@ fn channel_footer_impl(
         ui.visuals().text_color(),
     );
     let knob = Rect::from_center_size(
-        egui::pos2(rect.left() + 40.0, bottom + if split { 60.0 } else { 58.0 }),
-        egui::Vec2::splat(54.0),
+        egui::pos2(
+            rect.left() + if split { 35.0 } else { 40.0 },
+            bottom
+                + if compact {
+                    42.0
+                } else if split {
+                    56.0
+                } else {
+                    58.0
+                },
+        ),
+        egui::Vec2::splat(if compact {
+            38.0
+        } else if split {
+            50.0
+        } else {
+            54.0
+        }),
     );
     influence_knob(ui, knob, &mut d.influence, color);
     let value_rect = Rect::from_min_size(
-        egui::pos2(rect.left() + 12.0, bottom + if split { 92.0 } else { 88.0 }),
-        egui::vec2(76.0, 22.0),
+        egui::pos2(
+            rect.left() + if split { 65.0 } else { 12.0 },
+            bottom
+                + if compact {
+                    16.0
+                } else if split {
+                    36.0
+                } else {
+                    88.0
+                },
+        ),
+        egui::vec2(76.0, if compact { 18.0 } else { 22.0 }),
     );
     let mut value_ui = ui.new_child(
         egui::UiBuilder::new()
@@ -1905,7 +2017,13 @@ fn channel_footer_impl(
     {
         d.influence = percent / 100.0;
     }
-    let meter_height = 65.0;
+    let meter_height = if compact {
+        32.0
+    } else if split {
+        48.0
+    } else {
+        65.0
+    };
     let meters: &[(usize, f32, &str)] = if split {
         &[(0, sample.value.abs(), "Mod")]
     } else {
@@ -1916,11 +2034,18 @@ fn channel_footer_impl(
             egui::pos2(
                 rect.left()
                     + if split {
-                        rect.width() - 36.0
+                        rect.width() - 22.0
                     } else {
                         98.0 + i as f32 * 23.0
                     },
-                bottom + 35.0,
+                bottom
+                    + if compact {
+                        17.0
+                    } else if split {
+                        30.0
+                    } else {
+                        35.0
+                    },
             ),
             egui::vec2(9.0, meter_height),
         );
@@ -1994,8 +2119,8 @@ fn channel_buttons(
     solo_hint: &str,
 ) {
     let row = Rect::from_min_size(
-        value_rect.left_bottom() + egui::vec2(0.0, 6.0),
-        egui::vec2(value_rect.width(), 22.0),
+        value_rect.left_bottom() + egui::vec2(0.0, 4.0),
+        egui::vec2(value_rect.width(), value_rect.height()),
     );
     let mut buttons = ui.new_child(
         egui::UiBuilder::new()
@@ -2181,17 +2306,36 @@ fn source_choices(ui: &mut egui::Ui, bank: &mut Bank, selected: &mut Option<u64>
         }
     }
     ui.separator();
-    if ui
-        .add_enabled(
-            bank.channels.len() < MAX_SIGNALS,
-            egui::Button::new("+ New LFO"),
-        )
-        .clicked()
-        && let Some(id) = bank.add_source(Input::Lfo)
-    {
-        *selected = Some(id);
-        ui.close();
-    }
+    ui.add_enabled_ui(bank.channels.len() < MAX_SIGNALS, |ui| {
+        for (label, input) in [("+ New LFO", Input::Lfo), ("+ New MIDI", Input::Midi)] {
+            if ui.button(label).clicked()
+                && let Some(id) = bank.add_source(input)
+            {
+                *selected = Some(id);
+                ui.close();
+            }
+        }
+        ui.menu_button("New audio response", |ui| {
+            for kind in super::guided::Kind::ALL
+                .into_iter()
+                .filter(|k| *k != super::guided::Kind::Audio)
+            {
+                if ui
+                    .button(kind.label())
+                    .help_text(kind.description())
+                    .clicked()
+                    && let Some(id) = bank.add_source(Input::System)
+                {
+                    let d = bank.channels.last_mut().unwrap();
+                    d.set_signal_kind(kind);
+                    d.name = kind.label().into();
+                    bank.sync_audio_channels();
+                    *selected = Some(id);
+                    ui.close();
+                }
+            }
+        });
+    });
 }
 
 pub fn mapping_editor(ui: &mut egui::Ui, route: &mut Route, _kind: Visualizer) -> bool {
@@ -2384,6 +2528,7 @@ mod tests {
                         &AnalysisFrame::default(),
                         false,
                         &AppTheme::default(),
+                        true,
                     )
                 },
             );
@@ -2391,7 +2536,9 @@ mod tests {
             out
         };
         render(&mut panel);
-        panel.select_relative(false); // From the pinned master to the last scene signal.
+        for _ in 0..12 {
+            panel.select_relative(true);
+        } // Move from the fixed input to the last scene signal.
         render(&mut panel);
         let out = render(&mut panel);
         assert_eq!(panel.selected, Some(last));
@@ -2466,6 +2613,7 @@ mod tests {
                     &frame,
                     false,
                     &AppTheme::default(),
+                    true,
                 );
             },
         );
@@ -2737,7 +2885,7 @@ mod tests {
     }
     #[test]
     fn context_menu_opens_from_header_and_body_without_changing_signals() {
-        for position in [egui::pos2(60.0, 22.0), egui::pos2(60.0, 250.0)] {
+        for position in [egui::pos2(240.0, 22.0), egui::pos2(240.0, 250.0)] {
             let ctx = egui::Context::default();
             let mut panel = test_panel();
             panel.bank.sync_slots();
@@ -2759,6 +2907,7 @@ mod tests {
                             &AnalysisFrame::default(),
                             false,
                             &AppTheme::default(),
+                            true,
                         )
                     },
                 );
@@ -2783,7 +2932,7 @@ mod tests {
                 "Duplicate",
                 "Delete channel",
                 "Rename",
-                "Insert new channel",
+                "New audio source",
                 "Channel color",
             ] {
                 assert!(
@@ -2819,6 +2968,7 @@ mod tests {
                         &AnalysisFrame::default(),
                         false,
                         &AppTheme::default(),
+                        true,
                     )
                 },
             );
@@ -2887,16 +3037,10 @@ mod tests {
                 egui::PointerButton::Secondary,
             );
             assert_eq!(panel.bank.channels, original);
-            let out = click(
-                &ctx,
-                &mut panel,
-                text_position(&out, "Add channel"),
-                egui::PointerButton::Primary,
-            );
             click(
                 &ctx,
                 &mut panel,
-                text_position(&out, "LFO"),
+                text_position(&out, "New LFO"),
                 egui::PointerButton::Primary,
             );
             assert_eq!(panel.bank.channels.len(), count + 1);
@@ -2938,6 +3082,7 @@ mod tests {
                                 &AnalysisFrame::default(),
                                 false,
                                 &AppTheme::default(),
+                                true,
                             )
                         },
                     );
@@ -2945,7 +3090,7 @@ mod tests {
                     out
                 };
                 render(&mut panel, vec![]);
-                let pos = egui::pos2(65.0, 22.0);
+                let pos = egui::pos2(245.0, 22.0);
                 for _ in 0..2 {
                     render(&mut panel, vec![egui::Event::PointerMoved(pos)]);
                     for pressed in [true, false] {
@@ -3178,6 +3323,7 @@ mod tests {
                         &AnalysisFrame::default(),
                         true,
                         &AppTheme::default(),
+                        true,
                     );
                 },
             );
@@ -3350,6 +3496,7 @@ mod tests {
                             &AnalysisFrame::default(),
                             true,
                             &AppTheme::default(),
+                            true,
                         );
                     },
                 );

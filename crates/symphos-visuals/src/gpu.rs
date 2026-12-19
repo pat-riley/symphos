@@ -177,7 +177,9 @@ impl Library {
                 concat!(
                     include_str!("orbital.wgsl"),
                     "\n",
-                    include_str!("optics.wgsl")
+                    include_str!("optics.wgsl"),
+                    "\n",
+                    include_str!("gradient.wgsl")
                 )
                 .into(),
             ),
@@ -185,7 +187,14 @@ impl Library {
         let post = device.create_shader_module(w::ShaderModuleDescriptor {
             label: Some("HDR post processing"),
             source: w::ShaderSource::Wgsl(
-                concat!(include_str!("post.wgsl"), "\n", include_str!("optics.wgsl")).into(),
+                concat!(
+                    include_str!("post.wgsl"),
+                    "\n",
+                    include_str!("optics.wgsl"),
+                    "\n",
+                    include_str!("gradient.wgsl")
+                )
+                .into(),
             ),
         });
         let pl = device.create_pipeline_layout(&w::PipelineLayoutDescriptor {
@@ -209,7 +218,9 @@ impl Library {
                 concat!(
                     include_str!("paths.wgsl"),
                     "\n",
-                    include_str!("optics.wgsl")
+                    include_str!("optics.wgsl"),
+                    "\n",
+                    include_str!("gradient.wgsl")
                 )
                 .into(),
             ),

@@ -23,6 +23,7 @@ pub struct CymaticsFrame {
     pub plate_color: [f32; 4],
     pub color: [f32; 4],  // driver, spread, offset, contrast
     pub output: [f32; 4], // width,height,srgb,grain count
+    pub gradient_positions: [[f32; 4]; 2],
 }
 pub struct CymaticsLibrary {
     sim: w::ComputePipeline,
@@ -112,7 +113,14 @@ impl CymaticsLibrary {
         });
         let shader = d.create_shader_module(w::ShaderModuleDescriptor {
             label: Some("Cymatics"),
-            source: w::ShaderSource::Wgsl(include_str!("cymatics.wgsl").into()),
+            source: w::ShaderSource::Wgsl(
+                concat!(
+                    include_str!("gradient.wgsl"),
+                    "\n",
+                    include_str!("cymatics.wgsl")
+                )
+                .into(),
+            ),
         });
         let sl = d.create_pipeline_layout(&w::PipelineLayoutDescriptor {
             label: None,
@@ -132,7 +140,11 @@ impl CymaticsLibrary {
             compilation_options: Default::default(),
             cache: None,
         });
-        let source = include_str!("cymatics.wgsl");
+        let source = concat!(
+            include_str!("gradient.wgsl"),
+            "\n",
+            include_str!("cymatics.wgsl")
+        );
         let start = source.find("@compute").unwrap();
         let end = source.find("fn project").unwrap();
         let render_source = format!("{}{}", &source[..start], &source[end..])
@@ -464,7 +476,7 @@ mod tests {
     }
     #[test]
     fn cymatics_gradient_uniform_layout_matches_wgsl() {
-        assert_eq!(std::mem::size_of::<CymaticsFrame>(), 26 * 16);
+        assert_eq!(std::mem::size_of::<CymaticsFrame>(), 28 * 16);
         assert_eq!(std::mem::offset_of!(CymaticsFrame, gradient), 14 * 16);
         assert_eq!(std::mem::offset_of!(CymaticsFrame, palette), 22 * 16);
         assert_eq!(std::mem::offset_of!(CymaticsFrame, output), 25 * 16);
@@ -500,21 +512,29 @@ mod tests {
                 frame.surface[0] = if mode == 0 { 0.0 } else { 1.0 };
                 // Matching endpoint colors make a two-endpoint shortcut fail:
                 // the middle stop must actually reach grains and surfaces.
-                for (count, cyclic, t, expected) in [
-                    (2, false, 0.5, [0.5, 0.5, 0.0, 1.0]),
-                    (3, false, 0.25, [0.5, 0.5, 0.0, 1.0]),
-                    (3, false, 0.5, green),
-                    (3, true, 0.5, [0.5, 0.5, 0.0, 1.0]),
-                    (3, true, 1.0 / 3.0, green),
-                    (3, true, 1.0, red),
-                    (8, false, 6.0 / 7.0, blue),
-                    (8, true, 6.0 / 8.0, blue),
-                    (8, true, 1.0, red),
+                for (count, cyclic, t, expected, positioned) in [
+                    (2, false, 0.5, [0.5, 0.5, 0.0, 1.0], false),
+                    (3, false, 0.25, [0.5, 0.5, 0.0, 1.0], false),
+                    (3, false, 0.5, green, false),
+                    (3, true, 0.5, [0.5, 0.5, 0.0, 1.0], false),
+                    (3, true, 1.0 / 3.0, green, false),
+                    (3, true, 1.0, red, false),
+                    (8, false, 6.0 / 7.0, blue, false),
+                    (8, true, 6.0 / 8.0, blue, false),
+                    (8, true, 1.0, red, false),
+                    (3, false, 0.2, green, true),
+                    (3, false, 0.1, [0.5, 0.5, 0.0, 1.0], true),
                 ] {
                     frame.gradient = [red; 8];
                     frame.gradient[1] = green;
                     frame.gradient[6] = blue;
-                    frame.palette = [count as f32, u8::from(cyclic) as f32, 0.0, 0.0];
+                    frame.palette = [
+                        count as f32,
+                        u8::from(cyclic) as f32,
+                        0.0,
+                        f32::from(positioned),
+                    ];
+                    frame.gradient_positions = [[0.0, 0.2, 1.0, 1.0], [1.0; 4]];
                     frame.color = [0.0, 0.0, t, 1.0];
                     let pixels = d.create_buffer(&w::BufferDescriptor {
                         label: None,

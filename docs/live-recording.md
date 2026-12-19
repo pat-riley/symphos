@@ -1,6 +1,6 @@
 # Record a performance
 
-Open **Export** beside **Macros**, or choose **File → Export Settings…** on macOS.
+Open **Export** in the bottom bar, or choose **File → Export Settings…** on macOS.
 The movie contains the clean visual output and the selected stereo audio source.
 Notifications, the cursor, the editor and other windows stay out of the movie.
 A sketch's own guides and axes are part of its image. Turn them off in the
@@ -11,14 +11,14 @@ inspector if you want an uninterrupted canvas.
    level next to **Export** moves. If no samples arrive, Export warns you that
    the take is video only. A connected but silent source can still produce a
    silent audio track.
-2. Use **Layers** on the left to pick one pane or combine up to four. Check the
+2. Use **Layers** on the left to choose the visualizers included in Master. Check the
    preview. **Follow active scene** keeps the same movie running through scene
    switches. Use a cut or fade from the last frame of the previous scene. To
    record just one pane, turn follow off, select the pane and stay in that scene.
 3. Choose landscape, portrait, square or custom dimensions. **1080p at 120 FPS**
    is the default. For a vertical clip use **Portrait · phone**. Select
    **Record…**, choose a destination and wait for **Recording performance**.
-4. Switch to **Macros** to perform. The red dot on Export indicates capture.
+4. Switch to **Macros** or **Mixer** to perform. The red dot on Export indicates capture.
    Return to **Export** and press **Stop & save** to finalize the MP4.
    **Show in Finder** reveals the saved movie.
 
@@ -26,8 +26,11 @@ inspector if you want an uninterrupted canvas.
 without leaving Macros. The first press opens a save dialog. The second press
 ends the take. Open Export afterward to check frame counts and audio drops.
 
-The recorder uses H.264 video and 256 kb/s stereo AAC. The estimated space per
-minute is based on the target bitrate. File size varies with the image. The
+Choose **H.264** for broad sharing compatibility or **HEVC** for more efficient
+compression. Both use 256 kb/s stereo AAC and Rec.709 video color metadata.
+**Compact**, **High** (default) and **Maximum** adjust the video bitrate. Maximum
+favors fine particles, threads and moving textures. The estimated space per
+minute uses the target bitrate, and actual file size varies with the image. The
 previous file at a destination is replaced only after the new movie finishes.
 Custom sizes must be even, between 64 and 4096 pixels per side, with at most
 4096 × 2160 pixels total. Changing the window size leaves the recording canvas
@@ -39,7 +42,9 @@ detail and check the measured frame rate before recording a full take.
 
 ## Get smoother captures
 
-Check **FPS captured** and **Missed frames** during a short rehearsal. 120 FPS
+Check **FPS captured** and **Missed frames** during a short rehearsal. The
+Frame delivery breakdown lists missed cadence ticks, busy GPU readbacks, full
+encoder queues and missed encoder submissions. 120 FPS
 allows 8.33 ms per frame. Display scheduling, competing applications, shader
 compilation, sketch quality and the encoder can all limit live throughput. If
 frames are missed, try 720p at 120 FPS or 1080p at 60 FPS. For intricate motion
@@ -51,7 +56,9 @@ frame rate independently.
 
 Recording uses the shared program render. The app temporarily requests at least
 the capture cadence and keeps the editor preference intact. The GPU composites
-the layers before readback. Up to three pending readbacks and a three-frame
+the layers before readback in a batched submission. The movie retains its
+selected resolution and cadence while the editor and audience previews display
+the same rendered frame. Up to three pending readbacks and a three-frame
 encoder queue bound the work. The worker copies mapped rows directly into the
 encoder's pixel pool, including padded rows. Timestamps stay on the requested
 frame grid. A late frame holds the previous image until the next sample.
@@ -83,7 +90,12 @@ Both tests use the global audio tap and must be run serially.
 To generate an editable project for the same performance, run
 `cargo test --locked --features development --bin symphos export_performance_project -- --ignored --nocapture`.
 Open the printed JSON path with **File → Open Project**. The project starts on
-Parallax. Use the Layers monitor, then sweep **A ↔ B** in Macros to change the
+Parallax. Use the Layers monitor, then sweep **A ↔ B** in **Scenes → Performance looks** to change the
 size of the knot. **Cmd+Option+Left/Right** steps through the four scenes.
 The last scene fades to black as you move to B. The project uses your current
 audio source. The test score stays in the movie.
+
+### Native app soak
+
+After building the development bundle, run the isolated native harness with
+`python3 scripts/soak_macos.py --directory target/reliability/my-run --duration 3600`. Use a new directory. It exercises generated stereo audio, the editor, audience window, scene switches, multiple output sizes, and actual H.264/HEVC recordings. It writes one-second performance metrics, final recording counters, a project round-trip, and media verification results. The recordings are generated test content; use your normal project and audio connection for a physical-device qualification.

@@ -57,6 +57,8 @@ fn thirteen_component_projects_upgrade_without_changing_existing_settings() {
             && s.get("Undertow").is_none()
             && s.get("Tunnel").is_none()
             && s.get("Hologram").is_none()
+            && s.get("Image").is_none()
+            && s.get("Video").is_none()
     });
     value["sections"].as_array_mut().unwrap().truncate(13);
     value["macros"]["banks"]
@@ -404,9 +406,10 @@ fn shared_particle_gradients_preserve_stops_opacity_and_legacy_rendering() {
         alpha: [255, 230, 190, 140, 90, 60, 30, 0],
         count: 8,
         cyclic: true,
+        positions: None,
     };
     settings.palette = Some(Palette::Custom(gradient));
-    let (meta, stops) = settings.gpu_palette(&theme);
+    let (meta, stops, _) = settings.gpu_palette(&theme);
     assert_eq!(meta[..2], [8.0, 1.0]);
     assert_eq!(stops, gradient.gpu());
     let saved: OrbitalSettings =

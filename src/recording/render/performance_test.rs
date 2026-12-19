@@ -52,6 +52,20 @@ fn live_scene_native_to_mp4() {
     movie([1920, 1080], "native", true);
 }
 
+#[test]
+#[ignore = "Metal and AVFoundation, uses the process-wide audio tap"]
+fn live_master_fx_to_mp4() {
+    movie([1920, 1080], "master", false);
+}
+
+fn performance_grade() -> crate::layers::Master {
+    let mut master = crate::layers::Master::default();
+    master.fx.bloom = 0.28;
+    master.fx.vignette = 0.38;
+    master.fx.saturation = 1.17;
+    master
+}
+
 fn movie(size: [u32; 2], name: &str, native: bool) {
     let state = block_on(egui_wgpu::RenderState::create(
         &Default::default(),
@@ -69,6 +83,11 @@ fn movie(size: [u32; 2], name: &str, native: bool) {
     let path = std::env::temp_dir().join(format!("symphos-live-{name}-{}.mp4", std::process::id()));
     let theme = AppTheme::default();
     let mut panes = demo_panes();
+    let master = if name == "master" {
+        performance_grade()
+    } else {
+        Default::default()
+    };
     let settings = AnalysisSettings {
         fft_size: 4096,
         ..Default::default()
@@ -81,6 +100,7 @@ fn movie(size: [u32; 2], name: &str, native: bool) {
     let session = recorder.session.as_mut().unwrap();
     let background = Background::default();
     let mut scene = Scene {
+        master,
         panes: &mut panes,
         single: Some(0),
         layers: &[],
@@ -133,6 +153,7 @@ fn movie(size: [u32; 2], name: &str, native: bool) {
             _ => (None, &[0, 1]),
         };
         let mut scene = Scene {
+            master,
             panes: &mut panes,
             single,
             layers,
@@ -179,8 +200,9 @@ fn frozen_scene_fades_to_live_color_and_cuts_cleanly() {
     let theme = AppTheme::default();
     let stats = Arc::new(Stats::default());
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
-    let draw = |output: &mut Output, color: [u8; 3]| {
+    let render = |output: &mut Output, color: [u8; 3], master| {
         let mut scene = Scene {
+            master,
             panes: &mut [],
             single: None,
             layers: &[],
@@ -203,6 +225,24 @@ fn frozen_scene_fades_to_live_color_and_cuts_cleanly() {
         assert_eq!(a, 255);
         [r, g, b]
     };
+    let draw = |out: &mut Output, color| render(out, color, Default::default());
+    let mut master = crate::layers::Master {
+        level: 0.5,
+        ..Default::default()
+    };
+    assert_eq!(render(&mut output, [200, 100, 50], master), [100, 50, 25]);
+    master.level = 1.;
+    master.fx.saturation = 0.;
+    let gray = render(&mut output, [200, 100, 50], master);
+    assert_eq!(gray, [gray[0]; 3]);
+    master.fx.bloom = 1.;
+    master.fx.grain = 0.1;
+    assert!(render(&mut output, [190, 190, 190], master)[0] > 215);
+    master.fx.bypass = true;
+    assert_eq!(
+        render(&mut output, [190, 150, 110], master),
+        [190, 150, 110]
+    );
     assert_eq!(draw(&mut output, [246, 0, 0]), [246, 0, 0]);
     output.transition(100.);
     output.fade.as_mut().unwrap().start = Instant::now() - Duration::from_secs(50);
@@ -217,6 +257,452 @@ fn frozen_scene_fades_to_live_color_and_cuts_cleanly() {
     output.transition(1.);
     output.transition(0.);
     assert_eq!(draw(&mut output, [23, 45, 67]), [23, 45, 67]);
+    // Verify an image channel against known pixels, including alpha at the
+    // letterbox and Multiply over the background at half opacity.
+    let mut pane = ModulePane::new(ModuleKind::Tunnel);
+    pane.layer_image = Some(crate::media::tests::image("bars.png"));
+    pane.layer = Some(Layer {
+        blend: Blend::Multiply,
+        opacity: 0.5,
+        ..Default::default()
+    });
+    let mut scene = Scene {
+        master: Default::default(),
+        panes: std::slice::from_mut(&mut pane),
+        single: None,
+        layers: &[0],
+        background: Background {
+            mode: Mode::Color,
+            start: [200, 120, 100],
+            ..Default::default()
+        },
+    };
+    output.draw_scene(&mut scene, &frame, &theme, true, 0., Some(&tx), &stats);
+    state
+        .device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .unwrap();
+    let pixels = rx
+        .recv_timeout(Duration::from_secs(3))
+        .unwrap()
+        .pixels
+        .packed(82);
+    let bgra = pixels.as_chunks::<4>().0;
+    assert_eq!(bgra[0], [100, 120, 200, 255]);
+    assert_eq!(bgra[32 * 82 + 5], [50, 60, 200, 255]);
+    assert_eq!(bgra[32 * 82 + 76], [50, 120, 100, 255]);
+    let id = output.id;
+    let layer_id = output.planes[0].render.id;
+    assert!(output.planes[0].render.still_rendered);
+    scene.panes[0].layer.as_mut().unwrap().opacity = 1.;
+    output.draw_scene(&mut scene, &frame, &theme, true, 1., Some(&tx), &stats);
+    state
+        .device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .unwrap();
+    let pixels = rx
+        .recv_timeout(Duration::from_secs(3))
+        .unwrap()
+        .pixels
+        .packed(82);
+    assert_eq!(pixels.as_chunks::<4>().0[32 * 82 + 5], [0, 0, 200, 255]);
+    output.configure([164, 128], 60);
+    assert_eq!(output.id, id);
+    assert_eq!(output.planes[0].render.id, layer_id);
+    assert!(!output.planes[0].render.still_rendered);
+    output.draw_scene(&mut scene, &frame, &theme, true, 2., Some(&tx), &stats);
+    state
+        .device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .unwrap();
+    let pixels = rx
+        .recv_timeout(Duration::from_secs(3))
+        .unwrap()
+        .pixels
+        .packed(164);
+    assert_eq!(pixels.len(), 164 * 128 * 4);
+    assert_eq!(pixels.as_chunks::<4>().0[64 * 164 + 10], [0, 0, 200, 255]);
+}
+
+#[test]
+#[ignore = "requires GPU; tests backpressure and resumed readback"]
+fn saturated_readbacks_skip_rendering_and_resume_without_sequence_holes() {
+    let state = block_on(egui_wgpu::RenderState::create(
+        &Default::default(),
+        &wgpu::Instance::default(),
+        None,
+        Default::default(),
+    ))
+    .unwrap();
+    let mut output = Output::new(state.clone(), [82, 64], 120);
+    let frame = crate::analysis::test_audio_frame(&[]);
+    let theme = AppTheme::default();
+    let stats = Arc::new(Stats::default());
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    let draw = |output: &mut Output, time, color| {
+        output.draw_scene(
+            &mut Scene {
+                master: Default::default(),
+                panes: &mut [],
+                single: None,
+                layers: &[],
+                background: Background {
+                    mode: crate::background::Mode::Color,
+                    start: color,
+                    ..Default::default()
+                },
+            },
+            &frame,
+            &theme,
+            true,
+            time,
+            Some(&tx),
+            &stats,
+        );
+        state
+            .device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .unwrap();
+    };
+    draw(&mut output, 0., [200, 10, 20]);
+    let first = rx.recv_timeout(Duration::from_secs(3)).unwrap();
+    assert_eq!(first.time, 0.);
+    assert_eq!(first.pixels.packed(82)[..4], [20, 10, 200, 255]);
+    drop(first);
+    let rendered_frames = output.ctx.cumulative_frame_nr();
+    let sequence = output.sequence;
+    let texture = output.id;
+    // Deterministic overload with no outstanding real GPU work.
+    output.pending.store(3, Ordering::Relaxed);
+    draw(&mut output, 0.01, [20, 200, 10]);
+    assert_eq!(output.ctx.cumulative_frame_nr(), rendered_frames);
+    assert_eq!(output.sequence, sequence);
+    assert_eq!(output.id, texture);
+    assert!(rx.try_recv().is_err());
+    assert_eq!(stats.gpu_busy.load(Ordering::Relaxed), 1);
+    assert_eq!(stats.missed.load(Ordering::Relaxed), 1);
+    output.pending.store(0, Ordering::Relaxed);
+    draw(&mut output, 0.02, [10, 20, 200]);
+    let resumed = rx.recv_timeout(Duration::from_secs(3)).unwrap();
+    assert_eq!(resumed.time, 0.02);
+    assert_eq!(resumed.pixels.packed(82)[..4], [200, 20, 10, 255]);
+    assert_eq!(output.sequence, sequence + 1);
+    assert_eq!(output.pending.load(Ordering::Relaxed), 0);
+    assert_eq!(stats.missed.load(Ordering::Relaxed), 1);
+}
+
+#[test]
+#[ignore = "requires GPU; tests every effect, bypass and source reuse from pixel readback"]
+fn master_and_layer_effects_change_pixels_and_bypass_cleanly() {
+    use crate::layers::{EffectKind, Effects, Master};
+    let state = block_on(egui_wgpu::RenderState::create(
+        &Default::default(),
+        &wgpu::Instance::default(),
+        None,
+        Default::default(),
+    ))
+    .unwrap();
+    let errors = state.device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let size = [256, 128];
+    let mut output = Output::new(state.clone(), size, 120);
+    let frame = crate::analysis::test_audio_frame(&[]);
+    let theme = AppTheme::default();
+    let stats = Arc::new(Stats::default());
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    let mut pane = ModulePane::new(ModuleKind::Tunnel);
+    let source: Vec<_> = (0..size[1])
+        .flat_map(|y| {
+            (0..size[0]).flat_map(move |x| {
+                if x > 84 && x < 128 && y > 18 && y < 90 {
+                    [240_u8, 220, 160, 255]
+                } else {
+                    [
+                        (x * 255 / size[0]) as u8,
+                        (y * 203 / size[1]) as u8,
+                        ((x + 3 * y) % 222) as u8,
+                        255,
+                    ]
+                }
+            })
+        })
+        .collect();
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image::write_buffer_with_format(
+        &mut bytes,
+        &source,
+        size[0],
+        size[1],
+        image::ExtendedColorType::Rgba8,
+        image::ImageFormat::Png,
+    )
+    .unwrap();
+    pane.layer_image =
+        Some(crate::modules::ImageAsset::from_bytes("effect-test.png", bytes.get_ref()).unwrap());
+    pane.layer = Some(Layer {
+        blend: Blend::Normal,
+        ..Default::default()
+    });
+    let mut draw = |output: &mut Output, master, fx, visible, opacity| {
+        let layer = pane.layer.as_mut().unwrap();
+        layer.fx = fx;
+        layer.opacity = opacity;
+        layer.visible = visible;
+        output.draw_scene(
+            &mut Scene {
+                panes: std::slice::from_mut(&mut pane),
+                master,
+                single: None,
+                layers: &[0],
+                background: Background::default(),
+            },
+            &frame,
+            &theme,
+            true,
+            0.,
+            Some(&tx),
+            &stats,
+        );
+        state
+            .device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .unwrap();
+        rx.recv_timeout(Duration::from_secs(3))
+            .unwrap()
+            .pixels
+            .packed(size[0] as usize)
+    };
+    let baseline = draw(&mut output, Master::default(), Effects::default(), true, 1.);
+    let stable_layer_id = output.planes[0].render.id;
+    for effect in EffectKind::ALL {
+        let mut fx = Effects::default();
+        fx.add(effect);
+        if effect == EffectKind::ColorGrade {
+            fx.saturation = 0.45;
+        }
+        let target = draw(
+            &mut output,
+            Master {
+                fx,
+                ..Default::default()
+            },
+            Effects::default(),
+            true,
+            1.,
+        );
+        let difference = target
+            .iter()
+            .zip(&baseline)
+            .filter(|(a, b)| a.abs_diff(**b) > 2)
+            .count();
+        assert!(
+            difference > 1000,
+            "{effect:?} must change pixels: {difference}"
+        );
+        let layer = draw(&mut output, Master::default(), fx, true, 1.);
+        let layer_difference = target
+            .iter()
+            .zip(&layer)
+            .filter(|(a, b)| a.abs_diff(**b) > 2)
+            .count();
+        assert!(
+            layer_difference < 1000,
+            "{effect:?} renders differently on opaque layer and Master: {layer_difference}"
+        );
+        fx.set_enabled(effect, false);
+        assert_eq!(
+            draw(
+                &mut output,
+                Master {
+                    fx,
+                    ..Default::default()
+                },
+                Effects::default(),
+                true,
+                1.
+            ),
+            baseline
+        );
+        fx.set_enabled(effect, true);
+        fx.bypass = true;
+        assert_eq!(draw(&mut output, Master::default(), fx, true, 1.), baseline);
+    }
+    let mut all = Effects::default();
+    for effect in EffectKind::ALL {
+        all.add(effect);
+    }
+    let rendered = draw(
+        &mut output,
+        Master {
+            fx: all,
+            ..Default::default()
+        },
+        all,
+        true,
+        1.,
+    );
+    assert_ne!(rendered, baseline);
+    draw(&mut output, Master::default(), all, false, 1.);
+    draw(&mut output, Master::default(), all, true, 0.);
+    assert_eq!(output.planes[0].render.id, stable_layer_id);
+    assert_eq!(
+        draw(&mut output, Master::default(), Effects::default(), true, 1.),
+        baseline
+    );
+    assert!(block_on(errors.pop()).is_none());
+    assert_eq!(stats.missed.load(Ordering::Relaxed), 0);
+}
+
+#[test]
+#[ignore = "requires GPU pixel readback"]
+fn expanded_blends_respect_opacity_background_and_layer_order() {
+    use crate::background::Mode;
+    let state = block_on(egui_wgpu::RenderState::create(
+        &Default::default(),
+        &wgpu::Instance::default(),
+        None,
+        Default::default(),
+    ))
+    .unwrap();
+    let errors = state.device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut output = Output::new(state.clone(), [64, 64], 60);
+    let stats = Arc::new(Stats::default());
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    let frame = crate::analysis::test_audio_frame(&[]);
+    let theme = AppTheme::default();
+    let mut pane = ModulePane::new(ModuleKind::Tunnel);
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image::write_buffer_with_format(
+        &mut bytes,
+        &[64, 128, 192, 255],
+        1,
+        1,
+        image::ExtendedColorType::Rgba8,
+        image::ImageFormat::Png,
+    )
+    .unwrap();
+    pane.layer_image =
+        Some(crate::modules::ImageAsset::from_bytes("color.png", bytes.get_ref()).unwrap());
+    pane.layer = Some(Layer::default());
+    let mut panes = vec![pane];
+    let base = [192, 64, 128];
+    let mut draw = |mode, opacity, master_level| {
+        let layer = panes[0].layer.as_mut().unwrap();
+        layer.blend = mode;
+        layer.opacity = opacity;
+        let mut scene = Scene {
+            master: crate::layers::Master {
+                level: master_level,
+                ..Default::default()
+            },
+            panes: &mut panes,
+            single: None,
+            layers: &[0],
+            background: Background {
+                mode: Mode::Color,
+                start: base,
+                ..Default::default()
+            },
+        };
+        output.draw_scene(&mut scene, &frame, &theme, true, 0., Some(&tx), &stats);
+        state
+            .device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .unwrap();
+        let pixels = rx
+            .recv_timeout(Duration::from_secs(3))
+            .unwrap()
+            .pixels
+            .packed(64);
+        let center = pixels.as_chunks::<4>().0[32 * 64 + 32];
+        assert_eq!(center[3], 255);
+        [center[2], center[1], center[0]]
+    };
+    for &mode in Blend::GROUPS.iter().flat_map(|group| group.iter()) {
+        assert_eq!(draw(mode, 0., 1.), base, "zero opacity {mode:?}");
+        let actual = draw(mode, 1., 1.);
+        assert_eq!(
+            serde_json::from_str::<Blend>(&serde_json::to_string(&mode).unwrap()).unwrap(),
+            mode
+        );
+        if let Some(expected) = match mode {
+            Blend::Normal => Some([64, 128, 192]),
+            Blend::Darken => Some([64, 64, 128]),
+            Blend::Lighten => Some([192, 128, 192]),
+            Blend::Difference => Some([128, 64, 64]),
+            Blend::Subtract => Some([128, 0, 0]),
+            Blend::LinearBurn => Some([1, 0, 65]),
+            Blend::Overlay => Some([161, 64, 192]),
+            Blend::HardLight => Some([96, 65, 192]),
+            _ => None,
+        } {
+            assert!(
+                actual
+                    .iter()
+                    .zip(expected)
+                    .all(|(actual, expected)| actual.abs_diff(expected) <= 2),
+                "{mode:?} {actual:?} expected {expected:?}"
+            );
+        }
+        if mode.advanced() {
+            let partial = draw(mode, 0.5, 1.);
+            let expected = std::array::from_fn::<_, 3, _>(|i| {
+                ((u16::from(base[i]) + u16::from(actual[i])) / 2) as u8
+            });
+            assert!(
+                partial
+                    .iter()
+                    .zip(expected)
+                    .all(|(a, b)| a.abs_diff(b) <= 2),
+                "{mode:?} {partial:?} expected {expected:?}"
+            );
+        }
+    }
+    assert_eq!(draw(Blend::Difference, 1., 0.5), [64, 32, 32]);
+    drop(draw);
+    let mut second = ModulePane::new(ModuleKind::Spectrum);
+    second.layer_image = Some(crate::media::tests::image("bars.png"));
+    second.layer = Some(Layer {
+        blend: Blend::Difference,
+        ..Default::default()
+    });
+    panes[0].layer = Some(Layer {
+        blend: Blend::Overlay,
+        ..Default::default()
+    });
+    panes.push(second);
+    let render_order = |output: &mut Output, panes: &mut [ModulePane], order: &[usize]| {
+        output.draw_scene(
+            &mut Scene {
+                master: Default::default(),
+                panes,
+                layers: order,
+                single: None,
+                background: Background {
+                    mode: Mode::Color,
+                    start: base,
+                    ..Default::default()
+                },
+            },
+            &frame,
+            &theme,
+            true,
+            0.,
+            Some(&tx),
+            &stats,
+        );
+        state
+            .device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .unwrap();
+        rx.recv_timeout(Duration::from_secs(3))
+            .unwrap()
+            .pixels
+            .packed(64)
+    };
+    let forward = render_order(&mut output, &mut panes, &[0, 1]);
+    let backward = render_order(&mut output, &mut panes, &[1, 0]);
+    assert_ne!(forward, backward);
+    assert!(block_on(errors.pop()).is_none());
 }
 
 fn demo_panes() -> Vec<ModulePane> {
@@ -294,10 +780,13 @@ fn export_performance_project() {
         open: true,
         ..Default::default()
     };
-    macros.snapshots.capture(0, &macros.slots, mix);
+    macros.master = performance_grade();
+    macros.master.fx.bloom = 0.10;
+    macros.capture_mix(0, mix);
     mix[1].layer.as_mut().unwrap().scale = 1.1;
-    macros.snapshots.capture(1, &macros.slots, mix);
-    macros.snapshots.morph(0.56, mix);
+    macros.master.fx.bloom = 0.42;
+    macros.capture_mix(1, mix);
+    macros.morph_mix(0.56, mix);
     let id = scenes
         .insert(
             "Parallax".into(),
@@ -305,7 +794,7 @@ fn export_performance_project() {
         )
         .unwrap();
     scenes.current_mut().unwrap().note =
-        "Open Layers for the combined view. Sweep A to B in Macros to bring the knot forward."
+        "Open Layers for the combined view. Sweep A to B in Scenes → Performance looks to bring the knot forward."
             .into();
     slice.featured = true;
     scenes
@@ -313,12 +802,12 @@ fn export_performance_project() {
         .unwrap();
     scenes.current_mut().unwrap().note =
         "A cross section through the knot. Change Slice position in Geometry.".into();
-    macros.snapshots.capture(0, &macros.slots, mix);
+    macros.capture_mix(0, mix);
     for pane in mix.iter_mut() {
         pane.layer.as_mut().unwrap().opacity = 0.;
     }
-    macros.snapshots.capture(1, &macros.slots, mix);
-    macros.snapshots.recall(0, mix);
+    macros.capture_mix(1, mix);
+    macros.recall_mix(0, mix);
     scenes
         .insert("Afterimage".into(), state(&[&mix[0], &mix[1]], macros))
         .unwrap();
@@ -337,17 +826,105 @@ fn export_performance_project() {
     assert!(reopened.scenes.scenes[0].state.panes[0].featured);
     for index in [1, 3] {
         let scene = &reopened.scenes.scenes[index].state;
-        let mut snapshots = scene.macros.as_ref().unwrap().snapshots.clone();
-        assert_eq!(snapshots.matched(), 2);
+        let mut saved_mix = scene.macros.clone().unwrap();
+        assert_eq!(saved_mix.snapshots.matched(), 3);
         for (pane, saved) in mix.iter_mut().zip(&scene.panes) {
             pane.restore(saved);
         }
-        snapshots.morph(1., mix);
+        saved_mix.morph_mix(1., mix);
         if index == 1 {
+            assert_eq!(saved_mix.master.fx.bloom, 0.42);
             assert_eq!(mix[1].layer.unwrap().scale, 1.1);
         } else {
             assert!(mix.iter().all(|p| p.layer.unwrap().opacity == 0.));
         }
     }
     eprintln!("{}", path.display());
+}
+
+/// Measure the complete Master path without encoding or CPU readback. Waiting
+/// after each measured frame includes GPU execution and exposes frame-budget
+/// misses independently of the desktop's refresh rate.
+#[test]
+#[ignore = "requires Metal; reports Master preview CPU and GPU frame times"]
+fn benchmark_master_preview() {
+    let state = block_on(egui_wgpu::RenderState::create(
+        &Default::default(),
+        &wgpu::Instance::default(),
+        None,
+        Default::default(),
+    ))
+    .unwrap();
+    let scope = state.device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let theme = AppTheme::default();
+    let mut frame = crate::analysis::test_audio_frame(&[(80., 0.22), (330., 0.15), (4400., 0.04)]);
+    for (label, kinds) in [
+        ("Two layers", vec![ModuleKind::Tunnel, ModuleKind::Hologram]),
+        (
+            "Four layers",
+            vec![
+                ModuleKind::Waterfall,
+                ModuleKind::Filament,
+                ModuleKind::Cymatics,
+                ModuleKind::Spectrum,
+            ],
+        ),
+    ] {
+        for size in [[960, 540], [1920, 1080], [2560, 1440]] {
+            for bloom in [false, true] {
+                let mut panes: Vec<_> = kinds.iter().copied().map(ModulePane::new).collect();
+                let layers: Vec<_> = (0..panes.len()).collect();
+                for (i, pane) in panes.iter_mut().enumerate() {
+                    pane.layer = Some(Layer {
+                        order: i,
+                        opacity: 0.85,
+                        ..Default::default()
+                    });
+                }
+                let mut output = Output::new(state.clone(), size, 120);
+                let mut master = crate::layers::Master::default();
+                if bloom {
+                    master.fx.bloom = 0.38;
+                }
+                let mut cpu_times = Vec::new();
+                let mut frame_times = Vec::new();
+                for tick in 0..90 {
+                    frame.sequence += 1;
+                    for pane in &mut panes {
+                        pane.ingest_input(&[], &frame);
+                    }
+                    let start = Instant::now();
+                    output.draw_preview(
+                        &mut Scene {
+                            master,
+                            panes: &mut panes,
+                            single: None,
+                            layers: &layers,
+                            background: Background::default(),
+                        },
+                        &frame,
+                        &theme,
+                        true,
+                        tick as f64 / 120.,
+                    );
+                    let cpu = start.elapsed();
+                    state
+                        .device
+                        .poll(wgpu::PollType::wait_indefinitely())
+                        .unwrap();
+                    if tick >= 20 {
+                        cpu_times.push(cpu.as_secs_f64() * 1000.);
+                        frame_times.push(start.elapsed().as_secs_f64() * 1000.);
+                    }
+                }
+                cpu_times.sort_by(f64::total_cmp);
+                frame_times.sort_by(f64::total_cmp);
+                eprintln!(
+                    "{label}, {}x{}, bloom={bloom}: CPU median {:.2} ms, frame median {:.2} ms, p95 {:.2} ms",
+                    size[0], size[1], cpu_times[35], frame_times[35], frame_times[66]
+                );
+            }
+        }
+    }
+    assert!(block_on(scope.pop()).is_none());
 }

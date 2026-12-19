@@ -11,14 +11,6 @@
   "runtime": "bundled_native",
   "visualizers": [
     {
-      "id": "io.symphos.season-one.cathedral",
-      "name": "Cathedral",
-      "summary": "Resonant architecture of light",
-      "category": "imagined_worlds",
-      "settings_version": 1,
-      "entrypoint": "Cathedral"
-    },
-    {
       "id": "io.symphos.season-one.asterion",
       "name": "Asterion",
       "summary": "Recursive crystalline growth",

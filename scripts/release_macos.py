@@ -65,11 +65,11 @@ def main():
         with tempfile.TemporaryDirectory(prefix="symphos-release-") as temporary:
             app = Path(temporary) / "Symphos.app"
             shutil.copytree(ROOT / "target/macos/Symphos.app", app)
-            # No entitlements disabling library validation or executable memory.
+            # Allow user-selected hardware audio inputs under the hardened runtime.
             keychain = os.environ.get("SYMPHOS_SIGN_KEYCHAIN")
             signing_keychain = ["--keychain", keychain] if keychain else []
             notary_keychain = ["--keychain", keychain] if keychain else []
-            run("codesign", "--force", "--options", "runtime", "--timestamp", "--sign", identity, *signing_keychain, str(app))
+            run("codesign", "--force", "--options", "runtime", "--entitlements", str(ROOT / "assets/macos/AudioInput.entitlements"), "--timestamp", "--sign", identity, *signing_keychain, str(app))
             submission = Path(temporary) / "submission.zip"
             run("ditto", "-c", "-k", "--keepParent", str(app), str(submission))
             result = output("xcrun", "notarytool", "submit", str(submission), "--keychain-profile", profile, *notary_keychain, "--wait", "--timeout", "30m", "--output-format", "json")

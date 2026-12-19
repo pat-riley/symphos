@@ -26,6 +26,7 @@ impl DemoEngine {
         );
         let stop = Arc::new(AtomicBool::new(false));
         let signal_stop = stop.clone();
+        let reliability = std::env::args().any(|arg| arg.starts_with("--reliability-seconds="));
         let worker = thread::Builder::new()
             .name("symphos-demo".into())
             .spawn(move || {
@@ -33,7 +34,12 @@ impl DemoEngine {
                 let mut cursor = 0_u64;
                 while !signal_stop.load(Ordering::Acquire) {
                     for _ in 0..480 {
-                        if producer.push(signal(cursor)).is_err() {
+                        let sample = if reliability {
+                            reliability_signal(cursor)
+                        } else {
+                            signal(cursor)
+                        };
+                        if producer.push(sample).is_err() {
                             drops.fetch_add(1, Ordering::Relaxed);
                         }
                         cursor += 1;
@@ -96,6 +102,39 @@ fn signal(index: u64) -> [f32; 2] {
             + 0.07 * shimmer * (std::f64::consts::TAU * 2200.0 * time).sin()) as f32,
     ]
 }
+
+/// Deterministic musical diagnostic input with quiet passages, percussion,
+/// melody, stereo contrast and periodic silence. Never sent to speakers.
+fn reliability_signal(index: u64) -> [f32; 2] {
+    use std::f64::consts::TAU;
+    let time = index as f64 / 48_000.;
+    let beat = time * 2.;
+    let kick_time = beat.fract() * 0.5;
+    let kick = (TAU * (48. * kick_time + 2.0 * (1. - (-kick_time * 30.).exp()))).sin()
+        * (-kick_time * 20.).exp()
+        * 0.37;
+    let note = [55., 65.406, 49., 73.416][(beat as usize / 8) % 4];
+    let voice = |frequency: f64| (TAU * frequency * time).sin();
+    let bass = (voice(note) + 0.18 * voice(note * 2.)) * 0.17 * (1. - (-kick_time * 24.).exp());
+    let arpeggio = [1., 1.5, 2., 2.5, 3., 2., 1.5, 1.][(beat * 2.) as usize % 8];
+    let lead = voice(note * 4. * arpeggio) * (-((beat * 2.).fract()) * 3.).exp() * 0.10;
+    let chime = voice(6300.) * voice(8021.) * (-((beat * 4.).fract()) * 19.).exp() * 0.11;
+    let chord = (voice(note * 4.) + voice(note * 5.) + voice(note * 6.)) * 0.035;
+    let bar = time.rem_euclid(120.);
+    let gain = if bar < 20. {
+        0.13
+    } else if bar < 100. {
+        0.75
+    } else if bar < 106. {
+        0.
+    } else {
+        1.
+    };
+    [
+        ((kick + bass + lead + chord + chime) * gain).clamp(-0.98, 0.98) as f32,
+        ((kick + bass + lead * 0.6 + chord * 1.1 - chime * 0.75) * gain).clamp(-0.98, 0.98) as f32,
+    ]
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -113,5 +152,23 @@ mod tests {
             thread::sleep(Duration::from_millis(5));
         }
         assert!(engine.analysis.snapshot.load().rms[0] > 0.01);
+    }
+    #[test]
+    fn reliability_score_exercises_silence_quiet_and_loud_stereo() {
+        for seconds in [1, 35, 101, 108] {
+            let rms = (0..4800)
+                .map(|i| {
+                    let stereo = reliability_signal(seconds * 48000 + i);
+                    assert!(stereo.iter().all(|v| v.is_finite() && v.abs() <= 0.98));
+                    stereo[0] * stereo[0] + stereo[1] * stereo[1]
+                })
+                .sum::<f32>()
+                / 9600.;
+            match seconds {
+                1 => assert!(rms > 0.0001 && rms < 0.01),
+                101 => assert_eq!(rms, 0.),
+                _ => assert!(rms > 0.005),
+            }
+        }
     }
 }
