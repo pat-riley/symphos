@@ -68,6 +68,31 @@ fn palette_control(
     }
 }
 impl ParticleWaves {
+    pub(super) fn studio_look(&mut self) {
+        let s = &mut self.settings;
+        s.zoom = 1.3;
+        s.auto_orbit = true;
+        s.orbit_speed = 0.07;
+        s.color_blend = 0.8;
+        s.audio_size = 0.9;
+        s.audio_light = 1.1;
+        s.glow = 0.6;
+        if self.sculptural {
+            s.bloom.curl = 1.05;
+            s.bloom.bend = 1.7;
+            s.bloom.cloud = 0.35;
+            s.bloom.chroma = 0.27;
+        } else {
+            s.mode = 2;
+            s.layer_count = 3;
+            s.turns = 1.7;
+            s.height = 2.2;
+            s.ripple = 0.45;
+            s.drift_fraction = 0.32;
+            s.aperture = 0.42;
+        }
+    }
+
     pub(super) fn current_palette(&self) -> crate::colors::Palette {
         {
             let s = &self.settings;

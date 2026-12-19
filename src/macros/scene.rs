@@ -43,6 +43,7 @@ impl SceneMacros {
             layers: Vec::new(),
         });
         look.master = Some(crate::layers::Master {
+            color: None,
             cc: None,
             ..self.master
         });
@@ -51,6 +52,7 @@ impl SceneMacros {
     pub fn recall_mix(&mut self, index: usize, panes: &mut [ModulePane]) {
         if let Some(master) = self.snapshots.looks[index].as_ref().and_then(|l| l.master) {
             self.master = crate::layers::Master {
+                color: self.master.color,
                 cc: self.master.cc,
                 ..master
             };

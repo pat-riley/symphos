@@ -153,24 +153,37 @@ impl<T: Numeric + Display> Parameter<'_, T> {
                 response.help_text(format!("Macro {} · {}\n{} · depth {:+.0}%\nBase {:.3} · current {:.3}",
                     m.macro_index,m.source,if m.enabled {"Modulating"} else {"Bypassed"},m.depth*100.0,before,m.current));
             }
+            if modulation.is_none() && let Some((context,spec))=&descriptor && let Some(index)=crate::macros::mapped_slot(ui.ctx(),context,&spec.field) {
+                label_ui.add(egui::Label::new(egui::RichText::new(format!("{}",index+1)).size(10.0).color(ui.visuals().selection.bg_fill))).help_text(format!("Mapped to Macro {}. Right-click to show its controls.",index+1));
+            }
             if midi_mapped {
                 label_ui.add(egui::Label::new(egui::RichText::new("M").small().color(ui.visuals().selection.stroke.color)))
                     .help_text("MIDI controller assigned. Right-click to relearn or remove; Settings → MIDI lists all scene mappings.");
             }
             label_ui.add(egui::Label::new(self.text.as_ref()).truncate());
-            if let Some((context, spec)) = &descriptor {
-                let drag=label_ui.interact(label_rect,label_ui.id().with("macro-parameter-drag"),egui::Sense::drag())
+            let label_response = if let Some((context, spec)) = &descriptor {
+                let mapping = crate::macros::armed_slot(ui.ctx());
+                let drag=label_ui.interact(label_rect,label_ui.id().with("macro-parameter-drag"),egui::Sense::click_and_drag())
                     .help_text(modulation.as_ref().map_or_else(|| "Drag this parameter label onto a macro slot".into(), |m| {
                         format!("Macro {} · {}\n{} · depth {:+.0}%\nBase {:.3} · current {:.3}\nDrag this label onto a macro slot to reassign it.",
                             m.macro_index,m.source,if m.enabled {"Modulating"} else {"Bypassed"},m.depth*100.0,before,m.current)
                     }));
+                if mapping.is_some() {
+                    let color = ui.visuals().selection.bg_fill;
+                    ui.painter().rect_stroke(label_rect, 2.0, egui::Stroke::new(if drag.hovered() {2.0} else {1.0},color), egui::StrokeKind::Inside);
+                    if drag.clicked() {
+                        crate::macros::map_clicked_parameter(ui.ctx(),crate::macros::ParameterDrag { context: context.clone(), spec: spec.clone() });
+                    }
+                }
                 if drag.drag_started() {
                     drag.dnd_set_drag_payload(crate::macros::ParameterDrag {
                         context: context.clone(), spec: spec.clone()
                     });
                 }
-                crate::workspace_ui::drag_cursor(drag);
-            }
+                Some(crate::workspace_ui::drag_cursor(drag))
+            } else {
+                None
+            };
 
             let field_width = (width - label_width - ui.spacing().item_spacing.x).min(ui.available_width()).max(32.0);
             let (rect, mut response) = ui.allocate_exact_size(
@@ -318,30 +331,43 @@ impl<T: Numeric + Display> Parameter<'_, T> {
                     if value > *self.safe.start() { node.add_action(egui::accesskit::Action::Decrement); }
                 }
             });
-            response.help_fallback(|| format!("{}\n{}\n\nDrag anywhere to adjust; Shift-drag for fine control. Click the number or press Enter for exact entry; double-click beside the number to reset to {}. Safe input: {} to {}.", self.text, crate::help::control_description(&self.text), self.default, self.safe.start(), self.safe.end()))
+            let response = response.help_fallback(|| format!("{}\n{}\n\nDrag anywhere to adjust; Shift-drag for fine control. Click the number or press Enter for exact entry; double-click beside the number to reset to {}. Safe input: {} to {}.", self.text, crate::help::control_description(&self.text), self.default, self.safe.start(), self.safe.end()));
+            (response, label_response)
         });
         if T::INTEGRAL {
             value = value.round();
         }
         value = value.clamp(*self.safe.start(), *self.safe.end());
         *self.value = T::from_f64(value);
-        let mut response = inner.inner.union(inner.response);
+        let (field_response, label_response) = inner.inner;
+        let mut response = field_response.union(inner.response);
         if let Some((target, spec)) = &descriptor {
-            crate::dropdown::context_popup(ui, egui::Popup::context_menu(&response)).show(|ui| {
-                ui.strong(&spec.label);
-                ui.weak(format!(
-                    "Range {}–{} · default {}",
-                    spec.min, spec.max, spec.default
-                ));
-                if ui.button("Reset to default").clicked() {
-                    *self.value = self.default;
-                    ui.close();
-                }
-                crate::dropdown::menu_separator(ui);
-                crate::midi::mapping::menu(ui, target, spec);
-                #[cfg(target_os = "macos")]
-                crate::controller::menu(ui, target, spec);
-            });
+            let menu_response =
+                label_response.map_or_else(|| response.clone(), |label| response.union(label));
+            crate::dropdown::context_popup(ui, egui::Popup::context_menu(&menu_response)).show(
+                |ui| {
+                    ui.strong(&spec.label);
+                    ui.weak(format!(
+                        "Range {}–{} · default {}",
+                        spec.min, spec.max, spec.default
+                    ));
+                    if ui.button("Reset to default").clicked() {
+                        *self.value = self.default;
+                        ui.close();
+                    }
+                    crate::dropdown::menu_separator(ui);
+                    crate::macros::parameter_menu(
+                        ui,
+                        &crate::macros::ParameterDrag {
+                            context: target.clone(),
+                            spec: spec.clone(),
+                        },
+                    );
+                    crate::midi::mapping::menu(ui, target, spec);
+                    #[cfg(target_os = "macos")]
+                    crate::controller::menu(ui, target, spec);
+                },
+            );
         }
         if self.value.to_f64() != before {
             response.mark_changed();

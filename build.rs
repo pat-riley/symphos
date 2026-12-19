@@ -13,6 +13,7 @@ fn sources(path: &Path, files: &mut Vec<std::path::PathBuf>) {
 fn build_macos_capture() {
     cc::Build::new()
         .file("src/audio/macos_capture.m")
+        .file("src/audio/macos_input.m")
         .file("src/project_menu.m")
         .file("src/window_chrome.m")
         .file("src/power.m")
@@ -21,15 +22,19 @@ fn build_macos_capture() {
         .file("src/midi/macos.m")
         .file("src/controller/macos.m")
         .file("src/recording/encoder.m")
+        .file("src/media/video.m")
         .flag("-fobjc-arc")
         .flag("-std=c11")
         .flag("-mmacosx-version-min=14.2")
         .warnings_into_errors(true)
         .compile("symphos_capture");
     println!("cargo:rustc-link-lib=framework=CoreAudio");
+    println!("cargo:rustc-link-lib=framework=AudioToolbox");
     println!("cargo:rustc-link-lib=framework=AVFoundation");
     println!("cargo:rustc-link-lib=framework=CoreMedia");
     println!("cargo:rustc-link-lib=framework=CoreVideo");
+    println!("cargo:rustc-link-lib=framework=CoreGraphics");
+    println!("cargo:rustc-link-lib=framework=ImageIO");
     println!("cargo:rustc-link-lib=framework=CoreMIDI");
     println!("cargo:rustc-link-lib=framework=GameController");
     println!("cargo:rustc-link-lib=framework=Foundation");

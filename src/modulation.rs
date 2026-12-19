@@ -1,6 +1,7 @@
 //! Capture-independent musical controls. Settings are saved; envelopes and meters are not.
 use crate::analysis::{AnalysisFrame, FrequencyBin};
 use serde::{Deserialize, Serialize};
+use std::sync::{Arc, OnceLock};
 
 pub(crate) mod ui;
 
@@ -9,27 +10,48 @@ const MAX_ROUTES: usize = 24;
 
 #[derive(Clone, Debug)]
 pub struct AudioFeatures {
-    frequencies: Vec<f32>,
-    powers: Vec<f64>,
+    // A pane can level-match these features without rebuilding FFT prefix sums.
+    frequencies: Arc<[f32]>,
+    powers: Arc<[f64]>,
+    gain: f32,
     pub spectrum: [f32; 96],
     pub(crate) rms: f32,
     pub(crate) balance: f32,
+    pub(crate) stereo_rms: f32,
+    pub(crate) short_rms: f32,
 }
 impl AudioFeatures {
     pub fn new(bins: &[FrequencyBin], rms: f32, stereo: [f32; 2]) -> Self {
-        let mut bins: Vec<_> = bins
-            .iter()
-            .filter(|b| b.frequency_hz.is_finite() && b.magnitude.is_finite() && b.magnitude >= 0.0)
-            .collect();
-        bins.sort_by(|a, b| a.frequency_hz.total_cmp(&b.frequency_hz));
-        let mut powers = vec![0.0];
-        for b in &bins {
+        let valid = |b: &&FrequencyBin| {
+            b.frequency_hz.is_finite() && b.magnitude.is_finite() && b.magnitude >= 0.0
+        };
+        let mut frequencies = Vec::with_capacity(bins.len());
+        let mut powers = Vec::with_capacity(bins.len() + 1);
+        powers.push(0.0);
+        let mut append = |b: &FrequencyBin| {
+            frequencies.push(b.frequency_hz);
             powers.push(powers.last().copied().unwrap_or(0.0) + f64::from(b.magnitude).powi(2));
+        };
+        // Real analyzer frames already arrive in frequency order. Support
+        // unordered synthetic/imported frames without sorting every capture.
+        let ordered = bins
+            .windows(2)
+            .all(|pair| pair[0].frequency_hz <= pair[1].frequency_hz);
+        if ordered {
+            bins.iter().filter(valid).for_each(&mut append);
+        } else {
+            let mut ordered: Vec<_> = bins.iter().filter(valid).collect();
+            ordered.sort_unstable_by(|a, b| a.frequency_hz.total_cmp(&b.frequency_hz));
+            ordered.into_iter().for_each(&mut append);
         }
         let sum = stereo[0] + stereo[1];
+        let stereo_rms = ((finite(stereo[0], 0.0).powi(2) + finite(stereo[1], 0.0).powi(2)) * 0.5)
+            .sqrt()
+            .max(finite(rms, 0.0));
         let mut features = Self {
-            frequencies: bins.iter().map(|b| b.frequency_hz).collect(),
-            powers,
+            frequencies: frequencies.into(),
+            powers: powers.into(),
+            gain: 1.0,
             spectrum: [0.0; 96],
             rms: finite(rms, 0.0).max(0.0),
             balance: if sum.is_finite() && sum > 0.0001 {
@@ -37,11 +59,32 @@ impl AudioFeatures {
             } else {
                 0.0
             },
+            stereo_rms,
+            short_rms: stereo_rms,
         };
-        features.spectrum = std::array::from_fn(|i| {
-            let (lo, hi) = band_range(20.0, 20_000.0, i, 96);
-            ((20.0 * features.band(lo, hi).max(1e-9).log10() + 90.0) / 90.0).clamp(0.0, 1.0)
+        features.refresh_spectrum();
+        features
+    }
+    pub(crate) fn with_short_rms(mut self, rms: f32) -> Self {
+        self.short_rms = finite(rms, self.stereo_rms).max(0.0);
+        self
+    }
+    fn refresh_spectrum(&mut self) {
+        static RANGES: OnceLock<[(f32, f32); 96]> = OnceLock::new();
+        let ranges =
+            RANGES.get_or_init(|| std::array::from_fn(|i| band_range(20.0, 20_000.0, i, 96)));
+        self.spectrum = std::array::from_fn(|i| {
+            let (lo, hi) = ranges[i];
+            ((20.0 * self.band(lo, hi).max(1e-9).log10() + 90.0) / 90.0).clamp(0.0, 1.0)
         });
+    }
+    pub(crate) fn scaled(&self, gain: f32) -> Self {
+        let mut features = self.clone();
+        features.gain *= gain;
+        features.rms *= gain;
+        features.stereo_rms *= gain;
+        features.short_rms *= gain;
+        features.refresh_spectrum();
         features
     }
     pub fn band(&self, low: f32, high: f32) -> f32 {
@@ -49,7 +92,7 @@ impl AudioFeatures {
         let b = self
             .frequencies
             .partition_point(|f| *f < high || (high >= 20_000.0 && *f == high));
-        ((self.powers[b] - self.powers[a]).max(0.0).sqrt()) as f32
+        ((self.powers[b] - self.powers[a]).max(0.0).sqrt()) as f32 * self.gain
     }
 }
 // Logarithmic subdivisions keep equal musical width when layer counts change.
@@ -219,6 +262,10 @@ pub struct Route {
     pub response: Response,
     pub amount: f32,
     pub floor_db: f32,
+    /// New responses adapt immediately to audible material and preserve a
+    /// useful range below the recent peak. Legacy routes keep calibration.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub adaptive_response: bool,
     pub gain_db: f32,
     pub curve: f32,
     pub threshold: f32,
@@ -249,6 +296,7 @@ impl Default for Route {
             response: Response::Follow,
             amount: 1.0,
             floor_db: -66.0,
+            adaptive_response: false,
             gain_db: 0.0,
             curve: 2.0,
             threshold: 0.25,
@@ -323,8 +371,9 @@ impl ModulationSettings {
         }
         for route in &mut settings.routes {
             route.follow_input = true;
-            route.envelope.attack = 12.0;
-            route.envelope.release = 185.0;
+            route.adaptive_response = true;
+            route.envelope.attack = 8.0;
+            route.envelope.release = 135.0;
         }
         settings
     }
@@ -372,6 +421,7 @@ impl ModulationSettings {
         s.ambient = 1.0;
         for r in &mut s.routes {
             r.floor_db = floor;
+            r.adaptive_response = false;
             r.envelope.attack = attack;
             r.envelope.release = release;
         }
@@ -400,6 +450,10 @@ pub(crate) struct Voice {
     hold: f32,
     cooldown: f32,
     peak: f32,
+    reference_db: Option<f32>,
+    previous_db: Option<f32>,
+    baseline_db: Option<f32>,
+    silent_time: f32,
     pub(crate) fired: bool,
     pub input: f32,
     pub output: f32,
@@ -419,16 +473,62 @@ impl Voice {
         dt: f32,
     ) {
         self.fired = false;
-        let db = 20.0 * amplitude.max(1e-9).log10() + r.gain_db;
-        self.peak = (self.peak - dt * 3.0).max(db).max(-42.0);
-        let ceiling = if adaptive {
-            self.peak.max(r.floor_db + 12.0)
+        let raw_db = 20.0 * finite(amplitude, 0.0).max(1e-9).log10();
+        let db = raw_db + r.gain_db;
+        let mut new_hit = false;
+        let input = if r.adaptive_response {
+            // Calibrate on the first audible frame (no lengthy settling period
+            // on quiet songs), preserve rests and let the reference recover
+            // smoothly after louder material without raising the noise floor.
+            let audible = raw_db > r.floor_db;
+            if audible {
+                self.silent_time = 0.0;
+                let reference = self.reference_db.unwrap_or(raw_db);
+                self.reference_db = Some((reference - dt * 18.0).max(raw_db));
+            } else {
+                self.silent_time += dt;
+                if self.silent_time > 0.7 {
+                    self.reference_db = None;
+                }
+            }
+            let ceiling = if adaptive {
+                self.reference_db.unwrap_or(r.floor_db) + 3.0
+            } else {
+                -6.0
+            };
+            let floor = if adaptive {
+                (ceiling - 36.0).max(r.floor_db)
+            } else {
+                r.floor_db
+            };
+            let noise_gate = ((raw_db - r.floor_db) / 6.0).clamp(0.0, 1.0);
+            let input = ((db - floor) / (ceiling - floor).max(6.0))
+                .clamp(0.0, 1.0)
+                .powf(r.curve)
+                * noise_gate;
+            // Rising dB and the unscaled recent baseline keep onsets sensitive
+            // at different recording levels even while automatic gain changes.
+            let previous = self.previous_db.unwrap_or(r.floor_db).max(r.floor_db);
+            let baseline = self.baseline_db.unwrap_or(previous);
+            new_hit =
+                audible && raw_db > previous + 0.55 && raw_db - baseline > 2.0 + 12.0 * r.threshold;
+            let level = raw_db.max(r.floor_db);
+            self.previous_db = Some(level);
+            let tau = if level > baseline { 0.2 } else { 0.07 };
+            self.baseline_db = Some(baseline + (level - baseline) * (-(-dt / tau).exp_m1()));
+            input
         } else {
-            -6.0
+            // Preserve original project calibration and insert migration.
+            self.peak = (self.peak - dt * 3.0).max(db).max(-42.0);
+            let ceiling = if adaptive {
+                self.peak.max(r.floor_db + 12.0)
+            } else {
+                -6.0
+            };
+            ((db - r.floor_db) / (ceiling - r.floor_db))
+                .clamp(0.0, 1.0)
+                .powf(r.curve)
         };
-        let input = ((db - r.floor_db) / (ceiling - r.floor_db))
-            .clamp(0.0, 1.0)
-            .powf(r.curve);
         self.input = input;
         if r.response == Response::Follow {
             let ms = if input > self.value {
@@ -442,8 +542,11 @@ impl Voice {
             self.cooldown = (self.cooldown - dt).max(0.0);
             let gate = if r.response == Response::Transient {
                 if input > r.threshold
-                    && input - self.slow > r.threshold * 0.5
-                    && input > self.previous + 0.005
+                    && if r.adaptive_response {
+                        new_hit
+                    } else {
+                        input - self.slow > r.threshold * 0.5 && input > self.previous + 0.005
+                    }
                     && self.cooldown == 0.0
                 {
                     self.fired = true;

@@ -158,6 +158,7 @@ impl Default for ResonanceSettings {
                 count: 5,
                 alpha: [255; 8],
                 cyclic: false,
+                positions: None,
             }),
             color_by: ColorBy::Layer,
             reverse: false,
@@ -241,6 +242,23 @@ impl Default for Resonance {
     }
 }
 impl Resonance {
+    pub(super) fn studio_look(&mut self) {
+        let s = &mut self.settings;
+        s.petals = 5;
+        s.layers = 11;
+        s.twist = 17.0;
+        s.zoom = 1.35;
+        s.auto_orbit = true;
+        s.orbit_speed = 4.0;
+        s.black_canvas = false;
+        s.opacity = 0.18;
+        s.rim = 0.8;
+        s.spectrum_layout = SpectrumLayout::AroundPetals;
+        s.color_by = ColorBy::Petal;
+        s.spectrum_depth = 0.8;
+        s.attack_accent = 0.72;
+    }
+
     pub fn settings_snapshot(&self) -> ResonanceSettings {
         self.settings.clone()
     }

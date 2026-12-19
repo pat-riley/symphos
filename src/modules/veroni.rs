@@ -147,6 +147,16 @@ pub struct Veroni {
     balance: f32,
 }
 impl Veroni {
+    pub(super) fn studio_look(&mut self) {
+        self.settings.cells = 142;
+        self.settings.cell_fill = 0.14;
+        self.settings.rounding = 0.21;
+        self.settings.edge_pulse = 1.1;
+        self.settings.point_pulse = 1.3;
+        self.settings.glow = 0.8;
+        self.settings.link_opacity = 0.11;
+    }
+
     pub(crate) fn macro_controls() -> [super::performance::Control; 12] {
         use super::performance::Control;
         [

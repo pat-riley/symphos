@@ -85,6 +85,9 @@ impl Book {
             self.media = media;
         }
         if let Some(previous) = previous {
+            for asset in crate::media::files::scene_assets(&previous) {
+                crate::media::remember_asset(&mut self.media, asset.clone());
+            }
             for image in crate::media::scene_images(&previous) {
                 if !self
                     .scenes
@@ -103,6 +106,7 @@ impl Book {
             }
         }
         self.media.retain(|resource| match resource {
+            crate::media::Resource::Disk(_) => true,
             crate::media::Resource::Image(image) => !self
                 .scenes
                 .iter()
@@ -188,6 +192,7 @@ impl Book {
         !self.scenes.is_empty()
             && self.media.len() <= crate::media::MAX_ASSETS
             && self.media.iter().all(crate::media::Resource::valid)
+            && crate::media::files::valid_book(self)
             && self.scenes.len() <= MAX_SCENES
             && self.current().is_some()
             && self.scenes.iter().all(|s| {
@@ -274,6 +279,7 @@ impl Browser {
         ui: &mut egui::Ui,
         book: &Book,
         theme: &crate::theme::AppTheme,
+        library: &mut library::Library,
     ) -> Option<Action> {
         use crate::workspace_ui::NAV_CONTROL_HEIGHT as H;
         let mut action = None;
@@ -317,35 +323,45 @@ impl Browser {
             let current = book.current();
             let number = book.scenes.iter().position(|s| s.id == book.active_scene).unwrap_or(0)+1;
             let label = format!("{number:02} · {}", current.map_or_else(|| "Scene 1".into(), Scene::display_name));
-            let button = ui.add_sized([picker_width,H],egui::Button::new(label).truncate()).help_text("Scenes include signals, mappings, components and macros. Switching keeps your edits; File → Save Project saves every scene.");
-            let arrow = button.rect.right_center() - egui::vec2(11.0, 0.0);
+            let (label_rect, button)=ui.allocate_exact_size(egui::vec2(picker_width,H),egui::Sense::click());
+            if button.hovered(){ui.painter().rect_filled(label_rect,0.0,theme.selection.gamma_multiply(0.6));}
+            let text_rect=egui::Rect::from_min_max(label_rect.min+egui::vec2(8.0,0.0),label_rect.max-egui::vec2(24.0,0.0));
+            let galley=egui::WidgetText::from(label.clone()).into_galley(ui,Some(egui::TextWrapMode::Truncate),text_rect.width(),egui::FontId::proportional(12.0));
+            ui.painter_at(text_rect).galley(text_rect.center()-galley.size()*0.5,galley,text);
+            button.widget_info(||egui::WidgetInfo::labeled(egui::WidgetType::Button,true,&label));
+            let arrow = label_rect.right_center() - egui::vec2(11.0, 0.0);
             ui.painter().add(egui::Shape::convex_polygon(
-                vec![arrow + egui::vec2(-3.5, -2.0), arrow + egui::vec2(3.5, -2.0), arrow + egui::vec2(0.0, 2.5)],
-                text, egui::Stroke::NONE,
-            ));
-            egui::Popup::menu(&button).show(|ui| {
-                ui.set_min_width(300.0);
-                ui.strong("Project scenes");
-                egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
-                    for (i,scene) in book.scenes.iter().enumerate() {
-                        if ui.selectable_label(scene.id==book.active_scene,format!("{:02}   {}",i+1,scene.display_name())).clicked() { action=Some(Action::Switch(scene.id));ui.close(); }
+                vec![arrow + egui::vec2(-3.5,-2.0),arrow+egui::vec2(3.5,-2.0),arrow+egui::vec2(0.0,2.5)],text,egui::Stroke::NONE));
+            crate::dropdown::editor_popup(ui,egui::Popup::menu(&button).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside),theme).show(|ui| {
+                crate::workspace_ui::inspector_controls_style(ui,theme);
+                ui.visuals_mut().selection.bg_fill=theme.accent;
+                ui.set_width(420.0_f32.min(ui.ctx().content_rect().width()-32.0));
+                ui.horizontal(|ui| {
+                    ui.strong("Project scenes");
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui| {
+                        if ui.button("Library…").clicked(){action=Some(Action::Library);ui.close();}
+                    });
+                });
+                ui.separator();
+                let columns=((ui.available_width()+6.0)/103.0).floor().clamp(2.0,4.0) as usize;
+                egui::ScrollArea::vertical().max_height(330.0).show(ui,|ui| {
+                    if let Some(launch)=library.launch_grid(ui,book,columns) {
+                        let switch=matches!(launch,Action::Switch(_));
+                        action=Some(launch);
+                        if switch {ui.close();}
                     }
                 });
                 ui.separator();
-                for (label, command) in [("New empty scene",Action::New),("Duplicate current scene",Action::Duplicate)] {
-                    if ui.add_enabled(book.scenes.len()<MAX_SCENES,egui::Button::new(label)).clicked(){action=Some(command);ui.close();}
-                }
-                if let Some(scene)=current {
-                    if ui.button("Rename scene…").clicked(){self.rename=Some((scene.id,scene.name.clone()));ui.close();}
-                    ui.horizontal(|ui| {
-                        if ui.add_enabled(number>1,egui::Button::new("Move earlier")).clicked(){action=Some(Action::Move(scene.id,-1));ui.close();}
-                        if ui.add_enabled(number<book.scenes.len(),egui::Button::new("Move later")).clicked(){action=Some(Action::Move(scene.id,1));ui.close();}
-                    });
-                    if ui.add_enabled(book.scenes.len()>1,egui::Button::new("Delete scene…")).clicked(){self.delete=Some(scene.id);ui.close();}
-                }
-                ui.separator();
-                if ui.button("Visual preset library…").help_text("Apply an existing visual preset to this scene. It does not replace this scene's channels.").clicked(){action=Some(Action::Presets);ui.close();}
-                ui.small("Edits stay with each scene. Save the project to keep them on disk.");
+                ui.horizontal_wrapped(|ui| {
+                    for (label,command) in [("+ New scene",Action::New),("Duplicate",Action::Duplicate)] {
+                        if ui.add_enabled(book.scenes.len()<MAX_SCENES,egui::Button::new(label)).clicked(){action=Some(command);ui.close();}
+                    }
+                    if let Some(scene)=current {
+                        if ui.button("Rename…").clicked(){self.rename=Some((scene.id,scene.name.clone()));ui.close();}
+                        if ui.add_enabled(book.scenes.len()>1,egui::Button::new("Delete…")).clicked(){self.delete=Some(scene.id);ui.close();}
+                    }
+                });
+                if ui.button("Visual presets…").help_text("Apply an existing visual preset to the current scene.").clicked(){action=Some(Action::Presets);ui.close();}
             });
             if ui.add_enabled(book.scenes.len()>1,egui::Button::new("›").min_size(egui::Vec2::splat(H))).help_text("Next scene").clicked(){action=Some(Action::Switch(book.cycle(1)));}
             if ui.add_sized([64.0,H],egui::Button::new("Library")).help_text("Manage project scenes and reusable scene presets.").clicked(){action=Some(Action::Library);}

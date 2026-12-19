@@ -41,6 +41,55 @@ exist. Their presence does not establish release readiness or completion of the
 full layered scene-composition model described below. The longer-term areas
 should be read against this inventory rather than as a list of unstarted work.
 
+### 18 December studio upgrade
+
+- Master and layer effect racks use a chooser with individual bypass, removal and
+  editable parameter cards. Nine effects include soft focus, kaleidoscope,
+  chromatic aberration, hue shift and posterization. Bloom uses a reduced-resolution
+  halo and the original full-resolution source.
+- Signals provides automatic level matching and visual response presets for
+  punch, balanced, bass, groove, ambient and direct response. Additional guided
+  detectors include sub-bass, mids, treble, percussive attacks and beat phase.
+  The system audio and modulation strips share responsive plots and footer sizing.
+- Scenes use launch and library grids, including factory thumbnail previews,
+  reorder and searchable visual presets. Click **Map parameter** on an empty macro
+  and select an inspector label, or assign a parameter from its context menu.
+  A future grid controller can use the stable scene IDs behind the launcher.
+- Artistic starting looks use six new palettes, revised framing and motion,
+  a woven Filament knot and three additional Holographic Knot forms. The
+  Performance Studies pack adds Brass Tapestry, Prismatic Chamber and Violet Transit.
+- Cathedral is retired from the creation catalog, together with its Choir of Ice
+  starter scene. Existing projects retain the original visualizer and mappings.
+- Export supports H.264 and HEVC, three bitrate levels, stereo AAC, Rec.709 tags,
+  and measured recording FPS and drop counters. The recorder bounds GPU work
+  on saturation and extends a stalled final image through the audio endpoint.
+- Native playback and recording diagnostics run in an isolated development profile.
+  The harness exercises generated audio, simultaneous editor and audience output,
+  scenes, macros, effects, recovery checkpoints and landscape/portrait MP4 files.
+  Release qualification still requires real system capture, interfaces and display
+  configurations alongside the software-only durability test.
+
+The [December 18 verification report](verification/2026-12-18/README.md) records the completed one-hour native run, five decoded recordings, frame pacing and memory measurements. Full-resolution 4K remains below the 60 FPS target under the heavy shader fixture. External display and physical audio-device qualification remain open.
+
+### Project media and playback
+
+- Registered Image and Video components use the shared pane and mixer contract.
+  The Media drawer imports original files, shows thumbnails and supports drag to
+  split/replace or double-click to add. Native macOS video and GIF decoding use a
+  bounded worker with one latest frame; still images use ImageIO. Playback has
+  speed, play/pause, restart, trim/scrub, reverse, looping and ping-pong. Framing
+  parameters and opacity can be mapped to macros.
+- New saves use a named project folder with an Assets subfolder. Source bytes
+  remain on disk; portable scene documents retain stable media references.
+  Save As carries assets, relocated folders reopen, and legacy projects remain
+  readable. Unambiguous project folders discover manually added assets on open.
+  See [project media](media.md).
+- The Colors drawer has a direct New swatch action with name, color picker and
+  opacity, independent of the gradient editor's disclosure state.
+- Next milestone: audio-file tracks with media transport, seeking, loop regions,
+  per-track playback routing and recorded mix integration. Video playback is
+  currently silent; live input still drives audio analysis and recording.
+
 ### Visualizer packages and seasonal releases
 
 | Milestone | Status | Evidence or next acceptance check |
@@ -82,8 +131,9 @@ commands live in [the package guide](visualizer-packages.md).
 
 - Implemented per-pane audio routing in **Signals**. Each scene
   saves its connections. The strips show live input levels, spectra and response
-  modes where supported. **Modulation** holds audio responses, MIDI, and LFOs.
-  All routes still share one capture device.
+  modes where supported. **Signals** combines audio routing, responses, MIDI, and LFOs.
+  System playback remains active alongside independently selected macOS interface
+  inputs; physical multi-device validation is pending.
 - Improve transient, envelope, level and beat response alongside measured
   visualizer work. Plugin development remains deferred.
 - Share capture and reusable fast/detailed analysis between consumers. Keep
@@ -131,10 +181,15 @@ Existing projects and custom insert chains retain their behavior.
   targets, storage estimate, frame counts and audio drop reporting.
 - Implemented [Layers and output](output-performance.md) with editable source
   panes, drag ordering, Normal, Screen, Add and Multiply blending, and saved transforms.
+- Mixer pins Master on the right and supports layer-order dragging, pane routing,
+  24 blend modes and per-channel inspectors. Advanced blend modes composite on
+  the GPU. Master properties include live resolution, cadence, grading and
+  audience-window controls; Export owns the movie settings.
 - Added a Master preview and a Mixer with per-layer and Master effects, MIDI
   faders and A/B morphing. Dock the preview beside the scene by dragging it
   to a canvas edge. A/B controls live under **Scenes → Performance looks**.
-  Colors and Scenes drawers support live palette edits,
+  The Colors drawer lists factory and saved gradients in rows with a direct
+  stop editor, nonuniform positions and opacity. The Scenes drawer supports
   scene launches, transitions and reusable presets.
 - Added repeatable landscape and portrait tests using eight seconds of stereo
   audio through the analyzer, GPU renderer and H.264/AAC encoder. The controlled
@@ -205,8 +260,12 @@ above determine near-term delivery order:
 ## 1. Validate the analyzer foundation
 
 - Exercise microphone and system-output capture across device changes.
-- Allow each analyzer or visual component window to select its own audio input
-  instead of relying on one application-wide source.
+- Scene Signals now include the permanent system audio input, per-visualizer
+  routing, LFO/MIDI sources and audio detectors. macOS hardware inputs support
+  independent mono channels and adjacent stereo pairs selected by device UID.
+- Verify simultaneous system playback and multiple physical interface inputs
+  across different interface models, sample rates, and disconnect/reconnect cycles.
+- Extend independent hardware interface input selection to Linux.
 - Investigate application and virtual audio sources, including per-application
   streams, loopback devices, virtual cables, and DAW routing. Defer plugin
   protocols until the standalone routing requirements are understood.

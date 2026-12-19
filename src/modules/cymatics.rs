@@ -75,6 +75,23 @@ fn choice(ui: &mut egui::Ui, name: &str, value: &mut u32, options: &[&str], help
     });
 }
 impl Cymatics {
+    pub(super) fn studio_look(&mut self) {
+        let s = &mut self.settings;
+        s.apply_look(3);
+        s.quality = 2;
+        s.zoom = 1.38;
+        s.elevation = -0.62;
+        s.brightness = 1.4;
+        s.color_mode = 1;
+        s.display_rate = 0.43;
+        s.pattern_ms = 145.0;
+        s.displacement = 0.22;
+        s.glow = 0.5;
+        s.plate_opacity = 0.85;
+        s.roughness = 0.24;
+        s.grain_overlay = true;
+    }
+
     pub(super) fn current_palette(&self) -> crate::colors::Palette {
         self.settings.resolved_palette()
     }
@@ -400,7 +417,7 @@ impl Cymatics {
         };
         let az = s.light_angle.to_radians();
         let el = s.light_height.to_radians();
-        let (gradient, palette) = s.gpu_palette(theme);
+        let (gradient, palette, gradient_positions) = s.gpu_palette(theme);
         let frame = CymaticsFrame {
             clock: [
                 dt,
@@ -453,6 +470,7 @@ impl Cymatics {
             ],
             gradient,
             palette,
+            gradient_positions,
             plate_color: color(s.plate_color),
             color: [
                 s.color_mode as f32,
@@ -617,6 +635,8 @@ mod tests {
                 && v.get("Undertow").is_none()
                 && v.get("Tunnel").is_none()
                 && v.get("Hologram").is_none()
+                && v.get("Image").is_none()
+                && v.get("Video").is_none()
         });
         let upgraded: PaneState = serde_json::from_value(json).unwrap();
         assert_eq!(old, upgraded);
@@ -653,6 +673,7 @@ mod tests {
             count: 3,
             alpha: [255; 8],
             cyclic: true,
+            positions: None,
         });
         cymatics.set_palette(palette);
         let saved = cymatics.settings_snapshot();
@@ -660,7 +681,7 @@ mod tests {
             serde_json::from_value(serde_json::to_value(&saved).unwrap()).unwrap();
         assert_eq!(restored, saved);
         assert_eq!(restored.resolved_palette(), palette);
-        let (stops, info) = restored.gpu_palette(&theme);
+        let (stops, info, _) = restored.gpu_palette(&theme);
         assert_eq!(info, [3.0, 1.0, 0.0, 0.0]);
         assert_eq!(stops[1], [0.0, 1.0, 0.0, 1.0]);
         assert_eq!(restored.plate_color, legacy.plate_color);

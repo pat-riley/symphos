@@ -258,6 +258,7 @@ impl Tile {
             }
         }
     }
+    #[cfg(test)]
     pub fn geometry(&self, rect: Rect) -> (Vec<(usize, Rect)>, Vec<Divider>) {
         self.geometry_with_gaps(rect, true)
     }
@@ -383,6 +384,10 @@ pub fn valid_settings(value: &impl Serialize) -> bool {
             serde_json::Value::Object(map) if name == "external" && map.contains_key("records") => {
                 true
             }
+            serde_json::Value::Object(map) if map.contains_key("asset_id") => {
+                serde_json::from_value::<crate::media::files::AssetRef>(value.clone())
+                    .is_ok_and(|asset| asset.valid())
+            }
             serde_json::Value::Object(map) => map.iter().all(|(name, value)| bounded(value, name)),
             serde_json::Value::Array(values) => values.iter().all(|value| bounded(value, name)),
             _ => true,
@@ -395,7 +400,8 @@ fn valid_pane(pane: &PaneState) -> bool {
     if pane.instance_id.is_empty() || pane.instance_id.len() > 120 {
         return false;
     }
-    (pane.layer_image.is_none() || pane.layer.is_some())
+    (pane.channel_name.is_empty() || valid_name(&pane.channel_name))
+        && (pane.layer_image.is_none() || pane.layer.is_some())
         && pane.layer.is_none_or(|l| l.bounded() == l)
         && pane.gamepad.len() <= 256
         && pane.gamepad.iter().all(|b| b.parameter.valid())
@@ -404,6 +410,10 @@ fn valid_pane(pane: &PaneState) -> bool {
         && pane.milkdrop_presets.len() <= crate::milkdrop::preset::MAX_PRESETS
         && pane.milkdrop_presets.iter().all(|p| p.validate().is_ok())
         && pane.settings.len() == ModuleKind::ALL.len()
+        && pane
+            .settings
+            .iter()
+            .all(crate::modules::ModuleSettings::media_valid)
         && ModuleKind::ALL.into_iter().all(|kind| {
             pane.settings
                 .iter()
@@ -415,7 +425,7 @@ fn valid_pane(pane: &PaneState) -> bool {
         && valid_settings(pane)
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Session {
     #[serde(
         default,
@@ -434,6 +444,8 @@ pub struct Session {
     pub appearance: crate::theme::AppearancePreferences,
     #[serde(default = "default_render_fps")]
     pub render_fps: u32,
+    #[serde(default)]
+    pub output: crate::output::Preferences,
     pub version: u32,
     #[serde(default = "default_demo")]
     pub demo: bool,
@@ -609,7 +621,7 @@ impl PresetContent {
     }
     fn valid(&self) -> bool {
         match self {
-            Self::Component(settings) => valid_settings(settings),
+            Self::Component(settings) => settings.media_valid() && valid_settings(settings),
             Self::Layout(tree) | Self::View { layout: tree, .. } => {
                 let ids = tree.ids();
                 tree.valid(ids.len())
@@ -632,7 +644,7 @@ impl PresetContent {
         }
     }
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Preset {
     #[serde(default)]
     pub audio_inputs: Vec<crate::signals::audio::InputBus>,
@@ -1002,6 +1014,7 @@ impl Session {
                     && current.ids().iter().zip(panes).all(|(id, saved)| {
                         let current = &self.panes[*id];
                         current.kind == saved.kind
+                            && current.channel_name == saved.channel_name
                             && current.external == saved.external
                             && current.sections == saved.sections
                             && current.settings == saved.settings
@@ -1185,6 +1198,8 @@ mod tests {
                     && entry.get("Undertow").is_none()
                     && entry.get("Tunnel").is_none()
                     && entry.get("Hologram").is_none()
+                    && entry.get("Image").is_none()
+                    && entry.get("Video").is_none()
             });
         }
         let decoded = Session::decode(&serde_json::to_vec(&legacy).unwrap()).unwrap();
@@ -1230,6 +1245,8 @@ mod tests {
                     && entry.get("Undertow").is_none()
                     && entry.get("Tunnel").is_none()
                     && entry.get("Hologram").is_none()
+                    && entry.get("Image").is_none()
+                    && entry.get("Video").is_none()
             });
         }
         let decoded = Session::decode(&serde_json::to_vec(&legacy).unwrap()).unwrap();
@@ -1269,6 +1286,8 @@ mod tests {
                     && entry.get("Undertow").is_none()
                     && entry.get("Tunnel").is_none()
                     && entry.get("Hologram").is_none()
+                    && entry.get("Image").is_none()
+                    && entry.get("Video").is_none()
             });
         }
         let decoded = Session::decode(&serde_json::to_vec(&legacy).unwrap()).unwrap();
@@ -1301,6 +1320,8 @@ mod tests {
                     && s.get("Undertow").is_none()
                     && s.get("Tunnel").is_none()
                     && s.get("Hologram").is_none()
+                    && s.get("Image").is_none()
+                    && s.get("Video").is_none()
             });
             pane["macros"]["banks"].as_array_mut().unwrap().truncate(9);
             pane["macros"]["banks"][8][0]["depth"] = serde_json::json!(-0.75);
@@ -1346,6 +1367,8 @@ mod tests {
                     && s.get("Undertow").is_none()
                     && s.get("Tunnel").is_none()
                     && s.get("Hologram").is_none()
+                    && s.get("Image").is_none()
+                    && s.get("Video").is_none()
             });
             for settings in pane["settings"].as_array_mut().unwrap() {
                 if let Some(sphere) = settings.get_mut("Sphere") {
@@ -1391,6 +1414,8 @@ mod tests {
                     && s.get("Undertow").is_none()
                     && s.get("Tunnel").is_none()
                     && s.get("Hologram").is_none()
+                    && s.get("Image").is_none()
+                    && s.get("Video").is_none()
             });
             pane["macros"]["banks"].as_array_mut().unwrap().truncate(12);
             pane["macros"]["banks"][11][0]["depth"] = 0.6.into();
@@ -1438,6 +1463,8 @@ mod tests {
                     && s.get("Undertow").is_none()
                     && s.get("Tunnel").is_none()
                     && s.get("Hologram").is_none()
+                    && s.get("Image").is_none()
+                    && s.get("Video").is_none()
             });
             pane["macros"]["banks"].as_array_mut().unwrap().truncate(11);
             pane["macros"]["banks"][10][0]["depth"] = 0.7.into();
@@ -1503,6 +1530,7 @@ mod tests {
             macros_height: default_macros_height(),
             help_open: false,
             render_fps: 60,
+            output: Default::default(),
             analysis: AnalysisSettings::default(),
             meter_stereo: true,
             meter_channel: ChannelMode::StereoMix,
@@ -1741,6 +1769,66 @@ mod tests {
             foreground.as_secs_f64() * 100.0
         );
         drop(storage);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn recovery_skips_unchanged_jobs_and_retries_failed_writes() {
+        let dir = std::env::temp_dir().join(format!(
+            "symphos-recovery-cache-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("workspace.json");
+        let mut writer = recovery::Writer::new(path.clone());
+        let state = session();
+        let mut preset = Preset {
+            id: state.active_preset.clone(),
+            name: "Current layout".into(),
+            note: String::new(),
+            content: PresetContent::Layout(state.layout.as_ref().unwrap().canonical()),
+            audio_inputs: Vec::new(),
+            signals: Vec::new(),
+        };
+        let submit = |writer: &mut recovery::Writer, session: Session, preset: Option<Preset>| {
+            writer.submit(recovery::Job { session, preset }).unwrap();
+            writer.finish().unwrap()
+        };
+        let first = submit(&mut writer, state.clone(), Some(preset.clone()));
+        assert_eq!(first.modified, Some(false));
+        assert!(first.error.is_none());
+        assert!(!first.cached);
+        let repeated = submit(&mut writer, state.clone(), Some(preset.clone()));
+        assert!(repeated.cached && repeated.error.is_none());
+        assert_eq!(repeated.modified, Some(false));
+        preset.content = PresetContent::Layout(Tile::Pane(0));
+        let different_preset = submit(&mut writer, state.clone(), Some(preset.clone()));
+        assert_eq!(different_preset.modified, Some(true));
+        assert!(!different_preset.cached);
+        let repeated = submit(&mut writer, state.clone(), Some(preset.clone()));
+        assert!(repeated.cached);
+        assert_eq!(repeated.modified, Some(true));
+        let mut changed = state.clone();
+        changed.sidebar_width += 20.;
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        for _ in 0..2 {
+            let failed = submit(&mut writer, changed.clone(), Some(preset.clone()));
+            assert!(!failed.cached);
+            assert!(failed.error.is_some());
+        }
+        std::fs::remove_dir(&path).unwrap();
+        let recovered = submit(&mut writer, changed.clone(), Some(preset));
+        assert!(recovered.error.is_none() && !recovered.cached);
+        assert_eq!(
+            Session::load(&dir).unwrap().sidebar_width,
+            changed.sidebar_width
+        );
+        drop(writer);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

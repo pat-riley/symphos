@@ -36,12 +36,12 @@ all new visualizers. The upgrade treats the previous Classic LED launch setting
 as the old default. Existing panes and presets keep their saved colors.
 MilkDrop continues to use its own preset artwork.
 
-Choose **Appearance**, then open **Palette**. The 25 factory gradients include
-Moon dust, Porcelain, Tidal glass, Iridescence and Afterglow.
+Open **Colors** from the left toolbar to browse all gradients in rows, or choose **Palette** in the component’s Appearance inspector. The 31 factory gradients include
+Moon dust, Porcelain, Tidal glass, Iridescence and Afterglow, plus Copper patina,
+Bioluminescence, Alpenglow, Liquid metal, Black light and Coral reef.
 **Default colors** follows
 the automatic platform/development palette independently of the GUI skin. Existing Solar, Ion, Kiln, and Glacier presets remain compatible.
-The browser also lists your saved palettes. The strip below the picker previews
-the current gradient.
+The browser lists your saved palettes alongside the built-in gradients. The compact inspector and Settings picker supports typing a gradient name to filter the list. Choose a row to apply it to the selected visualizer. **Apply to all panes** copies the active gradient across compatible visualizers.
 
 These palettes style components independently of the application skin in
 Settings → Theme & Colors. Veroni maps multi-color gradients across sites;
@@ -63,26 +63,14 @@ The compact Viridis/Magma/Inferno/Plasma gradients use five color anchors.
 
 ## Edit and save
 
-Expand **Edit gradient & swatches**:
+The selected gradient is editable directly in Colors. Expand or collapse **Edit** to browse more palette rows. In the inspector, expand **Edit gradient & swatches** to access the same editor.
 
-1. Select a numbered stop. Its color button opens the shared movable Color
-   panel, with Hex, RGB, CSS, HSL, and HSB entry, an eyedropper, and hue/opacity
-   sliders. Drag the panel header to move it; X or Escape closes it. The panel
-   follows the inspector theme. An editable hex field also sits beside each
-   swatch. Eight-digit hex and CSS alpha values preserve opacity in saved
-   colors and gradients; older colors remain fully opaque.
-2. Add/remove stops (2–8), reverse the gradient, or turn the selected stop into a
-   solid color. Stop spacing is uniform. **Cyclic gradient** joins the last stop
-   back to the first; Flux's cyclic presets retain their original wrap behavior.
-3. Enter a name and **Save palette**. Reusing a name offers **Update palette**.
-4. Give a selected color a name and **Save selected color** to create a swatch.
-   Click a swatch to apply it to the selected gradient stop.
+1. Click the gradient bar to add a stop with the color at that position. Drag the handles to move stops, or enter their position as a percentage. Select a handle to edit its color using the shared color picker, hex entry and opacity controls.
+2. Use **− Stop** or Delete to remove the selected stop (2–8 stops). Reverse flips the gradient and **Solid** fills it with the selected color. Cyclic blends the last stop back to the first.
+3. Enter a name and click **Save palette**. Reusing a name offers **Update palette**. Saved gradients appear in the library alongside the factory gradients.
+4. In the Colors drawer, use **+ New swatch** to create a named color with the same picker, hex field and opacity controls. The draft starts from the selected gradient stop. **Save swatch** adds it to the library, and **Update swatch** replaces an existing color with the same name. Click any saved swatch to apply it to the selected gradient stop. In the inspector, expand **Swatches** to save the selected color or reuse one.
 
-Use **Manage saved palettes** to apply or delete a library entry. Right-click a
-swatch to see its name or delete it. Deleting a saved palette does not change
-components already using its colors. The library supports 64 palettes and 64
-swatches, with names up to 40 characters. Edits apply immediately; no capture or
-history reset is needed.
+Right-click a saved gradient or swatch to delete it from the library. Existing components retain their colors. The library supports 64 palettes and 64 swatches, with names up to 40 characters. Edits apply immediately and preserve simulation history.
 
 ## Storage and portability
 
@@ -92,7 +80,7 @@ configuration directory for the regular app. Dev and regular libraries are
 separate. Writes replace the file atomically. Invalid libraries are retained as
 `colors.rejected.json`; failures show a notice instead of silently losing data.
 
-Custom palettes embed their stops and cyclic setting directly in component
+Custom palettes embed their colors, stop positions, opacity and cyclic setting directly in component
 snapshots. Copy/paste, full-view presets, component presets, and restored
 workspaces therefore carry their colors without requiring the same library on
 another computer. Library names are labels for reusable color data, rather than

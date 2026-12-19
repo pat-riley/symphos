@@ -18,8 +18,8 @@ Three validated manifests own catalog identity, names, summaries and categories:
 | Package | Content | Current distribution |
 | --- | --- | --- |
 | `io.symphos.core` | Spectrum, Waveform, Spectrogram, Stereometer, Oscilloscope | Bundled, free |
-| `io.symphos.studio` | Sixteen artistic and 3D visualizers, including Spectrum Tunnel and Holographic Knot | Bundled, free |
-| `io.symphos.season-one` | Cathedral, Asterion, Undertow | Bundled, free |
+| `io.symphos.studio` | Eighteen artistic, 3D and media components, including Spectrum Tunnel and Holographic Knot | Bundled, free |
+| `io.symphos.season-one` | Asterion, Undertow | Bundled, free |
 
 The browser reads these manifests instead of a second hand-maintained component
 list. Stable IDs survive display-name and package ordering changes; the app checks
@@ -33,7 +33,7 @@ cargo run -p symphos-visualizer-sdk --bin symphos-visualizer-check -- visualizer
 
 ## Install the free Season 1 pilot
 
-The normal launch includes all 24 built-ins. Launch with `--core-suite` to
+The normal launch offers 25 built-ins, including Image and Video. Launch with `--core-suite` to
 start with five sound tools and activate installed seasons. From a source
 checkout, run these commands in order. The export command creates a new file.
 
@@ -44,8 +44,8 @@ cargo run --locked -- --install-season /tmp/imagined-worlds.symphos-pack
 cargo run --locked -- --core-suite
 ```
 
-The visualizer browser and Create menu now include Cathedral, Asterion and
-Undertow. The scene gallery includes their three starter scenes. Save a scene
+The visualizer browser and Create menu include Asterion and Undertow.
+The scene gallery includes their two starter scenes. Save a scene
 as a project, quit, run the following commands, then open the project again.
 
 ```sh
@@ -59,7 +59,7 @@ visualizer. Packages live in `visualizer-packages/` inside the app's local data
 directory. For an isolated development profile use `--features development`,
 pass `--dev` on **every** command and set `SYMPHOS_DEV_DIR` to a temporary directory.
 
-The pack carries one reviewed shader, its manifest and three starting looks.
+The pack carries one reviewed shader, its manifest and two starting looks.
 Versions in the 0.1.x series can revise form, flow, twist and glow within their
 declared bounds. Installing a compatible file stages and replaces the local copy.
 Reinstalling a previous file rolls back the starting looks. Saved scene values
@@ -68,6 +68,10 @@ take precedence over installed defaults. The host performs these reads locally.
 The executable still contains the reviewed implementations. The pilot accepts
 the known Season 1 descriptors and exact shader source. New renderer code,
 arbitrary shaders, package signing, remote catalogs and commerce remain future work.
+
+Cathedral was retired from new creations along with its Choir of Ice factory
+scene. Older Season 1 packages remain installable, and saved Cathedral panes
+retain their original settings and mappings and continue to render.
 
 ## Persistence and runtime
 

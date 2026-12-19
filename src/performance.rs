@@ -66,6 +66,7 @@ pub struct Monitor {
     cpu: VecDeque<f32>,
     panes: BTreeMap<String, f32>,
     pub context: Context,
+    pub master: Option<([u32; 2], u32, f32, u64)>,
     started: Option<Instant>,
     frames: u64,
     slow_frames: u64,
@@ -112,8 +113,9 @@ impl Monitor {
         {
             self.last_capture = Some(Instant::now());
             let c = self.context;
+            let (size, target, actual, skipped) = self.master.unwrap_or(([0, 0], 0, 0., 0));
             let line = format!(
-                "{:.3},{},{},{:.3},{:.3},{:.3},{:.3},{},{:.3},{},{},{},{},{},{}",
+                "{:.3},{},{},{:.3},{:.3},{:.3},{:.3},{},{:.3},{},{},{},{},{},{},{},{},{},{:.3},{}",
                 self.started.map_or(0.0, |t| t.elapsed().as_secs_f64()),
                 self.frames,
                 c.target,
@@ -128,7 +130,12 @@ impl Monitor {
                 c.panes,
                 c.signals,
                 c.paused,
-                c.minimized
+                c.minimized,
+                size[0],
+                size[1],
+                target,
+                actual,
+                skipped
             );
             if !self.capture.as_ref().unwrap().sample(line) {
                 self.capture = None;
@@ -188,6 +195,12 @@ impl Monitor {
             ui.painter().hline(rect.x_range(),y(budget),egui::Stroke::new(1.0,ui.visuals().selection.bg_fill));
             let points: Vec<_> = self.intervals.iter().enumerate().map(|(i,ms)| egui::pos2(rect.left()+i as f32/599.0*rect.width(),y(*ms))).collect();
             if points.len()>1 {ui.painter().add(egui::Shape::line(points,egui::Stroke::new(1.0,Color32::from_rgb(80,190,180))));}
+            if let Some((size, target, actual, skipped)) = self.master {
+                ui.separator();
+                ui.strong("Master render");
+                ui.label(format!("{} × {} px · {:.1} / {target} FPS", size[0], size[1], actual));
+                ui.label(format!("Frames skipped while GPU was busy: {skipped}"));
+            }
             ui.separator(); ui.strong("Current visualizer CPU preparation");
             for (label, ms) in &self.panes { ui.horizontal(|ui| {ui.label(label);ui.monospace(format!("{ms:.2} ms"));}); }
             ui.weak("GPU execution is asynchronous and is not included in these CPU timings. Display scheduling, recording, window occlusion and other apps can affect frame intervals. 120 FPS requires a compatible display and a scene that fits its 8.33 ms budget.");

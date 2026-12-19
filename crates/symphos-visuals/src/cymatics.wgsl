@@ -1,4 +1,4 @@
-struct Frame {clock:vec4f,geometry:vec4f,motion:vec4f,grains:vec4f,recycling:vec4f,lifecycle:vec4f,surface:vec4f,light:vec4f,direction:vec4f,view:vec4f,axis_x:vec4f,axis_y:vec4f,axis_z:vec4f,camera:vec4f,gradient:array<vec4f,8>,palette:vec4f,plate_color:vec4f,color:vec4f,output:vec4f}
+struct Frame {clock:vec4f,geometry:vec4f,motion:vec4f,grains:vec4f,recycling:vec4f,lifecycle:vec4f,surface:vec4f,light:vec4f,direction:vec4f,view:vec4f,axis_x:vec4f,axis_y:vec4f,axis_z:vec4f,camera:vec4f,gradient:array<vec4f,8>,palette:vec4f,plate_color:vec4f,color:vec4f,output:vec4f,gradient_positions:array<vec4f,2>}
 @group(0) @binding(0) var<uniform> f:Frame;
 @group(0) @binding(1) var<storage,read> field:array<vec4f>;
 // Render pipeline uses the same binding as read-only; compute alone writes it.
@@ -46,6 +46,7 @@ fn tone(c:vec3f)->vec3f {let rgb=clamp(c,vec3f(0),vec3f(1));return select(rgb,po
 fn palette(t:f32)->vec3f {
  let u=clamp(pow(clamp(t*f.color.y+f.color.z,0.0,1.0),f.color.w),0.0,1.0);
  let n=u32(clamp(f.palette.x,2.0,8.0));
+ if f.palette.w>0.5 { return positioned_gradient(f.gradient,f.gradient_positions,n,f.palette.y>0.5,u,1.0).rgb; }
  if f.palette.y>0.5 {
     let x=fract(u)*f32(n);let i=u32(x);
     return mix(f.gradient[i%n].rgb,f.gradient[(i+1u)%n].rgb,fract(x));
@@ -56,6 +57,7 @@ fn palette(t:f32)->vec3f {
 fn palette_alpha(t:f32)->f32 {
  let u=clamp(pow(clamp(t*f.color.y+f.color.z,0.0,1.0),f.color.w),0.0,1.0);
  let n=u32(clamp(f.palette.x,2.0,8.0));
+ if f.palette.w>0.5 { return positioned_gradient(f.gradient,f.gradient_positions,n,f.palette.y>0.5,u,1.0).a; }
  if f.palette.y>0.5 {
     let x=fract(u)*f32(n);let i=u32(x);
     return mix(f.gradient[i%n].a,f.gradient[(i+1u)%n].a,fract(x));

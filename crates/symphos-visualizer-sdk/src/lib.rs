@@ -38,15 +38,17 @@ pub enum Category {
     Surfaces,
     ImaginedWorlds,
     Shaders,
+    Media,
 }
 impl Category {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Primitives,
         Self::ThreeDimensional,
         Self::Particles,
         Self::Surfaces,
         Self::ImaginedWorlds,
         Self::Shaders,
+        Self::Media,
     ];
     pub fn label(self) -> &'static str {
         match self {
@@ -56,6 +58,7 @@ impl Category {
             Self::Surfaces => "Surfaces & Patterns",
             Self::ImaginedWorlds => "Imagined Worlds",
             Self::Shaders => "Shader Visuals",
+            Self::Media => "Media",
         }
     }
 }

@@ -6,34 +6,39 @@ use crate::{
 };
 use eframe::egui::{self, Align, FontId, Layout, Pos2, Rect, RichText, Sense, Stroke, Vec2};
 
-pub(crate) const HEIGHT: f32 = 50.0;
-pub(crate) const DOCK_CONTROL_HEIGHT: f32 = 38.0;
-const SIDE_PADDING: f32 = 12.0;
-const SECTION_SPACING: f32 = 8.0;
+pub(crate) const HEIGHT: f32 = 64.0;
+pub(crate) const DOCK_CONTROL_HEIGHT: f32 = HEIGHT;
+const SIDE_PADDING: f32 = 16.0;
+const SECTION_SPACING: f32 = 12.0;
+const STATUS_GROUP_MIN_WIDTH: f32 = 860.0;
 
 fn capture_bounds(bounds: Rect) -> Rect {
-    let width = if bounds.width() >= 720.0 { 106.0 } else { 62.0 };
+    let width = if bounds.width() >= 820.0 {
+        124.0
+    } else if bounds.width() >= 720.0 {
+        108.0
+    } else {
+        66.0
+    };
     Rect::from_center_size(
         Pos2::new(
             bounds.right() - SIDE_PADDING - width * 0.5,
             bounds.center().y,
         ),
-        Vec2::new(width, 32.0),
+        Vec2::new(width, 42.0),
     )
 }
 
 fn performance_bounds(bounds: Rect) -> Rect {
     let capture = capture_bounds(bounds);
-    let (left, width) = if bounds.width() >= 880.0 {
-        (capture.left() - SECTION_SPACING - 126.0, 126.0)
-    } else if bounds.width() >= 540.0 {
+    let (left, width) = if bounds.width() >= STATUS_GROUP_MIN_WIDTH {
         (capture.left() - SECTION_SPACING - 68.0, 68.0)
     } else {
         (bounds.left() + SIDE_PADDING + 26.0 + 4.0, 54.0)
     };
     Rect::from_min_size(
-        Pos2::new(left, bounds.center().y - 15.0),
-        Vec2::new(width, 30.0),
+        Pos2::new(left, bounds.center().y - 21.0),
+        Vec2::new(width, 42.0),
     )
 }
 
@@ -46,7 +51,7 @@ pub(crate) fn dock_bounds(bounds: Rect) -> Rect {
     } else {
         stats.left() - bounds.center().x
     };
-    let width = (2.0 * (available - SECTION_SPACING)).clamp(0.0, 400.0);
+    let width = (2.0 * (available - SECTION_SPACING)).clamp(0.0, 648.0);
     Rect::from_center_size(bounds.center(), Vec2::new(width, DOCK_CONTROL_HEIGHT))
 }
 
@@ -137,19 +142,27 @@ impl GlobalBar {
                 .id_salt("performance")
                 .max_rect(stats_bounds),
         );
-        stats.with_layout(Layout::left_to_right(Align::Center), |ui| {
-            let _response = fps_menu(ui, target_fps, &info, stats_bounds.width().min(68.0));
+        stats.with_layout(Layout::top_down(Align::Center), |ui| {
+            ui.spacing_mut().interact_size.y = 20.0;
+            ui.spacing_mut().button_padding = Vec2::new(4.0, 2.0);
+            ui.spacing_mut().item_spacing.y = 2.0;
+            let _response = fps_menu(ui, target_fps, &info, stats_bounds.width());
             #[cfg(test)]
             ui.data_mut(|d| d.insert_temp(egui::Id::new("test-footer-fps"), _response.rect));
-            if stats_bounds.width() >= 126.0 {
-                ui.label(
-                    RichText::new(format!("{:.1} kHz", info.frame.sample_rate as f32 / 1000.0))
-                        .size(11.0)
-                        .color(info.theme.muted),
-                )
-                .help_text("Sample rate of the master audio capture.");
-            }
+            ui.label(
+                RichText::new(format!("{:.1} kHz", info.frame.sample_rate as f32 / 1000.0))
+                    .size(10.0)
+                    .color(info.theme.muted),
+            )
+            .help_text("Sample rate of the master audio capture.");
         });
+        if bounds.width() >= STATUS_GROUP_MIN_WIDTH {
+            ui.painter().vline(
+                (stats_bounds.right() + audio_bounds.left()) * 0.5,
+                audio_bounds.y_range().shrink(5.0),
+                Stroke::new(1.0, info.theme.muted.gamma_multiply(0.22)),
+            );
+        }
         let mut audio = ui.new_child(
             egui::UiBuilder::new()
                 .id_salt("capture-meters")
@@ -161,7 +174,7 @@ impl GlobalBar {
     }
 
     fn meters(&self, ui: &mut egui::Ui, info: &BarInfo<'_>, width: f32) {
-        let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 32.0), Sense::hover());
+        let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 42.0), Sense::hover());
         let live = matches!(info.status, AudioStatus::Streaming);
         let indicator = match info.status {
             AudioStatus::Streaming => info.theme.accent,
@@ -170,7 +183,7 @@ impl GlobalBar {
             AudioStatus::Idle => info.theme.muted,
         };
         let painter = ui.painter_at(rect);
-        let caption = rect.left_top() + Vec2::new(9.0, 5.0);
+        let caption = rect.left_top() + Vec2::new(9.0, 7.0);
         painter.circle_filled(caption - Vec2::new(6.0, 0.0), 2.0, indicator);
         painter.text(
             caption,
@@ -180,7 +193,7 @@ impl GlobalBar {
             info.theme.muted,
         );
         let show_readings = width >= 100.0;
-        let track_right = rect.right() - if show_readings { 32.0 } else { 1.0 };
+        let track_right = rect.right() - if show_readings { 36.0 } else { 1.0 };
         let levels = if self.stereo {
             [
                 ("L", info.frame.rms[0], info.frame.peak[0], 0),
@@ -203,9 +216,9 @@ impl GlobalBar {
             .enumerate()
         {
             let center_y = if self.stereo {
-                rect.top() + 17.0 + lane as f32 * 10.0
+                rect.top() + 21.0 + lane as f32 * 13.0
             } else {
-                rect.top() + 21.0
+                rect.top() + 27.5
             };
             let color = if self.clip_latched[hold_index] && live {
                 info.theme.error
@@ -222,8 +235,8 @@ impl GlobalBar {
                 color,
             );
             let track = Rect::from_min_size(
-                Pos2::new(rect.left() + 12.0, center_y - 2.0),
-                Vec2::new(track_right - rect.left() - 12.0, 4.0),
+                Pos2::new(rect.left() + 13.0, center_y - 2.0),
+                Vec2::new(track_right - rect.left() - 13.0, 4.0),
             );
             painter.rect_filled(track, 2.0, info.theme.card);
             let level_db = |amplitude: f32| 20.0 * amplitude.max(1.0e-7).log10();
@@ -305,7 +318,7 @@ fn fps_menu(ui: &mut egui::Ui, target: &mut u32, info: &BarInfo<'_>, width: f32)
     let (response, _) = egui::containers::menu::MenuButton::from_button(
         egui::Button::new(RichText::new(label).size(11.0).color(info.theme.muted))
             .frame(false)
-            .min_size(Vec2::new(width, 26.0)),
+            .min_size(Vec2::new(width, 20.0)),
     )
     .config(config)
     .ui(ui, |ui| {
@@ -355,7 +368,7 @@ mod tests {
     #[test]
     fn footer_dock_leaves_room_for_stats_and_meters_at_small_widths() {
         for width in [320.0, 400.0, 540.0, 640.0, 650.0, 740.0, 900.0, 1416.0] {
-            let bounds = Rect::from_min_size(Pos2::new(12.0, 600.0), Vec2::new(width, 50.0));
+            let bounds = Rect::from_min_size(Pos2::new(12.0, 600.0), Vec2::new(width, HEIGHT));
             let dock = dock_bounds(bounds);
             let stats = performance_bounds(bounds);
             let capture = capture_bounds(bounds);
@@ -374,7 +387,7 @@ mod tests {
             let mut bar = GlobalBar::default();
             let mut help = false;
             let mut target = 60;
-            let bounds = Rect::from_min_size(Pos2::new(12.0, 600.0), Vec2::new(width, 40.0));
+            let bounds = Rect::from_min_size(Pos2::new(12.0, 600.0), Vec2::new(width, HEIGHT));
             let mut actual = Rect::NOTHING;
             let mut output = context.run_ui(
                 egui::RawInput {

@@ -13,6 +13,10 @@ pub enum Detector {
     Level,
     Band,
     Bass,
+    SubBass,
+    Mid,
+    High,
+    Attacks,
     Hits,
     Change,
     Balance,
@@ -24,6 +28,10 @@ impl Detector {
             Self::Level => "Overall intensity",
             Self::Band => "Band energy",
             Self::Bass => "Bass energy",
+            Self::SubBass => "Sub-bass energy",
+            Self::Mid => "Mid energy",
+            Self::High => "Treble energy",
+            Self::Attacks => "Percussive attacks",
             Self::Hits => "Bass hits",
             Self::Change => "Spectral change",
             Self::Balance => "Stereo balance",
@@ -33,7 +41,8 @@ impl Detector {
     pub fn method(self) -> Method {
         match self {
             Self::Level => Method::Intensity,
-            Self::Band | Self::Bass => Method::Band,
+            Self::Band | Self::Bass | Self::SubBass | Self::Mid | Self::High => Method::Band,
+            Self::Attacks => Method::Intensity,
             Self::Hits | Self::Beat => Method::BassHits,
             Self::Change => Method::SpectralChange,
             Self::Balance => Method::Balance,
@@ -49,14 +58,63 @@ pub struct Detection {
 impl Detection {
     pub fn new(detector: Detector) -> Self {
         let mut d = Definition::recipe(1, detector.method());
-        if matches!(detector, Detector::Bass | Detector::Beat) {
-            d.response.low = 30.0;
-            d.response.high = 180.0;
+        let r = &mut d.response;
+        r.adaptive_response = true;
+        r.floor_db = -72.0;
+        r.curve = 0.95;
+        r.envelope.attack = 8.0;
+        r.envelope.release = 140.0;
+        match detector {
+            Detector::Level => {
+                r.envelope.attack = 10.0;
+                r.envelope.release = 180.0;
+            }
+            Detector::Bass | Detector::Hits | Detector::Beat => {
+                r.low = 30.0;
+                r.high = 180.0;
+            }
+            Detector::SubBass => {
+                r.low = 20.0;
+                r.high = 70.0;
+            }
+            Detector::Mid => {
+                r.low = 180.0;
+                r.high = 4000.0;
+            }
+            Detector::High => {
+                r.low = 4000.0;
+                r.high = 20000.0;
+                r.envelope.attack = 4.0;
+                r.envelope.release = 95.0;
+            }
+            Detector::Band => {
+                r.low = 20.0;
+                r.high = 20000.0;
+            }
+            Detector::Attacks | Detector::Change => {
+                r.envelope.attack = 4.0;
+                r.envelope.release = 100.0;
+            }
+            Detector::Balance => {
+                r.envelope.attack = 25.0;
+                r.envelope.release = 180.0;
+            }
         }
-        if !matches!(detector, Detector::Hits | Detector::Beat) {
-            d.response.curve = 1.0;
-            d.response.envelope.attack = 15.0;
-            d.response.envelope.release = 180.0;
+        if matches!(
+            detector,
+            Detector::Hits | Detector::Beat | Detector::Attacks
+        ) {
+            r.response = Response::Transient;
+            r.envelope.attack = 2.0;
+            r.envelope.decay = 85.0;
+            r.envelope.sustain = 0.45;
+            r.envelope.release = 110.0;
+            r.threshold = 0.18;
+            r.hold_ms = if detector == Detector::Attacks {
+                70.0
+            } else {
+                100.0
+            };
         }
         Self {
             detector,
@@ -113,6 +171,8 @@ pub enum Effect {
         manual: bool,
         bpm: f32,
         output: BeatOutput,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        adaptive: bool,
     },
     Gain {
         gain: f32,
@@ -178,11 +238,15 @@ impl Effect {
                 Detector::Level => {
                     "Convert full-mix RMS into a stable 0–1 curve. Attack follows rising energy and release lets it fall smoothly. Sensitivity boosts quiet material; adaptive scaling follows recent level."
                 }
-                Detector::Band | Detector::Bass => {
+                Detector::Band
+                | Detector::Bass
+                | Detector::SubBass
+                | Detector::Mid
+                | Detector::High => {
                     "Measure summed FFT power within the selected frequency range, then follow its energy with a smooth envelope. Bass energy starts at 30–180 Hz. This measures low-frequency energy, not an isolated instrument."
                 }
-                Detector::Hits => {
-                    "Detect sudden rises in bass energy using a slow baseline, threshold and retrigger protection. Produces hit events and an envelope; sustained bass is not a continuous stream of hits."
+                Detector::Hits | Detector::Attacks => {
+                    "Detect sudden rises in energy using a recent baseline, threshold and retrigger protection. Produces hit events and a short envelope; sustained sound does not repeatedly trigger."
                 }
                 Detector::Change => {
                     "Measure positive spectral flux: new energy across 96 logarithmic bands per second. Attacks and changing textures respond strongly; a steady tone settles toward zero."
@@ -300,6 +364,7 @@ impl Effect {
                     manual: false,
                     bpm: 120.0,
                     output: BeatOutput::Pulse,
+                    adaptive: true,
                 },
             ],
             Data::Control => vec![
@@ -449,7 +514,7 @@ struct StageState {
     voice: Voice,
     previous: Option<[f32; 96]>,
     spectral: f32,
-    detector_signature: Option<(Method, Response, u32, u32)>,
+    detector_signature: Option<(Detector, Response, u32, u32, bool)>,
     smoother: OutputSmoother,
     gate: bool,
     bounds: Option<(f32, f32)>,
@@ -471,6 +536,10 @@ struct BeatState {
     phase: f32,
     manual_beat: i64,
     last_analysis: Option<f64>,
+    energy_db: Option<f32>,
+    average_db: Option<f32>,
+    was_manual: Option<bool>,
+    was_adaptive: Option<bool>,
 }
 impl BeatState {
     #[allow(clippy::too_many_arguments)]
@@ -483,7 +552,13 @@ impl BeatState {
         sensitivity: f32,
         manual: bool,
         bpm: f32,
+        adaptive: bool,
     ) -> (bool, f32, f32, f32) {
+        if self.was_manual != Some(manual) || self.was_adaptive != Some(adaptive) {
+            *self = Self::default();
+            self.was_manual = Some(manual);
+            self.was_adaptive = Some(adaptive);
+        }
         let mut hit = false;
         if manual {
             self.period = 60.0 / bpm;
@@ -494,13 +569,35 @@ impl BeatState {
             self.manual_beat = beat;
         } else {
             if fresh {
+                let energy = if energy.is_finite() {
+                    energy.max(0.0)
+                } else {
+                    0.0
+                };
                 let novelty = (energy - self.previous).max(0.0);
                 self.previous = energy;
+                let analysis_dt = self
+                    .last_analysis
+                    .map_or(dt, |last| (time - last).clamp(0.0, 0.1) as f32);
+                self.last_analysis = Some(time);
                 let threshold = (self.baseline * sensitivity).max(0.002);
-                if novelty > threshold
-                    && energy > 0.004
-                    && self.last_hit.is_none_or(|t| time - t > 0.24)
-                {
+                let rising = if adaptive {
+                    // dB differences are invariant to the recording gain. A
+                    // separate baseline and floor suppress steady tones/noise.
+                    let db = (20.0 * energy.max(1e-9).log10()).max(-84.0);
+                    let previous = self.energy_db.unwrap_or(-84.0);
+                    let average = self.average_db.unwrap_or(previous);
+                    let transient =
+                        db > -72.0 && db - previous > 0.8 && db - average > 5.0 / sensitivity;
+                    let tau = if db > average { 0.22 } else { 0.08 };
+                    self.energy_db = Some(db);
+                    self.average_db =
+                        Some(average + (db - average) * (-(-analysis_dt / tau).exp_m1()));
+                    transient
+                } else {
+                    novelty > threshold && energy > 0.004
+                };
+                if rising && self.last_hit.is_none_or(|t| time - t > 0.24) {
                     hit = true;
                     if let Some(last) = self.last_hit {
                         let interval = (time - last) as f32;
@@ -511,6 +608,8 @@ impl BeatState {
                             }
                         } else {
                             self.intervals.clear();
+                            self.period = 0.0;
+                            self.confidence = 0.0;
                         }
                     }
                     self.last_hit = Some(time);
@@ -526,10 +625,6 @@ impl BeatState {
                         self.confidence = if agreement >= 0.7 { agreement } else { 0.0 };
                     }
                 }
-                let analysis_dt = self
-                    .last_analysis
-                    .map_or(dt, |last| (time - last).clamp(0.0, 0.1) as f32);
-                self.last_analysis = Some(time);
                 self.baseline += (novelty - self.baseline) * (1.0 - (-analysis_dt / 0.25).exp());
             }
             let age = self.last_hit.map_or(f64::INFINITY, |t| time - t);
@@ -549,7 +644,7 @@ impl BeatState {
             hit,
             self.pulse,
             self.phase,
-            if self.period > 0.0 {
+            if self.period > 0.0 && (!adaptive || self.confidence > 0.0) {
                 60.0 / self.period
             } else {
                 0.0
@@ -566,6 +661,7 @@ pub struct Runtime {
     audio_signature: Vec<Insert>,
     audio_cache: Option<Arc<audio::Feed>>,
     silent_audio: audio::Inputs,
+    capture_clock: Option<(u64, u64, f64)>,
 }
 pub struct Result {
     pub sample: Sample,
@@ -573,6 +669,17 @@ pub struct Result {
     pub monitors: Vec<Monitor>,
 }
 impl Runtime {
+    pub(crate) fn capture_timing(&mut self, frame: &AnalysisFrame, time: f64) -> (bool, f32) {
+        let old = self.capture_clock;
+        let fresh = frame.sequence > 0
+            && old.is_none_or(|last| (last.0, last.1) != (frame.capture_epoch, frame.sequence));
+        let dt = old.map_or(1. / 120., |last| (time - last.2).max(1. / 240.) as f32);
+        if fresh {
+            self.capture_clock = Some((frame.capture_epoch, frame.sequence, time));
+        }
+        (fresh, dt)
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn process(
         &mut self,
@@ -699,10 +806,11 @@ impl Runtime {
                     Effect::Detect(config) => {
                         control_available = true;
                         let sig = (
-                            config.detector.method(),
+                            config.detector,
                             config.response.response,
                             config.response.low.to_bits(),
                             config.response.high.to_bits(),
+                            config.response.adaptive_response,
                         );
                         if state.detector_signature != Some(sig) {
                             state.voice = Voice::default();
@@ -730,11 +838,30 @@ impl Runtime {
                             state.previous = Some(features.spectrum);
                         }
                         let amplitude = match config.detector {
+                            Detector::Level if config.response.adaptive_response => {
+                                features.stereo_rms.max(features.short_rms * 0.9)
+                            }
                             Detector::Level => features.rms,
-                            Detector::Band | Detector::Bass | Detector::Hits | Detector::Beat => {
+                            Detector::Attacks => features.short_rms,
+                            Detector::Band
+                            | Detector::Bass
+                            | Detector::SubBass
+                            | Detector::Mid
+                            | Detector::High
+                            | Detector::Hits
+                            | Detector::Beat => {
                                 features.band(config.response.low, config.response.high)
                             }
+                            Detector::Change
+                                if config.response.adaptive_response
+                                    && features.stereo_rms < 0.00025 =>
+                            {
+                                0.0
+                            }
                             Detector::Change => state.spectral,
+                            Detector::Balance if config.response.adaptive_response => {
+                                features.stereo_rms * features.balance.abs()
+                            }
                             Detector::Balance => features.rms * features.balance.abs(),
                         };
                         let sign = if config.detector == Detector::Balance {
@@ -762,6 +889,7 @@ impl Runtime {
                         manual,
                         bpm,
                         output,
+                        adaptive,
                     } => {
                         control_available = true;
                         let energy = frame.features.as_ref().map_or_else(
@@ -771,10 +899,16 @@ impl Runtime {
                             },
                             |f| f.band(30.0, 220.0),
                         );
-                        let (hit, pulse, phase, tempo) =
-                            state
-                                .beat
-                                .step(energy, fresh, dt, time, *sensitivity, *manual, *bpm);
+                        let (hit, pulse, phase, tempo) = state.beat.step(
+                            energy,
+                            fresh,
+                            dt,
+                            time,
+                            *sensitivity,
+                            *manual,
+                            *bpm,
+                            *adaptive,
+                        );
                         value = if *output == BeatOutput::Pulse {
                             pulse
                         } else {

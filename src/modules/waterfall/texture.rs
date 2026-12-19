@@ -128,6 +128,9 @@ impl Asset {
     pub(crate) fn name(&self) -> &str {
         &self.0.name
     }
+    pub(crate) fn encoded_png(&self) -> &str {
+        &self.0.png
+    }
     pub(crate) fn size(&self) -> [usize; 2] {
         self.0.pixels.size
     }

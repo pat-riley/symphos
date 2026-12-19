@@ -1,66 +1,60 @@
 //! The editor, audience viewport and movie all see the same program frame.
 use super::*;
-use crate::layers::{self, Layer, MAX_LAYERS};
+use crate::layers::{self, Layer};
 use crate::recording::render::Scene;
 
 impl SymphosApp {
     pub(super) fn render_outputs(&mut self, ctx: &egui::Context, frame: &AnalysisFrame) {
         let ids = self.open_panes();
+        // Master monitor selection should construct its layer list even when the
+        // Mixer dock is closed; output is scene-based from the first frame.
+        if self.studio.master_view
+            || self.studio.master_pane.is_some()
+            || self.studio.inspecting_mix
+            || self.studio.mixer
+            || self
+                .studio
+                .pane_views
+                .values()
+                .any(|view| *view == pane_menu::PaneContent::Master)
+        {
+            self.ensure_mix_layers();
+        }
+        let editor_visible = ctx.input(|input| {
+            input.viewport().visible().unwrap_or(true)
+                && !input.viewport().minimized.unwrap_or(false)
+        });
         let mirrored: std::collections::BTreeSet<_> = self
             .studio
             .pane_views
             .iter()
             .filter_map(|(slot, view)| match *view {
                 pane_menu::PaneContent::Visualizer(source)
-                    if ids.contains(slot) && ids.contains(&source) =>
+                    if editor_visible && ids.contains(slot) && ids.contains(&source) =>
                 {
                     Some(source)
                 }
                 _ => None,
             })
             .collect();
-        self.studio
-            .pane_previews
-            .retain(|source, _| mirrored.contains(source));
         let live = matches!(self.status, AudioStatus::Streaming);
-        // Render each mirrored source once. Stateful GPU visualizers can share
-        // the finished image across differently sized panes.
-        for source in mirrored {
-            let preview = self
-                .studio
-                .pane_previews
-                .entry(source)
-                .or_insert_with(|| self.output.new_preview());
-            let pane = &mut self.panes[source];
-            pane.background = self.background;
-            pane.set_scene_macros(&self.scene_macros);
-            preview.preview_size = [960, 540];
-            preview.render(
-                &mut Scene {
-                    background: self.background,
-                    master: Default::default(),
-                    panes: std::slice::from_mut(pane),
-                    single: Some(0),
-                    layers: &[],
-                },
-                frame,
-                &self.automatic_theme,
-                live,
-                None,
-            );
-        }
+        let ui_frame = ctx.cumulative_frame_nr();
+        let fps = self
+            .render_fps
+            .max(self.recording.target_fps())
+            .max(self.output.target_fps());
+        let aspect = self.recording.canvas();
         let master_in_pane = ids
             .iter()
             .any(|id| self.studio.pane_views.get(id) == Some(&pane_menu::PaneContent::Master));
-        let layers_open = self.manager.library_open
+        let layers_open = editor_visible
+            && self.manager.library_open
             && self.manager.browser_tab == workspace_ui::BrowserTab::Layers;
-        self.output.previewing = self.studio.master_view
-            || (self.studio.master_pane.is_some() && self.tiles.is_some())
-            || self.studio.mixer
-            || layers_open
-            || self.recording.open
-            || self.recording.active()
-            || (master_in_pane && self.output.follow);
+        let large = editor_visible
+            && (self.studio.master_view
+                || (self.studio.master_pane.is_some() && self.tiles.is_some())
+                || master_in_pane);
+        let master_visible = large || layers_open || (editor_visible && self.studio.mixer);
         self.output.settings(
             ctx,
             &self.panes,
@@ -68,28 +62,35 @@ impl SymphosApp {
             self.selected_pane,
             self.recording.active(),
         );
-        let [w, h] = self.recording.canvas();
-        if master_in_pane && !self.output.follow {
-            // Keep the editor's Master view independent of a pinned audience source.
+        // Routing settings can open or reconfigure the audience window here.
+        // Use its new target immediately for all previews.
+        let fps = fps.max(self.output.target_fps());
+        self.output.previewing = (master_visible && self.output.follow)
+            || (editor_visible && self.recording.open)
+            || self.recording.active();
+        self.output.preview_fps = fps;
+        self.output.preview_size = self.output.take_preview_size(aspect, large);
+
+        // All display paths use the same current settings. Build the macro
+        // bank once, before rendering; mirrors never evaluate it separately.
+        for &i in &ids {
+            self.panes[i].background = self.background;
+            self.panes[i].set_scene_macros(&self.scene_macros);
+        }
+        if master_visible && !self.output.follow {
+            // The editor Master needs its own mix while an audience source is pinned.
             let stack = layers::stack(&self.panes, &ids);
-            let single = if stack.is_empty() {
-                layers::source(&self.panes, &ids, self.selected_pane)
-            } else {
-                None
-            };
-            for &i in stack.iter().chain(single.iter()) {
-                self.panes[i].background = self.background;
-                self.panes[i].set_scene_macros(&self.scene_macros);
-            }
+            let single = stack
+                .is_empty()
+                .then(|| layers::source(&self.panes, &ids, self.selected_pane))
+                .flatten();
             let preview = self
                 .studio
                 .master_preview
                 .get_or_insert_with(|| self.output.new_preview());
-            let scale = (960. / w.max(h) as f32).min(1.);
-            preview.preview_size = [
-                (w as f32 * scale).round().max(1.) as u32,
-                (h as f32 * scale).round().max(1.) as u32,
-            ];
+            preview.copy_format_from(&self.output);
+            preview.preview_fps = fps;
+            preview.preview_size = preview.take_preview_size(aspect, large);
             preview.render(
                 &mut Scene {
                     panes: &mut self.panes,
@@ -102,65 +103,107 @@ impl SymphosApp {
                 &self.automatic_theme,
                 live,
                 None,
+                ui_frame,
             );
         } else {
             self.studio.master_preview = None;
         }
+
         if !self.output.previewing && !self.output.is_open() {
             self.output.source_index(&self.panes, &ids);
-            return;
-        }
-        // Fit an inexpensive monitor to the export aspect until recording begins.
-        let limit = if self.studio.master_view { 1920. } else { 960. };
-        let scale = (limit / w.max(h) as f32).min(1.);
-        self.output.preview_size = [
-            (w as f32 * scale).round().max(1.) as u32,
-            (h as f32 * scale).round().max(1.) as u32,
-        ];
-        if self.output.is_open() {
-            self.output.preview_size = self.output.canvas();
-        }
-        self.output.select_default(
-            ids.contains(&self.selected_pane)
-                .then(|| &self.panes[self.selected_pane]),
-        );
-        let index = self.output.source_index(&self.panes, &ids);
-        if !self.output.follow && index.is_none() {
-            self.recording.stop();
-            return;
-        }
-        let stack = if self.output.follow {
-            layers::stack(&self.panes, &ids)
         } else {
-            Vec::new()
-        };
-        let single = index.filter(|_| stack.is_empty());
-        for &i in stack.iter().chain(single.iter()) {
-            self.panes[i].background = self.background;
-            self.panes[i].set_scene_macros(&self.scene_macros);
+            self.output.select_default(
+                ids.contains(&self.selected_pane)
+                    .then(|| &self.panes[self.selected_pane]),
+            );
+            let index = self.output.source_index(&self.panes, &ids);
+            if !self.output.follow && index.is_none() {
+                self.recording.stop();
+            } else {
+                let stack = if self.output.follow {
+                    layers::stack(&self.panes, &ids)
+                } else {
+                    Vec::new()
+                };
+                let single = index.filter(|_| stack.is_empty());
+                let mut scene = Scene {
+                    panes: &mut self.panes,
+                    single,
+                    master: self.scene_macros.master,
+                    layers: &stack,
+                    background: self.background,
+                };
+                self.recording
+                    .render(ctx, &mut scene, frame, &self.automatic_theme, live);
+                self.output.render(
+                    &mut scene,
+                    frame,
+                    &self.automatic_theme,
+                    live,
+                    self.recording.preview(),
+                    ui_frame,
+                );
+                self.output
+                    .set_recording_metrics(self.recording.preview_metrics());
+            }
         }
-        let mut scene = Scene {
-            panes: &mut self.panes,
-            single,
-            master: self.scene_macros.master,
-            layers: &stack,
-            background: self.background,
+
+        // Reuse the actual mix's layer textures. Only render an independent
+        // mirror when that source is absent from every active output.
+        let needs_mirror = |source: usize| {
+            let id = self.panes[source].instance_id();
+            !self.output.has_pane(id)
+                && !self.recording.has_pane(id)
+                && !self
+                    .studio
+                    .master_preview
+                    .as_ref()
+                    .is_some_and(|p| p.has_pane(id))
         };
-        self.recording
-            .render(ctx, &mut scene, frame, &self.automatic_theme, live);
-        self.output.render(
-            &mut scene,
-            frame,
-            &self.automatic_theme,
-            live,
-            self.recording.preview(),
-        );
+        self.studio
+            .pane_previews
+            .retain(|source, _| mirrored.contains(source) && needs_mirror(*source));
+        for source in mirrored
+            .into_iter()
+            .filter(|&source| needs_mirror(source))
+            .collect::<Vec<_>>()
+        {
+            let preview = self
+                .studio
+                .pane_previews
+                .entry(source)
+                .or_insert_with(|| self.output.new_preview());
+            preview.full_resolution_shaders = self.output.full_resolution_shaders;
+            preview.preview_fps = fps;
+            preview.preview_size = preview.take_preview_size(aspect, true);
+            let pane = &mut self.panes[source];
+            preview.render(
+                &mut Scene {
+                    background: self.background,
+                    master: Default::default(),
+                    panes: std::slice::from_mut(pane),
+                    single: Some(0),
+                    layers: &[],
+                },
+                frame,
+                &self.automatic_theme,
+                live,
+                None,
+                ui_frame,
+            );
+        }
     }
 
-    pub(super) fn monitor(&self, ui: &mut egui::Ui, height: f32) {
+    pub(super) fn monitor(&mut self, ui: &mut egui::Ui, height: f32) {
         let (rect, _) =
             ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::hover());
-        self.output.monitor(ui, rect);
+        let preview = self
+            .studio
+            .master_preview
+            .as_mut()
+            .unwrap_or(&mut self.output);
+        preview.note_preview(rect, ui.ctx().pixels_per_point(), self.recording.canvas());
+        preview.monitor(ui, rect);
     }
 
     pub(super) fn export_dock(&mut self, ui: &mut egui::Ui, dock: Rect, frame: &AnalysisFrame) {
@@ -183,6 +226,11 @@ impl SymphosApp {
         if wide {
             let width = (rect.width() - 326.).min(rect.height() * 1.9);
             let monitor = Rect::from_min_size(rect.min, Vec2::new(width, rect.height()));
+            self.output.note_preview(
+                monitor,
+                ui.ctx().pixels_per_point(),
+                self.recording.canvas(),
+            );
             self.output.monitor(&mut child, monitor);
             options.min.x = monitor.right() + 16.;
         }
@@ -222,10 +270,6 @@ impl SymphosApp {
             .id_salt("export-scroll")
             .auto_shrink([false, false])
             .show(&mut controls, |ui| {
-                if !self.recording.busy() {
-                    self.output
-                        .routing(ui, &self.panes, &ids, self.selected_pane, false);
-                }
                 if self.output.is_open() && !self.recording.active() && self.output.canvas()!=self.recording.canvas(){
                     let [w,h]=self.output.canvas();
                     ui.weak(format!("Preview uses live output ({w} × {h}). Recording switches both to the movie size."));
@@ -235,7 +279,16 @@ impl SymphosApp {
                     && !(self.manager.library_open
                         && self.manager.browser_tab == workspace_ui::BrowserTab::Layers)
                 {
-                    self.monitor(ui, 110.);
+                    let (rect, _) = ui.allocate_exact_size(
+                        Vec2::new(ui.available_width(), 110.),
+                        Sense::hover(),
+                    );
+                    self.output.note_preview(
+                        rect,
+                        ui.ctx().pixels_per_point(),
+                        self.recording.canvas(),
+                    );
+                    self.output.monitor(ui, rect);
                 }
             });
     }
@@ -254,29 +307,45 @@ impl SymphosApp {
             });
     }
 
+    /// Older scenes may have only a few explicitly composed layers. Retain their
+    /// mix and add the other visualizers muted. A new mix starts with every pane.
+    pub(super) fn ensure_mix_layers(&mut self) {
+        let ids = self.open_panes();
+        let mut stack = layers::stack(&self.panes, &ids);
+        if stack.len() == ids.len() {
+            return;
+        }
+        let visible = stack.is_empty();
+        for &i in &ids {
+            if self.panes[i].layer.is_none() {
+                self.panes[i].layer = Some(Layer {
+                    visible,
+                    ..Default::default()
+                });
+                stack.push(i);
+            }
+        }
+        self.order_layers(&stack);
+    }
+
     pub(super) fn toggle_layer(&mut self, i: usize) {
         let ids = self.open_panes();
         if !ids.contains(&i) {
             return;
         }
-        let mut stack = layers::stack(&self.panes, &ids);
-        if let Some(pos) = stack.iter().position(|&index| index == i) {
-            stack.remove(pos);
-            self.panes[i].layer = None;
-            self.panes[i].layer_image = None;
-            if self.studio.fx_target == Some(i) {
-                self.studio.fx_target = None;
-            }
-            self.studio.learn = None;
-        } else if stack.len() < MAX_LAYERS {
-            self.panes[i].layer = Some(Layer::default());
-            stack.push(i);
-            self.selected_pane = i;
+        if let Some(layer) = &mut self.panes[i].layer {
+            layer.visible = !layer.visible;
+        } else {
+            let stack = layers::stack(&self.panes, &ids);
+            self.panes[i].layer = Some(Layer {
+                order: stack.len(),
+                ..Default::default()
+            });
         }
-        self.order_layers(&stack);
+        self.selected_pane = i;
     }
 
-    fn order_layers(&mut self, stack: &[usize]) {
+    pub(super) fn order_layers(&mut self, stack: &[usize]) {
         for (order, &i) in stack.iter().enumerate() {
             if let Some(layer) = &mut self.panes[i].layer {
                 layer.order = order;
@@ -284,53 +353,9 @@ impl SymphosApp {
         }
     }
 
-    pub(super) fn add_layer_menu(&mut self, ui: &mut egui::Ui, ids: &[usize], stack: &[usize]) {
-        let room = stack.len() < MAX_LAYERS;
-        ui.add_enabled_ui(room, |ui| {
-            ui.menu_button("+ Layer", |ui| {
-                ui.weak("From open panes");
-                for &i in ids {
-                    if self.panes[i].layer.is_none()
-                        && ui
-                            .button(format!("{} · {}", i + 1, self.panes[i].kind.label()))
-                            .clicked()
-                    {
-                        self.toggle_layer(i);
-                        ui.close();
-                    }
-                }
-                if stack.len() == ids.len() {
-                    ui.weak("Every pane is in the mix.");
-                }
-                if ids.len() < MAX_PANES {
-                    ui.separator();
-                    ui.menu_button("New visualizer", |ui| {
-                        for (category, kinds) in &crate::visualizer_catalog::builtin().groups {
-                            ui.menu_button(category, |ui| {
-                                for &kind in kinds {
-                                    if crate::visualizer_catalog::season::available(kind)
-                                        && ui.button(kind.label()).clicked()
-                                    {
-                                        let master = self.studio.master_view;
-                                        self.add_component(kind, self.selected_pane, Edge::Right);
-                                        self.studio.master_view = master;
-                                        self.toggle_layer(self.selected_pane);
-                                        ui.close();
-                                    }
-                                }
-                            });
-                        }
-                    });
-                }
-            });
-        })
-        .response
-        .on_disabled_hover_text("Four layers in use. Remove one to add another.");
-    }
-
-    pub(super) fn follow_master(&mut self, ui: &mut egui::Ui) -> bool {
+    pub(super) fn follow_master(&mut self, ui: &mut egui::Ui) {
         if self.output.follow {
-            return true;
+            return;
         }
         ui.weak("Output pinned to a single pane");
         if ui
@@ -343,23 +368,19 @@ impl SymphosApp {
         {
             self.output.follow = true;
         }
-        self.output.follow
     }
 
     fn layer_controls(&mut self, ui: &mut egui::Ui) {
+        self.ensure_mix_layers();
         ui.spacing_mut().item_spacing = Vec2::new(5., 5.);
         let ids = self.open_panes();
         let mut stack = layers::stack(&self.panes, &ids);
         ui.horizontal(|ui| {
-            ui.strong(if self.output.follow {
-                "Master"
-            } else {
-                "Pinned"
-            });
+            ui.strong("Master");
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui.button("Mixer").clicked() {
-                    self.studio.fx_target = None;
                     self.open_mixer();
+                    self.inspect_mix(None);
                 }
                 if icons::toolbar_toggle(
                     ui,
@@ -375,70 +396,13 @@ impl SymphosApp {
             });
         });
         self.monitor(ui, (ui.available_width() * 0.5625).clamp(78., 180.));
-        if !self.follow_master(ui) {
-            return;
-        }
+        self.follow_master(ui);
         let mut level = self.scene_macros.master.level;
         super::mixer::amount(ui, "Level", &mut level, 0.0..=1., 1.);
         self.scene_macros.master.level = level;
         ui.separator();
-        ui.horizontal(|ui| {
-            self.add_layer_menu(ui, &ids, &stack);
-            if stack.is_empty()
-                && ids.len() > 1
-                && ui
-                    .button("Mix panes")
-                    .on_hover_text("Stack up to four open panes in layout order")
-                    .clicked()
-            {
-                for &i in ids.iter().take(MAX_LAYERS) {
-                    self.toggle_layer(i);
-                }
-            } else if !stack.is_empty() {
-                ui.weak(format!("{}/{}", stack.len(), MAX_LAYERS));
-                if ui
-                    .button("Clear")
-                    .on_hover_text("Remove all layers from Master and return to a single source")
-                    .clicked()
-                {
-                    for &i in &stack {
-                        self.toggle_layer(i);
-                    }
-                    stack.clear();
-                }
-            }
-        });
         if stack.is_empty() {
-            if ids.is_empty() {
-                ui.weak("Add a visualizer to get started.");
-                return;
-            }
-            ui.weak("Single pane");
-            let mut source = layers::source(
-                &self.panes,
-                &ids,
-                self.output
-                    .current_source(&self.panes, &ids)
-                    .unwrap_or(self.selected_pane),
-            )
-            .unwrap();
-            let label = |i: usize| format!("{} · {}", i + 1, self.panes[i].kind.label());
-            let old = source;
-            crate::dropdown::ComboBox::from_id_salt("single-source")
-                .width(ui.available_width())
-                .selected_text(label(source))
-                .show_ui(ui, |ui| {
-                    for &i in &ids {
-                        ui.selectable_value(&mut source, i, label(i));
-                    }
-                });
-            if old != source
-                || (!self.panes[source].featured
-                    && ui.small_button("Remember this source").clicked())
-            {
-                layers::feature(&mut self.panes, source);
-            }
-            ui.weak("Add a layer to blend sources. Your panes stay editable.");
+            ui.weak("Add a visualizer to get started.");
             return;
         }
         let selected = stack
@@ -470,8 +434,11 @@ impl SymphosApp {
                 let pane = &self.panes[i];
                 let id = pane.instance_id();
                 let thumb = self
-                    .recording
-                    .thumbnail(id)
+                    .studio
+                    .master_preview
+                    .as_ref()
+                    .and_then(|preview| preview.thumbnail(id))
+                    .or_else(|| self.recording.thumbnail(id))
                     .or_else(|| self.output.thumbnail(id));
                 let kind = pane.kind;
                 let current = pane.layer.unwrap();
@@ -519,34 +486,64 @@ impl SymphosApp {
                 }
                 let text = cell.min + Vec2::new(48., 5.);
                 let painter = ui.painter_at(cell);
-                painter.text(
-                    text,
-                    egui::Align2::LEFT_TOP,
-                    self.panes[i].layer_name(),
-                    FontId::proportional(12.),
-                    self.theme.foreground,
-                );
-                painter.text(
-                    text + Vec2::new(0., 17.),
-                    egui::Align2::LEFT_TOP,
+                let pane = &self.panes[i];
+                let name = if pane.channel_name().is_empty() {
+                    pane.layer_name()
+                } else {
+                    pane.channel_name().into()
+                };
+                let detail = if pane.channel_name().is_empty() {
                     format!(
                         "{}   {:?}   {:.0}%",
                         i + 1,
                         current.blend,
                         current.opacity * 100.
-                    ),
-                    FontId::proportional(10.5),
-                    self.theme.muted,
-                );
+                    )
+                } else {
+                    format!(
+                        "{} · {:.0}%",
+                        pane.visualizer_name(),
+                        current.opacity * 100.
+                    )
+                };
+                for (label, pos, size, color) in [
+                    (name.into_owned(), text, 12., self.theme.foreground),
+                    (detail, text + Vec2::new(0., 17.), 10.5, self.theme.muted),
+                ] {
+                    let galley =
+                        egui::WidgetText::from(RichText::new(label).size(size).color(color))
+                            .into_galley(
+                                ui,
+                                Some(egui::TextWrapMode::Truncate),
+                                (cell.right() - text.x - 4.).max(0.),
+                                FontId::proportional(size),
+                            );
+                    painter.galley(pos, galley, color);
+                }
+                let response = response.on_hover_text(format!(
+                    "{} · {:?} · {:.0}%",
+                    pane.layer_name(),
+                    current.blend,
+                    current.opacity * 100.
+                ));
                 if response.clicked() {
                     self.selected_pane = i;
                     self.studio.fx_target = Some(i);
+                    self.studio.inspecting_mix = true;
                     self.inspecting_macro = None;
                     self.inspecting_signal = false;
                 }
                 if response.double_clicked() {
                     self.inspect_panel(i);
                 }
+                crate::dropdown::context_popup(ui, egui::Popup::context_menu(&response)).show(
+                    |ui| {
+                        if ui.button("Rename channel…").clicked() {
+                            self.begin_channel_rename(i);
+                            ui.close();
+                        }
+                    },
+                );
                 response.dnd_set_drag_payload(LayerDrag(i));
                 if let Some(drag) = response.dnd_hover_payload::<LayerDrag>()
                     && drag.0 != i
@@ -600,16 +597,7 @@ impl SymphosApp {
                 .on_hover_text("Edit the selected layer’s effects")
                 .clicked()
             {
-                self.studio.fx_target = Some(selected);
-                self.open_mixer();
-                self.studio.rack_only = true;
-            }
-            if ui
-                .button("Remove")
-                .on_hover_text("Remove from Master and keep the pane")
-                .clicked()
-            {
-                self.toggle_layer(selected);
+                self.inspect_mix(Some(selected));
             }
         });
         if let Some((from, to)) = reorder {

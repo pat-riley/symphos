@@ -44,6 +44,48 @@ fn bead(mesh: &mut egui::Mesh, center: Pos2, radius: f32, tint: Color32, gloss: 
         }
     }
 }
+
+// Five cross-section samples give fine strands a continuous antialiased silk
+// profile. Slight end overlap covers the gaps between curved mesh segments.
+fn silk_thread(
+    mesh: &mut egui::Mesh,
+    a: Pos2,
+    b: Pos2,
+    width: f32,
+    shadow: Color32,
+    light: Color32,
+    highlight: Color32,
+) {
+    let tangent = (b - a).normalized();
+    if tangent.length_sq() < 0.5 {
+        return;
+    }
+    let normal = Vec2::new(-tangent.y, tangent.x);
+    let half = (width * 0.5).max(0.12);
+    let coverage = (width / 0.85).min(1.);
+    let edge = half + 0.55;
+    let start = mesh.vertices.len() as u32;
+    let a = a - tangent * 0.20;
+    let b = b + tangent * 0.20;
+    for (i, (offset, color)) in [
+        (-edge, Color32::TRANSPARENT),
+        (-half, shadow.gamma_multiply(coverage)),
+        (-half * 0.15, highlight.gamma_multiply(coverage)),
+        (half, light.gamma_multiply(coverage)),
+        (edge, Color32::TRANSPARENT),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        mesh.colored_vertex(a + normal * offset, color);
+        mesh.colored_vertex(b + normal * offset, color);
+        if i > 0 {
+            let row = start + 2 * i as u32;
+            mesh.add_triangle(row - 2, row - 1, row + 1);
+            mesh.add_triangle(row - 2, row + 1, row);
+        }
+    }
+}
 impl Filament {
     pub(super) fn point(&self, shell: usize, t: f32, theta: f32) -> [f32; 3] {
         self.point_with_reach(shell, t, theta, None)
@@ -114,6 +156,35 @@ impl Filament {
                 (0.35 + phi.sin().powf(s.taper)) * (1.0 + s.fold * fold),
                 (2.0 * t - 1.0) * s.depth + s.fold * (2.0 * theta + t * TAU + self.phase).sin(),
             ),
+            Form::Braided => {
+                // Nested contours follow a closed knot. A continuous cross section
+                // winds around its spine rather than cutting across the loop.
+                let turns = s.lobes as f32;
+                let plane = 2. * theta + self.phase * 0.4;
+                let knot = turns * theta + self.phase;
+                let cross = t * TAU + s.twist.round() * theta + self.phase * 0.2;
+                let reach = if s.audio_response.reaches() {
+                    s.spectrum_reach * strand_level.unwrap_or_else(|| self.spectrum_level(t, theta))
+                } else {
+                    0.
+                };
+                let bend = if s.audio_response != AudioResponse::Spectrum {
+                    s.audio_bend * band
+                } else {
+                    0.
+                };
+                let body = 0.27 + 0.16 * s.fold * (knot + cross).cos();
+                let tube = (body + 0.34 * reach) * (1. + bend * 0.21);
+                let pulse = 1. + s.audio_expand * self.energy;
+                let radius = 0.78 + (0.36 + s.fold * 0.27) * knot.cos() + tube * cross.cos();
+                let offset = shell as f32 - (s.shells - 1) as f32 * 0.5;
+                return [
+                    pulse * radius * plane.cos() + offset * s.spread,
+                    pulse * radius * plane.sin(),
+                    s.depth * ((0.48 + bend * 0.24) * knot.sin() + tube * cross.sin())
+                        + offset * s.spread * 0.5,
+                ];
+            }
             Form::Vortex | Form::GravityWell => {
                 // Open streamlines run from the rim toward the core. Increasing
                 // angular density near the core gives inward-moving marks the
@@ -278,7 +349,7 @@ impl Filament {
                         let light = (0.65
                             + 0.35 * delta.normalized().dot(Vec2::new(-0.6, -0.8)).abs())
                         .clamp(0.0, 1.0);
-                        let light = if s.form == Form::Silk {
+                        let light = if matches!(s.form, Form::Silk | Form::Braided) {
                             let luster = (u * TAU * 2. - self.phase + 3. * t + shell as f32).cos();
                             light * (0.91 + 0.2 * luster)
                                 + s.highlights * luster.max(0.).powi(12) * 0.34
@@ -318,6 +389,24 @@ impl Filament {
                     segment.bead_radius,
                     color(1.),
                     s.highlights * s.brightness,
+                );
+                continue;
+            }
+            if s.form == Form::Braided {
+                let base = color(segment.light * depth);
+                let highlight = super::super::mix(
+                    base,
+                    Color32::from_rgba_unmultiplied(255, 239, 208, alpha as u8),
+                    s.highlights * 0.55,
+                );
+                silk_thread(
+                    &mut mesh,
+                    segment.a,
+                    segment.b,
+                    width,
+                    color(0.52 * depth),
+                    base,
+                    highlight,
                 );
                 continue;
             }

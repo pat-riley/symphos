@@ -14,7 +14,12 @@ pub struct Registry {
     pub groups: Vec<(String, Vec<ModuleKind>)>,
     pub(crate) factories: Vec<&'static Registration>,
     entries: Vec<(ModuleKind, usize, usize)>,
+    // Cathedral's original address remains readable in existing projects.
+    retired_cathedral: VisualizerDescriptor,
 }
+const CATHEDRAL_ID: &str = "io.symphos.season-one.cathedral";
+const SEASON_ONE_ID: &str = "io.symphos.season-one";
+
 impl Registry {
     fn new(packages: Vec<PackageManifest>) -> Result<Self, String> {
         symphos_visualizer_sdk::validate_catalog(&packages)?;
@@ -28,6 +33,9 @@ impl Registry {
                     descriptor.entrypoint.clone(),
                 ))
                 .map_err(|_| format!("Unregistered native factory: {}", descriptor.entrypoint))?;
+                if kind == ModuleKind::Cathedral {
+                    return Err("Cathedral has been retired from the catalog".into());
+                }
                 if entries.iter().any(|(existing, _, _)| *existing == kind) {
                     return Err(format!(
                         "Factory registered twice: {}",
@@ -37,7 +45,7 @@ impl Registry {
                 entries.push((kind, p, v));
             }
         }
-        if entries.len() != ModuleKind::ALL.len() {
+        if entries.len() != ModuleKind::ALL.len() - 1 {
             return Err("Bundled catalog must account for every compiled factory".into());
         }
         // Bind the published ID and the legacy enum address together at startup.
@@ -72,6 +80,14 @@ impl Registry {
             groups,
             factories,
             entries,
+            retired_cathedral: VisualizerDescriptor {
+                id: CATHEDRAL_ID.into(),
+                name: "Cathedral".into(),
+                summary: "Resonant architecture of light".into(),
+                category: Category::ImaginedWorlds,
+                settings_version: 1,
+                entrypoint: "Cathedral".into(),
+            },
         })
     }
     pub(crate) fn factory(&self, kind: ModuleKind) -> &'static Registration {
@@ -82,6 +98,13 @@ impl Registry {
             .expect("registered native factory")
     }
     pub(crate) fn package(&self, kind: ModuleKind) -> &PackageManifest {
+        if kind == ModuleKind::Cathedral {
+            return self
+                .packages
+                .iter()
+                .find(|p| p.id == SEASON_ONE_ID)
+                .expect("Season 1 package");
+        }
         let (_, p, _) = self
             .entries
             .iter()
@@ -90,6 +113,9 @@ impl Registry {
         &self.packages[*p]
     }
     pub fn descriptor(&self, kind: ModuleKind) -> &VisualizerDescriptor {
+        if kind == ModuleKind::Cathedral {
+            return &self.retired_cathedral;
+        }
         let (_, p, v) = self
             .entries
             .iter()
@@ -98,6 +124,9 @@ impl Registry {
         &self.packages[*p].visualizers[*v]
     }
     pub(crate) fn resolve(&self, id: &str) -> Option<ModuleKind> {
+        if id == CATHEDRAL_ID {
+            return Some(ModuleKind::Cathedral);
+        }
         self.entries
             .iter()
             .find(|(_, p, v)| self.packages[*p].visualizers[*v].id == id)
@@ -126,7 +155,14 @@ mod tests {
     fn core_and_season_identity_are_independent_of_display_names_and_enum_positions() {
         let registry = builtin();
         assert_eq!(registry.packages[0].visualizers.len(), 5);
-        assert_eq!(registry.packages[2].visualizers.len(), 3);
+        assert_eq!(registry.packages[2].visualizers.len(), 2);
+        assert!(
+            !registry
+                .packages
+                .iter()
+                .flat_map(|p| &p.visualizers)
+                .any(|d| d.id == CATHEDRAL_ID)
+        );
         for kind in ModuleKind::ALL {
             let d = registry.descriptor(kind);
             assert_eq!(registry.resolve(&d.id), Some(kind));

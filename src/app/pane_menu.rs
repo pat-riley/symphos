@@ -12,6 +12,7 @@ pub(super) struct Clipboard {
 #[derive(Clone, Copy)]
 pub(super) enum Action {
     Inspect,
+    Rename,
     Layer,
     Copy,
     Paste,
@@ -33,6 +34,10 @@ pub(super) enum PaneContent {
 }
 
 pub(super) fn pane_title_button(ui: &mut egui::Ui, name: &str) -> egui::Response {
+    pane_title_with_type(ui, name, None)
+}
+
+fn pane_title_with_type(ui: &mut egui::Ui, name: &str, visualizer: Option<&str>) -> egui::Response {
     let width = (ui.available_width() - 72.0 - 3.0 * ui.spacing().item_spacing.x).clamp(0.0, 192.0);
     let title = egui::WidgetText::from(name).into_galley(
         ui,
@@ -40,17 +45,45 @@ pub(super) fn pane_title_button(ui: &mut egui::Ui, name: &str) -> egui::Response
         (width - 16.0).max(0.0),
         egui::TextStyle::Button,
     );
+    let color = ui.visuals().text_color();
+    let subtitle = visualizer.map(|kind| {
+        egui::WidgetText::from(
+            RichText::new(kind)
+                .size(10.0)
+                .color(color.gamma_multiply(0.8)),
+        )
+        .into_galley(
+            ui,
+            Some(egui::TextWrapMode::Truncate),
+            (width - 16.0).max(0.0),
+            FontId::proportional(10.0),
+        )
+    });
+    let text_width = subtitle
+        .as_ref()
+        .map_or(title.size().x, |s| title.size().x.max(s.size().x));
     let (rect, response) = ui.allocate_exact_size(
-        Vec2::new((title.size().x + 16.0).min(width), 24.0),
+        Vec2::new((text_width + 16.0).min(width), 24.0),
         Sense::click(),
     );
-    let color = ui.visuals().text_color();
     let painter = ui.painter_at(rect);
-    painter.galley(
-        Pos2::new(rect.left(), rect.center().y - title.size().y / 2.0),
-        title,
-        color,
-    );
+    if let Some(subtitle) = subtitle {
+        let combined_height = title.size().y + subtitle.size().y;
+        let top = rect.center().y - combined_height * 0.5;
+        let name_height = title.size().y;
+        painter.galley(Pos2::new(rect.left(), top), title, color);
+        painter.galley(
+            Pos2::new(rect.left(), top + name_height),
+            subtitle,
+            color.gamma_multiply(0.8),
+        );
+    } else {
+        painter.galley(
+            Pos2::new(rect.left(), rect.center().y - title.size().y / 2.0),
+            title,
+            color,
+        );
+    }
     let arrow = rect.right_center() - Vec2::new(6.0, 0.0);
     painter.add(egui::Shape::line(
         vec![
@@ -60,19 +93,85 @@ pub(super) fn pane_title_button(ui: &mut egui::Ui, name: &str) -> egui::Response
         ],
         Stroke::new(1.0, color),
     ));
+    let description = visualizer.map_or_else(|| name.to_owned(), |kind| format!("{name} · {kind}"));
     response.widget_info(|| {
         egui::WidgetInfo::labeled(
             egui::WidgetType::Button,
             true,
-            format!("Choose content for {name}"),
+            format!("Choose content for {description}"),
         )
     });
     response
         .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text("Choose what this pane shows")
+        .on_hover_text(format!("{description}\nChoose what this pane shows"))
 }
 
 impl SymphosApp {
+    pub(super) fn begin_channel_rename(&mut self, index: usize) {
+        let pane = &self.panes[index];
+        self.studio.rename_channel = Some((
+            pane.instance_id().to_owned(),
+            pane.channel_name().to_owned(),
+            true,
+        ));
+    }
+
+    pub(super) fn channel_rename_dialog(&mut self, ctx: &egui::Context) {
+        let Some((id, draft, focus)) = &mut self.studio.rename_channel else {
+            return;
+        };
+        let Some(index) = self
+            .tiles
+            .as_ref()
+            .into_iter()
+            .flat_map(Tile::ids)
+            .find(|&i| self.panes[i].instance_id() == id)
+        else {
+            self.studio.rename_channel = None;
+            return;
+        };
+        let kind = self.panes[index].visualizer_name();
+        let mut save = false;
+        let mut cancel = false;
+        let modal = egui::Modal::new(egui::Id::new("rename-visualizer-channel")).show(ctx, |ui| {
+            ui.set_width(320.);
+            ui.heading("Rename channel");
+            ui.label(&*kind);
+            let field = ui.add(
+                egui::TextEdit::singleline(draft)
+                    .hint_text(kind.as_ref())
+                    .char_limit(80)
+                    .desired_width(f32::INFINITY),
+            );
+            if std::mem::take(focus) {
+                field.request_focus();
+            }
+            #[cfg(test)]
+            ui.data_mut(|d| d.insert_temp(egui::Id::new("test-channel-name-input"), field.rect));
+            let valid = draft.trim().is_empty() || workspace::valid_name(draft.trim());
+            let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
+            cancel |= ui.input(|i| i.key_pressed(egui::Key::Escape));
+            ui.horizontal(|ui| {
+                save = valid
+                    && (ui.add_enabled(valid, egui::Button::new("Rename")).clicked() || enter);
+                if ui.button("Use default name").clicked() {
+                    draft.clear();
+                    save = true;
+                }
+                cancel |= ui.button("Cancel").clicked();
+            });
+        });
+        if save && !cancel {
+            let name = draft.clone();
+            self.studio.rename_channel = None;
+            self.begin_edit(true);
+            self.panes[index].rename_channel(&name);
+            self.finish_edit();
+        } else if cancel || modal.should_close() {
+            self.studio.rename_channel = None;
+        }
+    }
+
     pub(super) fn pane_content(&self, index: usize) -> PaneContent {
         self.studio
             .pane_views
@@ -88,11 +187,18 @@ impl SymphosApp {
         picker_id: egui::Id,
     ) -> Option<PaneContent> {
         let current = self.pane_content(index);
-        let title = match current {
-            PaneContent::Visualizer(source) => self.panes[source].display_name(),
-            PaneContent::Master => "Master".into(),
+        let button = match current {
+            PaneContent::Visualizer(source) => {
+                let pane = &self.panes[source];
+                let kind = pane.visualizer_name();
+                if pane.channel_name().is_empty() || pane.channel_name() == kind {
+                    pane_title_button(ui, &kind)
+                } else {
+                    pane_title_with_type(ui, pane.channel_name(), Some(&kind))
+                }
+            }
+            PaneContent::Master => pane_title_button(ui, "Master"),
         };
-        let button = pane_title_button(ui, &title);
         #[cfg(test)]
         ui.data_mut(|d| d.insert_temp(egui::Id::new(("pane-content-picker", index)), button.rect));
         let mut choice = None;
@@ -125,6 +231,15 @@ impl SymphosApp {
     }
 
     pub(super) fn apply_pane_content(&mut self, index: usize, choice: PaneContent) {
+        match choice {
+            PaneContent::Master => self.inspect_mix(None),
+            PaneContent::Visualizer(source) => {
+                self.selected_pane = source;
+                self.studio.inspecting_mix = false;
+                self.inspecting_macro = None;
+                self.inspecting_signal = false;
+            }
+        }
         if choice == PaneContent::Visualizer(index) {
             self.studio.pane_views.remove(&index);
         } else {
@@ -150,6 +265,7 @@ impl SymphosApp {
         if requested {
             self.selected_pane = index;
             self.pane_highlighted = true;
+            self.studio.inspecting_mix = false;
             self.inspecting_signal = false;
             self.inspecting_macro = None;
         }
@@ -175,17 +291,16 @@ impl SymphosApp {
                 }
             };
             item(ui, "Inspect", true, Action::Inspect);
-            let layer = self.panes[index].layer.is_some();
+            item(ui, "Rename channel…", true, Action::Rename);
+            let visible = self.panes[index].layer.is_some_and(|layer| layer.visible);
             item(
                 ui,
-                if layer {
-                    "Remove from Master"
+                if visible {
+                    "Hide in Master"
                 } else {
-                    "Add to Master"
+                    "Show in Master"
                 },
-                layer
-                    || crate::layers::stack(&self.panes, &self.open_panes()).len()
-                        < crate::layers::MAX_LAYERS,
+                true,
                 Action::Layer,
             );
             item(ui, "Copy pane", true, Action::Copy);
@@ -234,7 +349,7 @@ impl SymphosApp {
                         for other in self.open_panes().into_iter().filter(|id| *id != index) {
                             item(
                                 ui,
-                                &format!("{} · {}", other + 1, self.panes[other].kind.label()),
+                                &format!("{} · {}", other + 1, self.panes[other].display_name()),
                                 true,
                                 Action::Swap(other),
                             );
@@ -330,6 +445,9 @@ impl SymphosApp {
             .collect();
         self.scene_macros.remove_component(&destination_id);
         state.instance_id = destination_id.clone();
+        if edge == Edge::Center {
+            state.channel_name = self.panes[id].channel_name().to_owned();
+        }
         state.layer = self.panes[id].layer;
         state.layer_image.clone_from(&self.panes[id].layer_image);
         state.featured = self.panes[id].featured;
@@ -356,6 +474,12 @@ impl SymphosApp {
         let mut replacement = ModulePane::new(state.kind);
         replacement.restore(&state);
         self.panes[id] = replacement;
+        if edge != Edge::Center
+            && (self.studio.mixer || self.panes.iter().any(|pane| pane.layer.is_some()))
+        {
+            self.ensure_mix_layers();
+            self.panes[id].layer.as_mut().unwrap().visible = true;
+        }
         let mut skipped = 0;
         if let Some(macros) = macros {
             for mut slot in macros
@@ -406,6 +530,10 @@ impl SymphosApp {
 
     pub(super) fn pane_action(&mut self, index: usize, action: Action, frame: &AnalysisFrame) {
         match action {
+            Action::Rename => {
+                self.begin_channel_rename(index);
+                return;
+            }
             Action::Inspect => {
                 self.inspect_panel(index);
                 return;
@@ -445,7 +573,13 @@ impl SymphosApp {
                 self.paste_pane(index, &clipboard, Edge::Right);
             }
             Action::Layer => {
-                self.toggle_layer(index);
+                let absent = self.panes[index].layer.is_none();
+                self.ensure_mix_layers();
+                if absent {
+                    self.panes[index].layer.as_mut().unwrap().visible = true;
+                } else {
+                    self.toggle_layer(index);
+                }
                 self.manager.browser_tab = workspace_ui::BrowserTab::Layers;
                 self.manager.library_open = true;
             }

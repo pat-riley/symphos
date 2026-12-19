@@ -113,6 +113,8 @@ pub struct InputBus {
     pub id: u64,
     pub name: String,
     pub enabled: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hardware: Option<crate::audio::HardwareInput>,
     pub channels: Channels,
     pub gain_db: f32,
     pub high_pass: bool,
@@ -130,6 +132,7 @@ impl Default for InputBus {
             id: 0,
             name: "Audio input".into(),
             enabled: true,
+            hardware: None,
             channels: Channels::Stereo,
             gain_db: 0.0,
             high_pass: false,
@@ -148,6 +151,7 @@ impl InputBus {
     }
     fn same_history(&self, other: &Self) -> bool {
         self.enabled == other.enabled
+            && self.hardware == other.hardware
             && self.channels == other.channels
             && self.high_pass == other.high_pass
             && self.low_hz == other.low_hz
@@ -158,12 +162,125 @@ impl InputBus {
     }
     pub fn valid(&self) -> bool {
         crate::workspace::valid_name(&self.name)
+            && self.hardware.as_ref().is_none_or(|input| input.valid())
             && (-48.0..=36.0).contains(&self.gain_db)
             && (20.0..=20000.0).contains(&self.low_hz)
             && (20.0..=20000.0).contains(&self.high_hz)
             && (!self.high_pass || !self.low_pass || self.low_hz < self.high_hz)
             && (-100.0..=0.0).contains(&self.gate_db)
     }
+}
+
+const HARDWARE_KEY: &str = "available-hardware-inputs";
+
+pub(crate) fn set_hardware_devices(
+    ctx: &egui::Context,
+    devices: Vec<crate::audio::HardwareDevice>,
+) {
+    ctx.data_mut(|data| data.insert_temp(egui::Id::new(HARDWARE_KEY), devices));
+}
+
+pub(crate) fn hardware_label(
+    ctx: &egui::Context,
+    input: &Option<crate::audio::HardwareInput>,
+) -> String {
+    let Some(input) = input else {
+        return default_source_label(ctx);
+    };
+    let devices = ctx
+        .data(|data| {
+            data.get_temp::<Vec<crate::audio::HardwareDevice>>(egui::Id::new(HARDWARE_KEY))
+        })
+        .unwrap_or_default();
+    let label = devices
+        .iter()
+        .find(|d| d.uid == input.device)
+        .map_or("Disconnected interface", |d| d.name.as_str());
+    if input.left == input.right {
+        format!("{label} · {}", input.left + 1)
+    } else {
+        format!("{label} · {} / {}", input.left + 1, input.right + 1)
+    }
+}
+
+pub(crate) fn hardware_picker(
+    ui: &mut egui::Ui,
+    input: &mut Option<crate::audio::HardwareInput>,
+    mut connection: Option<&mut Connection>,
+) -> bool {
+    let devices = ui
+        .data(|data| {
+            data.get_temp::<Vec<crate::audio::HardwareDevice>>(egui::Id::new(HARDWARE_KEY))
+        })
+        .unwrap_or_default();
+    let mut selected = false;
+    let label = match connection.as_deref() {
+        Some(Connection::Input(_)) => "Upstream signal".to_owned(),
+        Some(Connection::Off) => "Unassigned".to_owned(),
+        _ => hardware_label(ui.ctx(), input),
+    };
+    crate::dropdown::ComboBox::from_id_salt("hardware-input")
+        .width(ui.available_width())
+        .selected_text(&label)
+        .show_ui(ui, |ui| {
+            if ui
+                .selectable_label(
+                    input.is_none() && connection.as_deref().is_none_or(|c| *c == Connection::Main),
+                    default_source_label(ui.ctx()),
+                )
+                .clicked()
+            {
+                *input = None;
+                selected = true;
+                ui.close();
+            }
+            for device in devices {
+                ui.push_id(&device.uid, |ui| ui.menu_button(device.name, |ui| {
+                    for channel in 0..device.channels {
+                        let mono = crate::audio::HardwareInput {
+                            device: device.uid.clone(),
+                            left: channel,
+                            right: channel,
+                        };
+                        if ui
+                            .selectable_label(
+                                input.as_ref() == Some(&mono),
+                                format!("Input {} · Mono", channel + 1),
+                            )
+                            .clicked()
+                        {
+                            *input = Some(mono);
+                            selected = true;
+                            ui.close();
+                        }
+                        if channel % 2 == 0 && channel + 1 < device.channels {
+                            let stereo = crate::audio::HardwareInput {
+                                device: device.uid.clone(),
+                                left: channel,
+                                right: channel + 1,
+                            };
+                            if ui
+                                .selectable_label(
+                                    input.as_ref() == Some(&stereo),
+                                    format!("Inputs {} / {} · Stereo", channel + 1, channel + 2),
+                                )
+                                .clicked()
+                            {
+                                *input = Some(stereo);
+                                selected = true;
+                                ui.close();
+                            }
+                        }
+                    }
+                }));
+            }
+        })
+        .response
+        .help_text(format!("{label} · Choose system playback or an interface input. macOS may require microphone access for hardware inputs."));
+    if selected && let Some(connection) = connection.as_mut() {
+        **connection = Connection::Main;
+    }
+    selected
 }
 
 pub struct Feed {
@@ -201,6 +318,15 @@ impl Inputs {
         buses: &[InputBus],
         source: &AnalysisFrame,
     ) -> BTreeMap<u64, Arc<Feed>> {
+        self.process_with_hardware(buses, source, &BTreeMap::new())
+    }
+
+    pub(crate) fn process_with_hardware(
+        &mut self,
+        buses: &[InputBus],
+        main: &AnalysisFrame,
+        hardware: &BTreeMap<crate::audio::HardwareInput, Arc<AnalysisFrame>>,
+    ) -> BTreeMap<u64, Arc<Feed>> {
         self.states
             .retain(|id, _| buses.iter().any(|b| b.id == *id && b.valid()));
         let now = Instant::now();
@@ -208,6 +334,16 @@ impl Inputs {
         for bus in buses.iter().take(MAX_INPUTS).filter(|b| b.valid()) {
             let mut effective = bus.clone();
             effective.enabled &= !solo || bus.solo;
+            let source = if let Some(input) = &bus.hardware {
+                if let Some(frame) = hardware.get(input) {
+                    frame.as_ref()
+                } else {
+                    effective.enabled = false;
+                    main
+                }
+            } else {
+                main
+            };
             let bus = &effective;
             let replace = self.states.get(&bus.id).is_none_or(|s| {
                 !s.definition.same_history(bus)

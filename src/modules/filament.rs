@@ -26,9 +26,10 @@ enum Form {
     Vortex,
     GravityWell,
     Orbital,
+    Braided,
 }
 impl Form {
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 8] = [
         Self::Silk,
         Self::Loops,
         Self::Spindles,
@@ -36,6 +37,7 @@ impl Form {
         Self::Vortex,
         Self::GravityWell,
         Self::Orbital,
+        Self::Braided,
     ];
     fn spirals(self) -> bool {
         matches!(self, Self::Vortex | Self::GravityWell | Self::Orbital)
@@ -49,6 +51,7 @@ impl Form {
             Self::Vortex => "Spiral vortex",
             Self::GravityWell => "Gravity well",
             Self::Orbital => "Orbital currents",
+            Self::Braided => "Woven knot",
         }
     }
 }
@@ -286,6 +289,9 @@ impl super::registered::Instance for Filament {
     fn set_palette(&mut self, palette: Palette) {
         self.set_palette(palette);
     }
+    fn studio_look(&mut self) {
+        self.studio_look();
+    }
     fn camera(&mut self) -> Option<&mut dyn camera::Controlled> {
         Some(self)
     }
@@ -329,6 +335,27 @@ impl Default for Filament {
     }
 }
 impl Filament {
+    fn studio_look(&mut self) {
+        self.settings.form = Form::Braided;
+        self.settings.fine_strands = true;
+        self.settings.dense_weave = true;
+        self.settings.strands = 38;
+        self.settings.detail = 144;
+        self.settings.shells = 1;
+        self.settings.zoom = 1.4;
+        self.settings.lobes = 3;
+        self.settings.fold = 0.28;
+        self.settings.twist = 2.0;
+        self.settings.depth = 0.95;
+        self.settings.spread = 0.15;
+        self.settings.opacity = 0.91;
+        self.settings.line_width = 1.8;
+        self.settings.spectrum_reach = 0.63;
+        self.settings.spectrum_mapping = SpectrumMapping::AlongStrands;
+        self.settings.auto_orbit = true;
+        self.settings.orbit_speed = 4.0;
+    }
+
     pub fn settings_snapshot(&self) -> Settings {
         self.settings.clone()
     }

@@ -319,6 +319,22 @@ pub(super) fn decode(mut doc: Value) -> Result<Project, String> {
 mod tests {
     use super::*;
     #[test]
+    fn retired_cathedral_projects_keep_their_settings() {
+        let mut project = Project::decode(include_bytes!(
+            "../../tests/fixtures/undertow-v2.symphos.json"
+        ))
+        .unwrap();
+        let scene = project.scenes.current_mut().unwrap();
+        scene.state.panes[0].kind = ModuleKind::Cathedral;
+        let expected = scene.state.panes[0].clone();
+        let reopened = Project::decode(&encode(&project).unwrap()).unwrap();
+        assert_eq!(reopened.scenes.current().unwrap().state.panes[0], expected);
+        assert!(!visualizer_catalog::season::creatable(
+            ModuleKind::Cathedral
+        ));
+        assert!(visualizer_catalog::season::available(ModuleKind::Cathedral));
+    }
+    #[test]
     fn v3_opens_after_the_catalog_grows_and_rejects_partial_banks() {
         let old = Project::decode(include_bytes!(
             "../../tests/fixtures/undertow-v2.symphos.json"

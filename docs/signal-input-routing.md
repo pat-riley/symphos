@@ -5,24 +5,25 @@ This experiment lives on `codex/signal-input-routing`, branched from GitHub
 
 ## Try it
 
-1. Open **Signals** with the levels icon in the top navigation. Audio, LFO, MIDI and detector channels share
+1. Open **Signals** from the bottom navigation. Audio, LFO, MIDI and detector channels share
    one mixer; there are no extra dock tabs.
-2. Right-click empty mixer space and choose **Add channel → Audio**.
-   A **System audio** channel appears with a live frequency-spectrum preview.
-   Existing experimental audio inputs also appear here without creating copies.
+2. The permanent **System audio** strip appears first. Right-click a strip or
+   empty space and choose **New audio source**. Select the capture, response,
+   and connected visualizers. Existing scene inputs appear without creating copies.
 3. Click its header to edit the audio channel in the inspector. Set gain,
    Stereo/Left/Right/Mid/Side, high-pass, low-pass and noise gate.
 4. Under **Connected sketches**, enable the sketches that should receive its
    waveform, spectrum and measurements. Expand a connected sketch's response
    controls to tune its independent frequency/envelope behavior.
-5. Audio channels use an **Input gain** knob and a spectrum; control channels
-   retain their **Visual influence** knob and time-history curves. MIDI retains
+5. Audio channels use an **Input gain** knob and a spectrum. Control channels
+   use a **Modulation amount** knob and time-history curves. The permanent
+   system-audio strip has the same graph and footer layout, with stereo meters. MIDI retains
    its message-specific preview. Rename, duplicate, reorder, color, mute, solo
    and delete audio channels using the same mixer interactions.
 6. Choose **Unassigned** from a sketch's audio connection to disable built-in
    audio response while retaining LFO/MIDI modulation. Muting an audio channel
-   silences its consumers. Audio solo acts among audio channels, independently
-   of control-channel solo. Deleting disconnects consumers without substitution.
+   silences its consumers. Several channels can be soloed at once. Deleting
+   disconnects consumers without substitution.
 
 The visualizer inspector's **Driven by** selector chooses the captured system
 audio, an existing audio channel, or Unassigned. It never creates a channel.
@@ -40,10 +41,11 @@ and a bass-envelope detector. LFO and MIDI sources remain independent of audio.
 
 ## Ownership and compatibility
 
-- The master capture remains the single device/application source selected in
-  Settings. Named inputs are processing branches of that capture, not additional
-  simultaneous hardware capture devices.
-- Inputs are created manually, up to eight per scene. Adding or changing a
+- The master capture remains system audio on macOS. Named inputs can use it or
+  capture a selected hardware interface's mono input or adjacent stereo pair
+  independently. The interface UID and channel numbers persist in the scene.
+  Linux currently uses the main PipeWire capture.
+- Inputs are created manually. Adding or changing a
   visualizer creates none. Deleting one disconnects consumers rather than
   substituting the master or creating a replacement.
 - Existing scenes default to Main audio with no new input channels and retain

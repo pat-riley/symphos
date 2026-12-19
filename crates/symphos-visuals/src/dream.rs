@@ -1,7 +1,14 @@
 //! Bounded ray-marched sculptures. Shared GPU plumbing, shared frame and pipeline plumbing.
 use wgpu::{self as w, util::DeviceExt};
-pub const BUNDLED_SHADER: &str = include_str!("dream.wgsl");
+pub const LEGACY_SHADER: &str = include_str!("dream_legacy.wgsl");
+pub const BUNDLED_SHADER: &str = concat!(
+    include_str!("gradient.wgsl"),
+    "\n",
+    include_str!("dream.wgsl")
+);
 pub const STUDIO_SHADER: &str = concat!(
+    include_str!("gradient.wgsl"),
+    "\n",
     include_str!("fields.wgsl"),
     "\n",
     include_str!("tunnel.wgsl"),
@@ -25,6 +32,7 @@ pub struct Frame {
     pub palette: [f32; 4],
     pub bands: [[f32; 4]; 24],
     pub history: [[[u32; 4]; 6]; 24],
+    pub gradient_positions: [[f32; 4]; 2],
 }
 pub struct Library {
     field: w::RenderPipeline,

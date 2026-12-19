@@ -80,8 +80,17 @@ impl ReadbackOrder {
     ) {
         self.ready.insert(sequence, video);
         while let Some(video) = self.ready.remove(&self.next) {
-            if video.is_none_or(|video| send.try_send(video).is_err()) {
-                stats.missed.fetch_add(1, Ordering::Relaxed);
+            match video {
+                None => {
+                    stats.gpu_busy.fetch_add(1, Ordering::Relaxed);
+                    stats.missed.fetch_add(1, Ordering::Relaxed);
+                }
+                Some(video) => {
+                    if send.try_send(video).is_err() {
+                        stats.queue_dropped.fetch_add(1, Ordering::Relaxed);
+                        stats.missed.fetch_add(1, Ordering::Relaxed);
+                    }
+                }
             }
             self.next += 1;
             pending.fetch_sub(1, Ordering::Relaxed);
@@ -119,12 +128,78 @@ struct Fade {
     start: std::time::Instant,
     duration: f32,
 }
+
+const MAX_PREVIEW_EVENTS: usize = 256;
+
+/// The editor may repaint faster than its offscreen preview, especially when
+/// the recorder is skipping saturated GPU submissions. Keep the latest motion
+/// between button transitions and preserve press/release order.
+fn enqueue_preview_event(events: &mut Vec<egui::Event>, event: egui::Event) {
+    use egui::Event::{PointerButton, PointerGone, PointerMoved};
+    match (&event, events.last_mut()) {
+        (PointerMoved(_), Some(last @ PointerMoved(_))) => {
+            *last = event;
+            return;
+        }
+        (PointerGone, Some(PointerGone)) => return,
+        _ => {}
+    }
+    // The same preview can be visible in more than one editor pane. Ignore
+    // duplicate edges for a button so every queued gesture stays balanced.
+    if let PointerButton {
+        button, pressed, ..
+    } = &event
+        && events.iter().rev().find_map(|queued| match queued {
+            PointerButton {
+                button: old,
+                pressed,
+                ..
+            } if old == button => Some(pressed),
+            _ => None,
+        }) == Some(pressed)
+    {
+        return;
+    }
+    if events.len() == MAX_PREVIEW_EVENTS {
+        if let Some(index) = events
+            .iter()
+            .position(|queued| !matches!(queued, PointerButton { .. }))
+        {
+            events.remove(index);
+        } else {
+            // Under an extreme stall the queue may contain only button edges.
+            // Retire one complete queued gesture, retaining releases for any
+            // presses already consumed by the preview and any still-held press.
+            let mut complete = None;
+            for (index, queued) in events.iter().enumerate() {
+                if let PointerButton { button, pressed: true, .. } = queued
+                    && let Some(offset) = events[index + 1..].iter().position(|next| {
+                        matches!(next, PointerButton { button: next_button, pressed: false, .. } if next_button == button)
+                    })
+                {
+                    complete = Some((index, index + 1 + offset));
+                    break;
+                }
+            }
+            // There are only five possible buttons. Once duplicate edges have
+            // been removed, a full button-only queue always contains a pair.
+            if let Some((press, release)) = complete {
+                events.remove(release);
+                events.remove(press);
+            } else {
+                return;
+            }
+        }
+    }
+    events.push(event);
+}
+
 pub struct Output {
     fps: u32,
     target: Option<String>,
     transparent: bool,
     still: Option<(crate::modules::ImageAsset, egui::TextureHandle)>,
-    #[cfg(target_os = "macos")]
+    still_rendered: bool,
     native_effects: bool,
     mixer: Option<Mixer>,
     pre_master: Option<(wgpu::TextureView, Input)>,
@@ -146,11 +221,16 @@ pub struct Output {
     order: Arc<Mutex<ReadbackOrder>>,
 }
 impl Output {
-    #[cfg(target_os = "macos")]
-    pub(super) fn set_native_effects(&mut self, enabled: bool) {
+    pub(crate) fn set_native_effects(&mut self, enabled: bool) {
+        if self.native_effects == enabled {
+            return;
+        }
         self.native_effects = enabled;
         self.ctx
             .data_mut(|data| data.insert_temp(egui::Id::new("full-resolution-shaders"), enabled));
+        for plane in &mut self.planes {
+            plane.render.set_native_effects(enabled);
+        }
     }
 
     pub fn poll(&self) {
@@ -167,23 +247,7 @@ impl Output {
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub fn new(state: egui_wgpu::RenderState, size: [u32; 2], fps: u32) -> Self {
         let format = wgpu::TextureFormat::Bgra8Unorm;
-        let texture = state.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("recording output"),
-            size: wgpu::Extent3d {
-                width: size[0],
-                height: size[1],
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                | wgpu::TextureUsages::TEXTURE_BINDING
-                | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-        });
-        let view = texture.create_view(&Default::default());
+        let (texture, view) = Self::render_target(&state.device, size);
         let id = state.renderer.write().register_native_texture(
             &state.device,
             &view,
@@ -202,7 +266,7 @@ impl Output {
             target: None,
             transparent: false,
             still: None,
-            #[cfg(target_os = "macos")]
+            still_rendered: false,
             native_effects: false,
             mixer: None,
             pre_master: None,
@@ -224,6 +288,69 @@ impl Output {
             order: Arc::default(),
         }
     }
+    fn render_target(device: &wgpu::Device, size: [u32; 2]) -> (wgpu::Texture, wgpu::TextureView) {
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("recording output"),
+            size: wgpu::Extent3d {
+                width: size[0],
+                height: size[1],
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Bgra8Unorm,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&Default::default());
+        (texture, view)
+    }
+
+    /// Resize the render targets without replacing the egui context, shader
+    /// libraries, or stable texture IDs consumed by the editor and output window.
+    pub(crate) fn configure(&mut self, size: [u32; 2], fps: u32) {
+        if self.fps != fps {
+            self.fps = fps;
+            self.ctx
+                .data_mut(|d| d.insert_temp(egui::Id::new("visual-target-fps"), fps));
+        }
+        if self.size != size {
+            self.size = size;
+            self.still_rendered = false;
+            (self.texture, self.view) = Self::render_target(&self.state.device, size);
+            self.state
+                .renderer
+                .write()
+                .update_egui_texture_from_wgpu_texture(
+                    &self.state.device,
+                    &self.view,
+                    wgpu::FilterMode::Linear,
+                    self.id,
+                );
+            self.pre_master = None;
+            // Preview resize is never used on an active recorder. Retire buffers
+            // of the previous dimensions if a caller prepared the staging pool.
+            self.buffers
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clear();
+        }
+        for plane in &mut self.planes {
+            let resized = plane.render.size != size;
+            plane.render.configure(size, fps);
+            if resized {
+                plane.input = self
+                    .mixer
+                    .as_ref()
+                    .unwrap()
+                    .input(&self.state.device, &plane.render.view);
+            }
+        }
+    }
+
     /// Forward only this preview's gestures, transformed into output pixels.
     /// Events accumulate until the next output frame when recording below UI FPS.
     pub fn preview_input(&mut self, ui: &egui::Ui, rect: egui::Rect) {
@@ -238,8 +365,10 @@ impl Output {
         ui.input(|input| {
             if self.modifiers != input.modifiers {
                 self.modifiers = input.modifiers;
-                self.events
-                    .push(egui::Event::ModifiersChanged(self.modifiers));
+                enqueue_preview_event(
+                    &mut self.events,
+                    egui::Event::ModifiersChanged(self.modifiers),
+                );
             }
             for event in &input.events {
                 let mapped = match event {
@@ -270,12 +399,12 @@ impl Output {
                     _ => None,
                 };
                 if let Some(event) = mapped {
-                    self.events.push(event);
+                    enqueue_preview_event(&mut self.events, event);
                 }
             }
         });
         if !hovered && !self.pointer_captured {
-            self.events.push(egui::Event::PointerGone);
+            enqueue_preview_event(&mut self.events, egui::Event::PointerGone);
         }
     }
     pub fn thumbnail(&self, target: &str) -> Option<egui::TextureId> {
@@ -284,15 +413,30 @@ impl Output {
             .find(|p| p.render.target.as_deref() == Some(target))
             .map(|p| p.render.id)
     }
-    pub fn preview_pane(&mut self, ui: &mut egui::Ui, rect: egui::Rect, target: &str) -> bool {
+    pub(crate) fn has_pane(&self, target: &str) -> bool {
+        (self.target.as_deref() == Some(target) && self.still.is_none())
+            || self.planes.iter().any(|plane| {
+                plane.settings.visible
+                    && plane.settings.opacity > 0.
+                    && plane.render.target.as_deref() == Some(target)
+                    && plane.render.still.is_none()
+            })
+    }
+    pub fn preview_pane(
+        &mut self,
+        ui: &mut egui::Ui,
+        rect: egui::Rect,
+        target: &str,
+        interactive: bool,
+    ) -> bool {
         let render = if self.target.as_deref() == Some(target) {
             self
         } else {
-            let Some(plane) = self
-                .planes
-                .iter_mut()
-                .find(|plane| plane.render.target.as_deref() == Some(target))
-            else {
+            let Some(plane) = self.planes.iter_mut().find(|plane| {
+                plane.settings.visible
+                    && plane.settings.opacity > 0.
+                    && plane.render.target.as_deref() == Some(target)
+            }) else {
                 return false;
             };
             &mut plane.render
@@ -302,7 +446,9 @@ impl Output {
             return false;
         }
         let dest = crate::output::fit(rect, render.size);
-        render.preview_input(ui, dest);
+        if interactive {
+            render.preview_input(ui, dest);
+        }
         crate::output::paint(ui, render.id, dest);
         true
     }
@@ -400,6 +546,77 @@ impl Output {
         send: Option<&SyncSender<Video>>,
         stats: &Arc<Stats>,
     ) {
+        // Backpressure must protect the renderer as well as the readback pool.
+        // A frame which cannot enter the encoder queue should not consume GPU
+        // time that would delay the three frames already waiting for readback.
+        // The preview keeps the last submitted texture during overload.
+        if send.is_some() {
+            self.poll();
+            if self.pending.load(Ordering::Relaxed) >= 3 {
+                stats.gpu_busy.fetch_add(1, Ordering::Relaxed);
+                stats.missed.fetch_add(1, Ordering::Relaxed);
+                return;
+            }
+        }
+        let mut commands = Vec::with_capacity(scene.layers.len() + 1);
+        let readback = self.encode_scene(
+            scene,
+            frame,
+            theme,
+            live,
+            time,
+            send.is_some(),
+            &mut commands,
+        );
+        self.state.queue.submit(commands);
+        let stride = (self.size[0] * 4).div_ceil(256) * 256;
+        if let (Some(buffer), Some(send)) = (readback, send) {
+            self.pending.fetch_add(1, Ordering::Relaxed);
+            let pending = self.pending.clone();
+            let mapped = buffer.clone();
+            let send = send.clone();
+            let stats = stats.clone();
+            let buffers = self.buffers.clone();
+            let order = self.order.clone();
+            let sequence = self.sequence;
+            self.sequence += 1;
+            buffer
+                .slice(..)
+                .map_async(wgpu::MapMode::Read, move |result| {
+                    let video = result.ok().map(|_| Video {
+                        pixels: Pixels::Mapped {
+                            buffer: mapped,
+                            stride: stride as usize,
+                            pool: buffers,
+                        },
+                        time,
+                    });
+                    // Mapping callbacks may arrive in a different order from submissions.
+                    // Keep at most three readbacks outstanding and deliver monotonic PTS.
+                    order
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .complete(sequence, video, &send, &stats, &pending);
+                });
+        }
+        if send.is_some() {
+            self.poll();
+        }
+    }
+
+    /// Encode every plane into the same submission. Each renderer owns its
+    /// uniforms and uploads; only immutable callback libraries are shared.
+    #[allow(clippy::too_many_arguments)]
+    fn encode_scene(
+        &mut self,
+        scene: &mut Scene<'_>,
+        frame: &crate::analysis::AnalysisFrame,
+        theme: &crate::theme::AppTheme,
+        live: bool,
+        time: f64,
+        readback_requested: bool,
+        commands: &mut Vec<wgpu::CommandBuffer>,
+    ) -> Option<wgpu::Buffer> {
         if self
             .fade
             .as_ref()
@@ -410,7 +627,7 @@ impl Output {
         let mut count = 0;
         for &index in scene.layers {
             let pane = &mut scene.panes[index];
-            let Some(layer) = pane.layer.filter(|l| l.visible) else {
+            let Some(layer) = pane.layer else {
                 continue;
             };
             // Keep input state and renderer caches attached to a pane when reordering.
@@ -420,9 +637,11 @@ impl Output {
             {
                 self.planes.swap(count, count + offset);
             } else {
+                if !layer.visible || layer.opacity <= 0. {
+                    continue;
+                }
                 let mut render = Self::new(self.state.clone(), self.size, self.fps);
                 render.transparent = true;
-                #[cfg(target_os = "macos")]
                 render.set_native_effects(self.native_effects);
                 let mixer = self
                     .mixer
@@ -439,28 +658,32 @@ impl Output {
             }
             let plane = &mut self.planes[count];
             plane.settings = layer;
+            count += 1;
+            if !layer.visible || layer.opacity <= 0. {
+                continue;
+            }
             // All planes submit sequentially to the same BGRA device. Share
             // compiled shader libraries across the output and every layer,
             // while keeping each pane's uniforms, textures and egui IDs local.
             let libraries = &mut self.renderer.callback_resources;
             std::mem::swap(libraries, &mut plane.render.renderer.callback_resources);
-            plane.render.draw_scene(
+            plane.render.encode_scene(
                 &mut Scene::single(pane),
                 frame,
                 theme,
                 live,
                 time,
-                None,
-                stats,
+                false,
+                commands,
             );
             std::mem::swap(libraries, &mut plane.render.renderer.callback_resources);
-            count += 1;
         }
         self.planes.truncate(count);
         let mut pane = scene.single.map(|i| &mut scene.panes[i]);
         let target = pane.as_ref().map(|p| p.instance_id());
         if self.target.as_deref() != target {
             self.target = target.map(str::to_owned);
+            self.still_rendered = false;
             self.events.clear();
             self.pointer_captured = false;
         }
@@ -473,11 +696,20 @@ impl Output {
             .filter(|_| self.transparent)
             .and_then(|p| p.layer_image.as_ref());
         match asset {
-            None => self.still = None,
+            None => {
+                self.still = None;
+                self.still_rendered = false;
+            }
             Some(image) if self.still.as_ref().is_none_or(|(old, _)| old != image) => {
                 self.still = Some((image.clone(), image.upload(&self.ctx)));
+                self.still_rendered = false;
             }
             _ => {}
+        }
+        // Still-image layers only need new pixels after a source or canvas
+        // change. The blend/effect pass remains live for faders and animation.
+        if self.still.is_some() && self.still_rendered {
+            return None;
         }
         let mut output = self.ctx.run_ui(
             egui::RawInput {
@@ -518,7 +750,7 @@ impl Output {
             .state
             .device
             .create_command_encoder(&Default::default());
-        let mut buffers = self.renderer.update_buffers(
+        let buffers = self.renderer.update_buffers(
             &self.state.device,
             &self.state.queue,
             &mut encoder,
@@ -544,7 +776,8 @@ impl Output {
                             dimension: wgpu::TextureDimension::D2,
                             format: self.texture.format(),
                             usage: wgpu::TextureUsages::TEXTURE_BINDING
-                                | wgpu::TextureUsages::RENDER_ATTACHMENT,
+                                | wgpu::TextureUsages::RENDER_ATTACHMENT
+                                | wgpu::TextureUsages::COPY_SRC,
                             view_formats: &[],
                         })
                         .create_view(&Default::default());
@@ -555,52 +788,132 @@ impl Output {
         } else {
             &self.view
         };
-        {
-            let pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("recording composite"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: destination,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(if self.transparent {
-                            wgpu::Color::TRANSPARENT
-                        } else {
-                            wgpu::Color::BLACK
-                        }),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                ..Default::default()
-            });
-            self.renderer
-                .render(&mut pass.forget_lifetime(), &jobs, &screen);
-        }
-        if !self.planes.is_empty()
-            && let Some(mixer) = &self.mixer
-        {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("Composite layers and transition"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: destination,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                ..Default::default()
-            });
-            for plane in self.planes.iter().filter(|p| p.settings.opacity > 0.) {
-                mixer.blend(
-                    &mut pass,
+        let visible = |plane: &Plane| plane.settings.visible && plane.settings.opacity > 0.;
+        if let Some(mixer) = &self.mixer {
+            for plane in self.planes.iter_mut().filter(|p| visible(p)) {
+                mixer.prepare(
+                    &self.state.device,
                     &self.state.queue,
-                    &plane.input,
+                    &mut encoder,
+                    &mut plane.input,
                     plane.settings,
                     time,
                 );
             }
+        }
+        let first_advanced = self
+            .planes
+            .iter()
+            .position(|plane| visible(plane) && plane.settings.blend.advanced())
+            .unwrap_or(self.planes.len());
+        let advanced = first_advanced < self.planes.len();
+        if !advanced && let Some(mixer) = &mut self.mixer {
+            mixer.clear_backdrop();
+        }
+        {
+            let mut pass = encoder
+                .begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("Scene background and layers"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: destination,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(if self.transparent {
+                                wgpu::Color::TRANSPARENT
+                            } else {
+                                wgpu::Color::BLACK
+                            }),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    ..Default::default()
+                })
+                .forget_lifetime();
+            self.renderer.render(&mut pass, &jobs, &screen);
+            // Reuse the same tile-memory render pass on Metal. Reset egui's
+            // scissor before running the fullscreen compositing pipelines.
+            if first_advanced > 0
+                && let Some(mixer) = &self.mixer
+            {
+                pass.set_viewport(0., 0., self.size[0] as f32, self.size[1] as f32, 0., 1.);
+                pass.set_scissor_rect(0, 0, self.size[0], self.size[1]);
+                for plane in self.planes[..first_advanced]
+                    .iter_mut()
+                    .filter(|p| visible(p))
+                {
+                    mixer.blend(
+                        &mut pass,
+                        &self.state.queue,
+                        &mut plane.input,
+                        plane.settings,
+                        time,
+                    );
+                }
+            }
+        }
+        if advanced && let Some(mixer) = &mut self.mixer {
+            let mut remaining = &mut self.planes[first_advanced..];
+            while !remaining.is_empty() {
+                let count = remaining
+                    .iter()
+                    .take_while(|p| !p.settings.blend.advanced() || !visible(p))
+                    .count();
+                let (ordinary, rest) = remaining.split_at_mut(count);
+                if ordinary.iter().any(visible) {
+                    let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                        label: Some("Blend layers"),
+                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                            view: destination,
+                            depth_slice: None,
+                            resolve_target: None,
+                            ops: wgpu::Operations {
+                                load: wgpu::LoadOp::Load,
+                                store: wgpu::StoreOp::Store,
+                            },
+                        })],
+                        ..Default::default()
+                    });
+                    for plane in ordinary.iter_mut().filter(|p| visible(p)) {
+                        mixer.blend(
+                            &mut pass,
+                            &self.state.queue,
+                            &mut plane.input,
+                            plane.settings,
+                            time,
+                        );
+                    }
+                }
+                let Some((plane, rest)) = rest.split_first_mut() else {
+                    break;
+                };
+                mixer.blend_advanced(
+                    &self.state.device,
+                    &self.state.queue,
+                    &mut encoder,
+                    destination,
+                    &mut plane.input,
+                    plane.settings,
+                    time,
+                );
+                remaining = rest;
+            }
+        }
+        let master_layer = Layer {
+            opacity: master.level,
+            fx: master.fx,
+            blend: crate::layers::Blend::Normal,
+            ..Default::default()
+        };
+        if graded && let (Some(mixer), Some((_, input))) = (&self.mixer, &mut self.pre_master) {
+            mixer.prepare(
+                &self.state.device,
+                &self.state.queue,
+                &mut encoder,
+                input,
+                master_layer,
+                time,
+            );
         }
         // Fade from a frozen, already graded frame after processing the incoming scene.
         if (graded || self.fade.is_some())
@@ -623,26 +936,15 @@ impl Output {
                 })],
                 ..Default::default()
             });
-            if graded && let Some((_, input)) = &self.pre_master {
-                mixer.blend(
-                    &mut pass,
-                    &self.state.queue,
-                    input,
-                    Layer {
-                        opacity: master.level,
-                        fx: master.fx,
-                        blend: crate::layers::Blend::Normal,
-                        ..Default::default()
-                    },
-                    time,
-                );
+            if graded && let Some((_, input)) = &mut self.pre_master {
+                mixer.blend(&mut pass, &self.state.queue, input, master_layer, time);
             }
-            if let Some(fade) = &self.fade {
+            if let Some(fade) = &mut self.fade {
                 let t = (fade.start.elapsed().as_secs_f32() / fade.duration).min(1.);
                 mixer.blend(
                     &mut pass,
                     &self.state.queue,
-                    &fade.input,
+                    &mut fade.input,
                     Layer {
                         opacity: 1. - t * t * (3. - 2. * t),
                         blend: crate::layers::Blend::Normal,
@@ -655,9 +957,10 @@ impl Output {
         let stride = (self.size[0] * 4).div_ceil(256) * 256;
         // Preparation compiles shaders and allocates textures, but does not
         // enter the readback sequence or race with the first captured frame.
-        let readback = if send.is_none() {
-            None
-        } else if self.pending.load(Ordering::Relaxed) < 3 {
+        let readback = if readback_requested {
+            // The caller reserves the readback slot before rendering. Only
+            // this producer increments pending; mapping callbacks release it.
+            debug_assert!(self.pending.load(Ordering::Relaxed) < 3);
             let buffer = self
                 .buffers
                 .lock()
@@ -678,44 +981,15 @@ impl Output {
             );
             Some(buffer)
         } else {
-            stats.missed.fetch_add(1, Ordering::Relaxed);
             None
         };
-        buffers.push(encoder.finish());
-        self.state.queue.submit(buffers);
+        commands.extend(buffers);
+        commands.push(encoder.finish());
+        self.still_rendered = self.still.is_some();
         for id in output.textures_delta.free.drain() {
             self.renderer.free_texture(&id);
         }
-        if let (Some(buffer), Some(send)) = (readback, send) {
-            self.pending.fetch_add(1, Ordering::Relaxed);
-            let pending = self.pending.clone();
-            let mapped = buffer.clone();
-            let send = send.clone();
-            let stats = stats.clone();
-            let buffers = self.buffers.clone();
-            let order = self.order.clone();
-            let sequence = self.sequence;
-            self.sequence += 1;
-            buffer
-                .slice(..)
-                .map_async(wgpu::MapMode::Read, move |result| {
-                    let video = result.ok().map(|_| Video {
-                        pixels: Pixels::Mapped {
-                            buffer: mapped,
-                            stride: stride as usize,
-                            pool: buffers,
-                        },
-                        time,
-                    });
-                    // Mapping callbacks may arrive in a different order from submissions.
-                    // Keep at most three readbacks outstanding and deliver monotonic PTS.
-                    order
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .complete(sequence, video, &send, &stats, &pending);
-                });
-        }
-        let _ = self.state.device.poll(wgpu::PollType::Poll);
+        readback
     }
 }
 impl Drop for Output {
@@ -729,6 +1003,85 @@ mod performance_test;
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    #[test]
+    fn preview_event_queue_coalesces_motion_and_bounds_stalled_gestures() {
+        use egui::{Event, PointerButton, pos2};
+        let press = |button, pressed| Event::PointerButton {
+            pos: pos2(20., 20.),
+            button,
+            pressed,
+            modifiers: Default::default(),
+        };
+        let mut events = Vec::new();
+        enqueue_preview_event(&mut events, press(PointerButton::Primary, true));
+        for i in 0..10_000 {
+            enqueue_preview_event(&mut events, Event::PointerMoved(pos2(i as f32, 20.)));
+        }
+        enqueue_preview_event(&mut events, press(PointerButton::Primary, false));
+        for _ in 0..10_000 {
+            enqueue_preview_event(&mut events, Event::PointerGone);
+        }
+        assert_eq!(events.len(), 4);
+        assert_eq!(events[0], press(PointerButton::Primary, true));
+        assert_eq!(events[1], Event::PointerMoved(pos2(9999., 20.)));
+        assert_eq!(events[2], press(PointerButton::Primary, false));
+        assert_eq!(events[3], Event::PointerGone);
+        events.clear();
+
+        // Secondary was pressed in an earlier rendered frame. Never drop its
+        // release while retiring complete, still-queued primary gestures.
+        enqueue_preview_event(&mut events, press(PointerButton::Secondary, false));
+        for _ in 0..10_000 {
+            enqueue_preview_event(&mut events, press(PointerButton::Primary, true));
+            enqueue_preview_event(&mut events, press(PointerButton::Primary, true));
+            enqueue_preview_event(&mut events, press(PointerButton::Primary, false));
+        }
+        enqueue_preview_event(&mut events, press(PointerButton::Primary, true));
+        assert!(events.len() <= MAX_PREVIEW_EVENTS);
+        assert_eq!(events[0], press(PointerButton::Secondary, false));
+        let mut primary_down = false;
+        for event in &events[1..] {
+            let Event::PointerButton {
+                button: PointerButton::Primary,
+                pressed,
+                ..
+            } = event
+            else {
+                panic!("unexpected event: {event:?}");
+            };
+            assert_ne!(primary_down, *pressed);
+            primary_down = *pressed;
+        }
+        assert!(primary_down);
+        enqueue_preview_event(&mut events, press(PointerButton::Primary, false));
+        for i in 0..10_000 {
+            enqueue_preview_event(&mut events, Event::PointerMoved(pos2(i as f32, 20.)));
+            enqueue_preview_event(&mut events, Event::PointerGone);
+        }
+        assert!(events.len() <= MAX_PREVIEW_EVENTS);
+        assert_eq!(events[0], press(PointerButton::Secondary, false));
+        assert!(matches!(events.last(), Some(Event::PointerGone)));
+        let primary_edges = events
+            .iter()
+            .filter_map(|event| match event {
+                Event::PointerButton {
+                    button: PointerButton::Primary,
+                    pressed,
+                    ..
+                } => Some(*pressed),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(primary_edges.len() % 2, 0);
+        assert!(
+            primary_edges
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .all(|pair| *pair == [true, false])
+        );
+    }
+
     #[test]
     fn readbacks_reorder_without_blocking_and_failed_frames_leave_no_holes() {
         let (send, receive) = std::sync::mpsc::sync_channel(3);
@@ -843,7 +1196,9 @@ pub(crate) mod tests {
             let frame = recv
                 .recv_timeout(std::time::Duration::from_secs(5))
                 .unwrap();
-            let pixels = frame.pixels.packed(0);
+            // Inspect the actual canvas pixels, excluding aligned readback
+            // row padding, which is not part of the presented image.
+            let pixels = frame.pixels.packed(output.size[0] as usize);
             let colors = pixels
                 .as_chunks::<4>()
                 .0
@@ -941,7 +1296,7 @@ pub(crate) mod tests {
         let frame = recv
             .recv_timeout(std::time::Duration::from_secs(5))
             .unwrap();
-        let pixels = frame.pixels.packed(0);
+        let pixels = frame.pixels.packed(output.size[0] as usize);
         let colors = pixels
             .as_chunks::<4>()
             .0
@@ -986,7 +1341,7 @@ pub(crate) mod tests {
             let count = match kind {
                 ModuleKind::Cymatics => 5,
                 ModuleKind::Tunnel => 8,
-                ModuleKind::Hologram => 9,
+                ModuleKind::Hologram => 12,
                 _ => 3,
             };
             let mut hashes = std::collections::HashSet::new();
@@ -1007,8 +1362,8 @@ pub(crate) mod tests {
                     if kind == ModuleKind::Tunnel {
                         sculpture.form = form % 4;
                         sculpture.tunnel_motion.axial = form >= 4;
-                    } else if kind == ModuleKind::Hologram && form >= 6 {
-                        sculpture.sections.view = form - 5;
+                    } else if kind == ModuleKind::Hologram && form >= 9 {
+                        sculpture.sections.view = form - 8;
                     } else {
                         sculpture.form = form;
                     }
@@ -1347,6 +1702,7 @@ pub(crate) mod tests {
                     size,
                     fps,
                     48000,
+                    Default::default(),
                     started,
                     run,
                     stopped,
@@ -1470,6 +1826,130 @@ pub(crate) mod tests {
             assert_eq!(stats.missed.load(Ordering::Relaxed), 0);
         }
     }
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "requires native GPU and native media encoder/decoder"]
+    fn media_panes_composite_still_and_playing_video_across_render_contexts() {
+        use crate::{
+            layers::{Blend, Layer},
+            modules::{ModuleKind, ModulePane},
+        };
+        use std::time::{Duration, Instant};
+        let dir = std::env::temp_dir().join(format!("symphos-media-render-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let image_path = dir.join("Still.png");
+        image::save_buffer(
+            &image_path,
+            &[240, 20, 20, 255].repeat(96 * 64),
+            96,
+            64,
+            image::ColorType::Rgba8,
+        )
+        .unwrap();
+        let clip_path = dir.join("Motion.mp4");
+        let mut encoder =
+            crate::recording::native::Encoder::open(&clip_path, [96, 64], 30, 48000).unwrap();
+        for tick in 0..60 {
+            let pixel = if tick < 30 {
+                [220, 10, 10, 255]
+            } else {
+                [10, 220, 10, 255]
+            };
+            let bytes = pixel.repeat(96 * 64);
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !encoder.video(&bytes, f64::from(tick) / 30.).unwrap() {
+                assert!(Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        }
+        encoder.finish(2.).unwrap();
+        let still = crate::media::files::import(&image_path).unwrap();
+        let motion = crate::media::files::import(&clip_path).unwrap();
+        let mut panes = [
+            ModulePane::new(ModuleKind::Image),
+            ModulePane::new(ModuleKind::Video),
+        ];
+        assert!(panes[0].use_media(still));
+        assert!(panes[1].use_media(motion));
+        panes[0].layer = Some(Layer {
+            order: 0,
+            visible: true,
+            ..Default::default()
+        });
+        panes[1].layer = Some(Layer {
+            order: 1,
+            visible: true,
+            opacity: 0.5,
+            blend: Blend::Normal,
+            ..Default::default()
+        });
+        let state = block_on(egui_wgpu::RenderState::create(
+            &Default::default(),
+            &wgpu::Instance::default(),
+            None,
+            Default::default(),
+        ))
+        .unwrap();
+        let scope = state.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let [mut editor, mut master] = [
+            Output::new(state.clone(), [192, 128], 60),
+            Output::new(state.clone(), [192, 128], 60),
+        ];
+        let frame = crate::analysis::AnalysisFrame::default();
+        let theme = crate::theme::AppTheme::default();
+        let stats = Arc::new(Stats::default());
+        let (send, receive) = std::sync::mpsc::sync_channel(3);
+        let start = Instant::now();
+        let mut observed_blue_mix = false;
+        let mut observed_green_mix = false;
+        let mut observed_still = false;
+        let mut last = [0_u8; 4];
+        while start.elapsed() < Duration::from_secs(4) {
+            let t = start.elapsed().as_secs_f64();
+            editor.draw(&mut panes[1], &frame, &theme, false, t, None, &stats);
+            master.draw_scene(
+                &mut Scene {
+                    master: Default::default(),
+                    panes: &mut panes,
+                    single: None,
+                    layers: &[0, 1],
+                    background: Default::default(),
+                },
+                &frame,
+                &theme,
+                false,
+                t,
+                Some(&send),
+                &stats,
+            );
+            state
+                .device
+                .poll(wgpu::PollType::wait_indefinitely())
+                .unwrap();
+            let image = receive
+                .recv_timeout(Duration::from_secs(2))
+                .unwrap()
+                .pixels
+                .packed(192);
+            let position = (64 * 192 + 96) * 4;
+            last = image[position..position + 4].try_into().unwrap();
+            observed_still |= last[2] > 70;
+            observed_blue_mix |= last[0] > 65 && last[2] > 65;
+            observed_green_mix |= last[1] > 65 && last[2] > 65;
+            if observed_still && observed_blue_mix && observed_green_mix {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(16));
+        }
+        assert!(
+            observed_still && observed_blue_mix && observed_green_mix,
+            "Composite never showed both video colors and the image: {last:?}"
+        );
+        assert!(block_on(scope.pop()).is_none());
+        drop((editor, master, panes));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     #[ignore = "requires Metal/Vulkan GPU and native MilkDrop renderer"]
     fn all_visualizers_render_to_exact_output_dimensions() {

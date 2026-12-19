@@ -218,6 +218,22 @@ pub struct Orbital {
     previous_radii: [f32; 5],
 }
 impl Orbital {
+    pub(super) fn studio_look(&mut self) {
+        self.settings.zoom = 1.23;
+        self.settings.orb_core_darkness = 0.72;
+        self.settings.orb_corona = 0.68;
+        self.settings.orb_corona_width = 0.12;
+        self.settings.orb_rays = 0.28;
+        self.settings.orb_rim = 2.8;
+        self.settings.orb_scale = 1.45;
+        self.settings.orb_lens = 0.12;
+        self.settings.orb_dispersion = 0.1;
+        self.settings.orb_audio_size = 1.5;
+        self.settings.orb_brightness = 1.12;
+        self.settings.auto_orbit = true;
+        self.settings.camera_orbit_speed = 4.0;
+    }
+
     pub(super) fn current_palette(&self) -> crate::colors::Palette {
         self.settings.selected_palette()
     }
@@ -349,7 +365,7 @@ impl Orbital {
                 0.0,
             ]
         };
-        let (particle_palette, particle_stops) = s.gpu_palette(theme);
+        let (particle_palette, particle_stops, particle_positions) = s.gpu_palette(theme);
         let field_mode = s.boundary_mode();
         let mut previous = self.cluster.previous;
         let radii = std::array::from_fn(|i| {
@@ -528,6 +544,7 @@ impl Orbital {
                 ],
                 particle_palette,
                 particle_stops,
+                particle_positions,
                 color_start: rgba(s.color_start, s.color_alpha[0]),
                 color_end: rgba(s.color_end, s.color_alpha[1]),
             },
@@ -574,19 +591,21 @@ impl OrbitalSettings {
     fn boundary_mode(&self) -> u32 {
         self.field_mode.unwrap_or(u32::from(self.orb_solid))
     }
-    fn gpu_palette(&self, theme: &AppTheme) -> ([f32; 4], [[f32; 4]; 8]) {
-        self.palette.map_or(([0.0; 4], [[0.0; 4]; 8]), |palette| {
-            let gradient = palette.gradient(theme);
-            (
-                [
-                    gradient.count.clamp(2, 8) as f32,
-                    f32::from(gradient.cyclic),
-                    0.0,
-                    0.0,
-                ],
-                gradient.gpu(),
-            )
-        })
+    fn gpu_palette(&self, theme: &AppTheme) -> ([f32; 4], [[f32; 4]; 8], [[f32; 4]; 2]) {
+        self.palette
+            .map_or(([0.0; 4], [[0.0; 4]; 8], [[0.0; 4]; 2]), |palette| {
+                let gradient = palette.gradient(theme);
+                (
+                    [
+                        gradient.count.clamp(2, 8) as f32,
+                        f32::from(gradient.cyclic),
+                        0.0,
+                        f32::from(gradient.positions.is_some()),
+                    ],
+                    gradient.gpu(),
+                    gradient.gpu_positions(),
+                )
+            })
     }
     fn selected_palette(&self) -> crate::colors::Palette {
         use crate::colors::{Gradient, Palette};
@@ -600,6 +619,7 @@ impl OrbitalSettings {
             alpha: [255; 8],
             count: 3,
             cyclic: false,
+            positions: None,
         };
         let colors = match self.color_palette {
             1 => [[0.3, 0.002, 0.008], [1.0, 0.08, 0.003], [1.0, 0.8, 0.12]],

@@ -17,14 +17,14 @@ struct Import {
 
 pub(super) struct Studio {
     import: Option<Import>,
-    pub rack_only: bool,
+    pub inspecting_mix: bool,
+    pub rename_channel: Option<(String, String, bool)>,
     pub master_view: bool,
     pub master_pane: Option<Edge>,
     pub pane_views: std::collections::BTreeMap<usize, pane_menu::PaneContent>,
     pub master_preview: Option<crate::output::Window>,
     pub pane_previews: std::collections::BTreeMap<usize, crate::output::Window>,
     pub master_fraction: f32,
-    pub modulation: bool,
     pub mixer: bool,
     pub fx_target: Option<usize>,
     pub learn: Option<(Option<usize>, u64)>,
@@ -35,14 +35,14 @@ impl Default for Studio {
     fn default() -> Self {
         Self {
             import: None,
-            rack_only: false,
+            inspecting_mix: false,
+            rename_channel: None,
             master_view: false,
             master_pane: None,
             pane_views: Default::default(),
             master_preview: None,
             pane_previews: Default::default(),
             master_fraction: 0.5,
-            modulation: false,
             mixer: false,
             fx_target: None,
             learn: None,
@@ -96,9 +96,13 @@ impl SymphosApp {
             ui.weak("Source");
             crate::dropdown::ComboBox::from_id_salt("layer-source")
                 .width(ui.available_width())
-                .selected_text(pane.layer_name())
+                .selected_text(
+                    previous
+                        .as_ref()
+                        .map_or_else(|| pane.visualizer_name(), |image| image.name().into()),
+                )
                 .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut next, None, pane.kind.label());
+                    ui.selectable_value(&mut next, None, pane.display_name());
                     ui.separator();
                     ui.weak("Project images");
                     for entry in crate::media::entries(&self.scenes, &self.panes) {
@@ -151,53 +155,65 @@ impl SymphosApp {
         }
     }
 
-    pub(super) fn view_switch(&mut self, ui: &mut egui::Ui) {
-        ui.spacing_mut().item_spacing.x = 2.;
-        ui.selectable_value(&mut self.studio.master_view, false, "Panes")
-            .on_hover_text("Arrange and edit individual sources");
-        let master = ui
-            .selectable_value(&mut self.studio.master_view, true, "Master")
-            .on_hover_text("View the final composition. Open Mixer below to adjust its channels.");
-        #[cfg(test)]
-        ui.data_mut(|d| d.insert_temp(egui::Id::new("test-master-view"), master.rect));
-        if master.clicked() && self.tiles.is_none() {
-            self.studio.master_view = false;
-        }
-    }
-
     pub(super) fn output_window_toggle(&mut self, ui: &mut egui::Ui) {
-        ui.add_enabled_ui(self.output.is_open() || self.tiles.is_some(), |ui| {
-            let open = self.output.is_open();
-            let label = if open {
-                "Close Output Window"
-            } else {
-                "Open Output Window"
-            };
-            let response = icons::toolbar_toggle(
-                ui,
-                Icon::Monitor,
-                open,
-                26.,
+        let open = self.output.is_open();
+        let label = if open { "Close output" } else { "Open output" };
+        let enabled = open || self.tiles.is_some();
+        let width = ui.available_width().clamp(26., 112.);
+        let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 26.), Sense::click());
+        let fill = if open {
+            self.theme.selection
+        } else if response.hovered() && enabled {
+            self.theme.card
+        } else {
+            self.theme.panel
+        };
+        let ink = if enabled {
+            self.theme.foreground
+        } else {
+            self.theme.muted
+        };
+        ui.painter().rect_filled(rect, 4., fill);
+        ui.painter().rect_stroke(
+            rect,
+            4.,
+            Stroke::new(
+                1.,
                 if open {
-                    "Close the separate Output Window"
+                    self.theme.accent
                 } else {
-                    "Open a separate Output Window for a second screen. Press F to make it fullscreen."
+                    self.theme.muted.gamma_multiply(0.45)
                 },
-            )
-            .on_hover_text(label);
-            response.widget_info(|| egui::WidgetInfo::selected(
-                egui::WidgetType::Button, response.enabled(), open, label,
-            ));
-            if response.clicked() {
-                self.output.toggle(&self.panes[self.selected_pane]);
-            }
+            ),
+            egui::StrokeKind::Inside,
+        );
+        let icon = Rect::from_center_size(
+            Pos2::new(rect.left() + 13., rect.center().y),
+            Vec2::splat(20.),
+        );
+        icons::paint(ui, icon, Icon::Monitor, ink);
+        if width >= 93. {
+            ui.painter().text(
+                Pos2::new(rect.left() + 27., rect.center().y),
+                egui::Align2::LEFT_CENTER,
+                label,
+                FontId::proportional(11.),
+                ink,
+            );
+        }
+        let response = response.on_hover_text(if open { "Close the separate Output Window" } else { "Open the Master output in a separate window. Move it to a second display; press F for fullscreen." });
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(egui::WidgetType::Button, enabled, open, label)
         });
-    }
-
-    pub(super) fn mixer_output_controls(&mut self, ui: &mut egui::Ui) {
-        self.output_window_toggle(ui);
-        if ui.button("Output Settings…").clicked() {
-            self.output.settings_open = true;
+        #[cfg(test)]
+        ui.data_mut(|d| {
+            d.insert_temp(
+                egui::Id::new(("test-output-window", self.studio.inspecting_mix)),
+                rect,
+            )
+        });
+        if enabled && response.clicked() {
+            self.output.toggle(&self.panes[self.selected_pane]);
         }
     }
 
@@ -219,7 +235,7 @@ impl SymphosApp {
         let ids = self.open_panes();
         let current = self.selected_pane;
         let mut target = current;
-        let label = |i: usize| format!("{} · {}", i + 1, self.panes[i].kind.label());
+        let label = |i: usize| format!("{} · {}", i + 1, self.panes[i].display_name());
         if !ids.is_empty() {
             crate::dropdown::ComboBox::from_id_salt("palette-target")
                 .width(ui.available_width())
@@ -336,56 +352,18 @@ impl SymphosApp {
                         });
                     }
                     ui.separator();
-                    let mut position = 0;
-                    for (i, s) in self.scenes.scenes.iter().enumerate() {
-                        let live = s.id == active;
-                        if live {
-                            position = i;
-                        }
-                        let (row, r) = ui.allocate_exact_size(
-                            Vec2::new(ui.available_width(), 38.),
-                            Sense::click(),
-                        );
-                        let paint = ui.painter_at(row);
-                        let accent = self.theme.accent;
-                        let bg = if live {
-                            self.theme.navigation.lerp_to_gamma(accent, 0.2)
-                        } else if r.hovered() {
-                            self.theme.card
-                        } else {
-                            self.theme.navigation
-                        };
-                        paint.rect_filled(row, 3., bg);
-                        let color = if live { accent } else { self.theme.muted };
-                        icons::paint(
-                            ui,
-                            Rect::from_center_size(
-                                row.left_center() + egui::vec2(14., 0.),
-                                Vec2::splat(20.),
-                            ),
-                            Icon::Play,
-                            color,
-                        );
-                        paint.text(
-                            row.left_center() + egui::vec2(28., 0.),
-                            egui::Align2::LEFT_CENTER,
-                            format!("{:02}", i + 1),
-                            FontId::monospace(11.),
-                            color,
-                        );
-                        paint.text(
-                            row.left_center() + egui::vec2(52., 0.),
-                            egui::Align2::LEFT_CENTER,
-                            s.display_name(),
-                            FontId::proportional(13.),
-                            self.theme.foreground,
-                        );
-                        if r.on_hover_cursor(egui::CursorIcon::PointingHand)
-                            .on_hover_text(format!("Launch {}\n{}", s.name, s.note))
-                            .clicked()
-                        {
-                            action = Some(Action::Switch(s.id));
-                        }
+                    let position = self
+                        .scenes
+                        .scenes
+                        .iter()
+                        .position(|s| s.id == active)
+                        .unwrap_or(0);
+                    let columns = ((ui.available_width() + 6.0) / 104.0)
+                        .floor()
+                        .clamp(2.0, 4.0) as usize;
+                    if let Some(launch) = self.scene_library.launch_grid(ui, &self.scenes, columns)
+                    {
+                        action = Some(launch);
                     }
                     ui.horizontal_wrapped(|ui| {
                         for (icon, enable, step, hint) in [
@@ -417,9 +395,6 @@ impl SymphosApp {
                             self.scene_browser.delete_current(&self.scenes);
                         }
                     });
-                    ui.small(
-                        "Changes stay with each scene. Save the project to keep the whole set.",
-                    );
                     ui.separator();
                     if ui
                         .add_sized(
@@ -431,7 +406,11 @@ impl SymphosApp {
                         action = Some(Action::SavePreset);
                     }
                     ui.add_enabled_ui(room, |ui| {
-                        ui.menu_button("New scene from preset…", |ui| {
+                        let button = ui.add_sized(
+                            [ui.available_width(), 26.0],
+                            egui::Button::new("New scene from preset…"),
+                        );
+                        crate::dropdown::context_popup(ui, egui::Popup::menu(&button)).show(|ui| {
                             egui::ScrollArea::vertical()
                                 .max_height(320.)
                                 .show(ui, |ui| {

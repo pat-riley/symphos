@@ -56,15 +56,6 @@ impl Archive {
             shader: symphos_visuals::dream::BUNDLED_SHADER.into(),
             looks: [
                 (
-                    "io.symphos.season-one.cathedral",
-                    StartingLook {
-                        form: 1,
-                        flow: 0.28,
-                        twist: 0.8,
-                        glow: 0.9,
-                    },
-                ),
-                (
                     "io.symphos.season-one.asterion",
                     StartingLook {
                         form: 0,
@@ -103,13 +94,23 @@ impl Archive {
         if bytes.len() as u64 > LIMIT {
             return Err("Season package exceeds 256 KiB".into());
         }
-        let pack: Self = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+        let mut pack: Self = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
         pack.manifest.validate()?;
         let mut reviewed = Self::bundled();
         if !pack.manifest.version.starts_with("0.1.") {
             return Err("This build supports Season 1 package versions 0.1.x".into());
         }
         reviewed.manifest.version.clone_from(&pack.manifest.version);
+        // Accept previously exported Season 1 bundles while retiring Cathedral
+        // from new creations. Its existing project settings remain readable.
+        let retired = builtin().descriptor(ModuleKind::Cathedral);
+        if let Some(index) = pack.manifest.visualizers.iter().position(|d| d == retired) {
+            pack.manifest.visualizers.remove(index);
+            pack.looks.remove(&retired.id);
+        }
+        if pack.shader == symphos_visuals::dream::LEGACY_SHADER {
+            pack.shader.clone_from(&reviewed.shader);
+        }
         if pack.manifest != reviewed.manifest || pack.shader != reviewed.shader {
             return Err("Unrecognized Season 1 manifest or shader".into());
         }
@@ -153,6 +154,9 @@ pub fn available(kind: ModuleKind) -> bool {
         return false;
     }
     PROFILE.get().is_none_or(|p| p.available(kind))
+}
+pub fn creatable(kind: ModuleKind) -> bool {
+    kind != ModuleKind::Cathedral && available(kind)
 }
 pub fn starting_look(kind: ModuleKind) -> Option<StartingLook> {
     PROFILE
@@ -300,10 +304,27 @@ mod tests {
         project.save(&project_file).unwrap();
         let kind = project.scenes.current().unwrap().state.panes[0].kind;
         assert!(!core.available(kind));
-        fs::write(&package, serde_json::to_vec(&Archive::bundled()).unwrap()).unwrap();
+        let mut legacy = Archive::bundled();
+        legacy.shader = symphos_visuals::dream::LEGACY_SHADER.into();
+        let retired = builtin().descriptor(ModuleKind::Cathedral).clone();
+        legacy.looks.insert(
+            retired.id.clone(),
+            StartingLook {
+                form: 1,
+                flow: 0.28,
+                twist: 0.8,
+                glow: 0.9,
+            },
+        );
+        legacy.manifest.visualizers.insert(0, retired);
+        fs::write(&package, serde_json::to_vec(&legacy).unwrap()).unwrap();
         install(&package, &dir).unwrap();
+        let migrated = Profile::load(true, &dir).unwrap().installed.unwrap();
+        assert_eq!(migrated.shader, symphos_visuals::dream::BUNDLED_SHADER);
+        assert_eq!(migrated.manifest.visualizers.len(), 2);
+        assert_eq!(migrated.looks.len(), 2);
         install(&package, &dir).unwrap(); // retry
-        assert_eq!(list(&Profile::load(true, &dir).unwrap()), 8);
+        assert_eq!(list(&Profile::load(true, &dir).unwrap()), 8); // Includes legacy Cathedral rendering.
         let mut update = Archive::bundled();
         update.manifest.version = "0.1.1".into();
         update

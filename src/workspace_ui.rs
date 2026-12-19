@@ -449,7 +449,7 @@ pub fn tool_rail(
             1,
             Icon::Media,
             browser_open && tab == BrowserTab::Media,
-            "Project media · Imported images and textures",
+            "Project media · Import images, videos and audio",
             "Project media",
         ),
         colors: tool(
@@ -544,10 +544,17 @@ pub fn navigation_region(ui: &mut egui::Ui, rect: Rect, id: &str, theme: &AppThe
     child
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
+pub enum MediaPayload {
+    Embedded(crate::modules::ImageAsset),
+    Disk(crate::media::files::AssetRef),
+}
+#[derive(Clone, Debug)]
 pub enum DragPayload {
     Component(ModuleKind),
+    Media(MediaPayload),
     Pane(usize),
+    Mixer(Option<usize>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -629,120 +636,128 @@ impl Manager {
     }
 
     pub fn modal_open(&self) -> bool {
-        self.save.is_some() || self.rename.is_some() || self.delete.is_some()
+        self.presets_open || self.save.is_some() || self.rename.is_some() || self.delete.is_some()
     }
-    pub fn preset_toolbar(
+    fn preset_catalog(
         &mut self,
         ui: &mut egui::Ui,
         storage: &Storage,
         selected_kind: ModuleKind,
-        has_panes: bool,
     ) -> Vec<Action> {
         let mut actions = Vec::new();
-        let current = storage.presets.iter().find(|p| p.id == storage.active);
-        let current_scope = self.scope.unwrap_or_else(|| {
-            current
-                .map(|p| match p.content {
-                    PresetContent::Layout(_) => Scope::Layout,
-                    PresetContent::View { .. } => Scope::View,
-                    PresetContent::Component(_) => Scope::Component,
-                })
-                .unwrap_or(Scope::View)
+        let current_scope = self.scope.unwrap_or(Scope::View);
+        let mut scope = current_scope;
+        ui.horizontal(|ui| {
+            for tab in [Scope::View, Scope::Layout, Scope::Component] {
+                ui.selectable_value(&mut scope, tab, tab.label());
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.button("Save preset…").clicked() {
+                    self.begin_save(storage, scope);
+                }
+            });
         });
-        let cycling: Vec<_> = storage
+        if scope != current_scope {
+            self.preset_search.clear();
+        }
+        self.scope = Some(scope);
+        ui.add_sized(
+            [ui.available_width(), 24.0],
+            egui::TextEdit::singleline(&mut self.preset_search).hint_text("Search presets…"),
+        );
+        ui.separator();
+        let query = self.preset_search.trim().to_lowercase();
+        let candidates: Vec<_> = storage
             .presets
             .iter()
             .filter(|p| {
-                current_scope.matches(&p.content)
-                    && match &p.content {
-                        PresetContent::Component(settings) => {
-                            has_panes && settings.kind() == selected_kind
-                        }
-                        _ => true,
-                    }
+                scope.matches(&p.content)
+                    && (p.name.to_lowercase().contains(&query)
+                        || p.note.to_lowercase().contains(&query))
             })
             .collect();
-        let save_width = ui
-            .painter()
-            .layout_no_wrap(
-                "Save".into(),
-                egui::TextStyle::Button.resolve(ui.style()),
-                ui.visuals().text_color(),
-            )
-            .size()
-            .x
-            + 2.0 * ui.spacing().button_padding.x;
-        let save_width = save_width.max(45.0);
-        let spacing = 3.0 * ui.spacing().item_spacing.x;
-        let arrows_width = 2.0 * NAV_CONTROL_HEIGHT;
-        let picker_width =
-            (ui.available_width() - arrows_width - save_width - spacing).clamp(110.0, 340.0);
-        let row_width = picker_width + arrows_width + save_width + spacing;
-        // Center the actual visible controls, rather than their wider container.
-        let row = Rect::from_center_size(
-            ui.max_rect().center(),
-            Vec2::new(row_width, ui.available_height()),
-        );
-        let mut row_ui = ui.new_child(
-            egui::UiBuilder::new()
-                .id_salt("preset-controls")
-                .max_rect(row),
-        );
-        row_ui.horizontal_centered(|ui| {
-            if ui.add_enabled(!cycling.is_empty(), egui::Button::new("‹").min_size(Vec2::splat(NAV_CONTROL_HEIGHT))).help_text("Previous preset in this category.").clicked() {
-                actions.push(Action::Apply(cycle(&cycling, &storage.active, -1)));
-            }
-            let label = format!("{}{}", current.map_or("Custom view", |p| p.name.as_str()), if storage.modified { " *" } else { "" });
-            let button = ui.add_sized([picker_width, NAV_CONTROL_HEIGHT], egui::Button::new(label).truncate()).help_text("Browse full views, layouts, and component presets. * means the current view has edits.");
-            let arrow = button.rect.right_center() - Vec2::new(11.0, 0.0);
-            ui.painter().add(egui::Shape::convex_polygon(vec![arrow + Vec2::new(-3.5, -2.0), arrow + Vec2::new(3.5, -2.0), arrow + Vec2::new(0.0, 2.5)], ui.visuals().text_color(), Stroke::NONE));
-            if button.clicked() { self.scope = Some(current_scope); }
-            egui::Popup::menu(&button).show(|ui| {
-                ui.set_width(390.0);
-                let scope = self.scope.get_or_insert(current_scope);
-                ui.horizontal(|ui| {
-                    for tab in [Scope::View, Scope::Layout, Scope::Component] { ui.selectable_value(scope, tab, tab.label()); }
-                });
-                ui.add(egui::TextEdit::singleline(&mut self.preset_search).hint_text("Search presets…").desired_width(f32::INFINITY));
-                ui.separator();
-                let query = self.preset_search.trim().to_lowercase();
-                let candidates: Vec<_> = storage.presets.iter().filter(|p| scope.matches(&p.content) && (p.name.to_lowercase().contains(&query) || p.note.to_lowercase().contains(&query))).collect();
-                egui::ScrollArea::vertical().max_height(340.0).show(ui, |ui| {
-                    if candidates.is_empty() { ui.weak("No saved presets in this category. Use Save to create one."); }
-                    for preset in candidates {
-                        let compatible = match &preset.content { PresetContent::Component(settings) => has_panes && settings.kind() == selected_kind, _ => true };
-                        ui.push_id(&preset.id, |ui| {
-                            ui.horizontal(|ui| {
-                                if let Some(tree) = preset.content.tree() {
-                                    let (_, rect) = ui.allocate_space(Vec2::new(44.0, 30.0));
-                                    thumbnail(ui, tree, rect, ui.visuals().text_color());
+        let compatible = |p: &Preset| match &p.content {
+            PresetContent::Component(settings) => settings.kind() == selected_kind,
+            _ => true,
+        };
+        let matches: Vec<_> = candidates
+            .iter()
+            .copied()
+            .filter(|p| compatible(p))
+            .collect();
+        ui.horizontal(|ui| {
+            ui.weak(format!("{} presets", candidates.len()));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui
+                    .add_enabled(!matches.is_empty(), egui::Button::new("›"))
+                    .help_text("Next preset in this category")
+                    .clicked()
+                {
+                    actions.push(Action::Apply(cycle(&matches, &storage.active, 1)));
+                }
+                if ui
+                    .add_enabled(!matches.is_empty(), egui::Button::new("‹"))
+                    .help_text("Previous preset in this category")
+                    .clicked()
+                {
+                    actions.push(Action::Apply(cycle(&matches, &storage.active, -1)));
+                }
+            });
+        });
+        egui::ScrollArea::vertical()
+            .id_salt("visual-preset-catalog")
+            .auto_shrink([false, false])
+            .max_height((ui.ctx().content_rect().height() - 250.0).clamp(160.0, 560.0))
+            .show(ui, |ui| {
+                if candidates.is_empty() {
+                    ui.weak("No matching presets.");
+                }
+                for is_factory in [false, true] {
+                    let items: Vec<_> = candidates
+                        .iter()
+                        .copied()
+                        .filter(|p| p.factory() == is_factory)
+                        .collect();
+                    if items.is_empty() {
+                        continue;
+                    }
+                    ui.label(if is_factory { "Factory" } else { "Saved" });
+                    let columns = ((ui.available_width() + 6.0) / 155.0).floor().max(1.0) as usize;
+                    let width =
+                        (ui.available_width() - 6.0 * (columns - 1) as f32) / columns as f32;
+                    for row in items.chunks(columns) {
+                        ui.horizontal_top(|ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            for preset in row {
+                                let is_compatible = compatible(preset);
+                                let selected = storage.active == preset.id;
+                                let response =
+                                    preset_card(ui, preset, width, is_compatible, selected);
+                                if response.clicked() && is_compatible {
+                                    actions.push(Action::Apply(preset.id.clone()));
+                                    self.presets_open = false;
                                 }
-                                let mut text = preset.name.clone();
-                                if let PresetContent::Component(settings) = &preset.content { text.push_str(&format!(" · {}", settings.kind().label())); }
-                                let width = ui.available_width() - if preset.factory() { 0.0 } else { 34.0 };
-                                let response = ui.add_enabled_ui(compatible, |ui| ui.add_sized([width, 30.0], egui::Button::selectable(storage.active == preset.id, text).truncate())).inner;
-                                let response = if preset.note.is_empty() { response } else { response.help_text(&preset.note) };
-                                if response.clicked() { actions.push(Action::Apply(preset.id.clone())); ui.close(); }
-                                if !compatible { response.help_text("Select a pane with this component type to apply its preset."); }
-                                if !preset.factory() && ui.small_button("···").clicked() { self.rename = Some((preset.id.clone(), preset.name.clone(), preset.note.clone())); ui.close(); }
-                            });
+                                if !preset.factory() {
+                                    crate::dropdown::context_popup(
+                                        ui,
+                                        egui::Popup::context_menu(&response),
+                                    )
+                                    .show(|ui| {
+                                        if ui.button("Manage preset…").clicked() {
+                                            self.rename = Some((
+                                                preset.id.clone(),
+                                                preset.name.clone(),
+                                                preset.note.clone(),
+                                            ));
+                                            ui.close();
+                                        }
+                                    });
+                                }
+                            }
                         });
                     }
-                });
-                ui.separator();
-                ui.small(match scope {
-                    Scope::Layout => "Pane count, placement, and sizing. Keeps current components.",
-                    Scope::View => "Layout, component choices, and their settings.",
-                    Scope::Component => "Settings for the selected component. Keeps the layout.",
-                });
+                }
             });
-            if ui.add_enabled(!cycling.is_empty(), egui::Button::new("›").min_size(Vec2::splat(NAV_CONTROL_HEIGHT))).help_text("Next preset in this category.").clicked() {
-                actions.push(Action::Apply(cycle(&cycling, &storage.active, 1)));
-            }
-            if ui.add_enabled(has_panes, egui::Button::new("Save").min_size(Vec2::new(save_width, NAV_CONTROL_HEIGHT))).clicked() {
-                self.begin_save(storage, current_scope);
-            }
-        });
         actions
     }
     pub fn library(
@@ -818,20 +833,53 @@ impl Manager {
         selected_kind: ModuleKind,
     ) -> Vec<Action> {
         let mut actions = Vec::new();
-        let mut open = self.presets_open;
-        if open {
-            egui::Window::new("Visual preset library")
-                .open(&mut open)
-                .default_width(560.0)
+        if self.presets_open {
+            let width = (ctx.content_rect().width() - 72.0).clamp(360.0, 760.0);
+            let response = egui::Modal::new(egui::Id::new("visual-preset-catalog-dialog"))
+                .area(
+                    egui::Modal::default_area(egui::Id::new("visual-preset-catalog-dialog"))
+                        .fade_in(false),
+                )
+                .frame(
+                    egui::Frame::popup(&ctx.style_of(ctx.theme()))
+                        .corner_radius(3.0)
+                        .inner_margin(10.0),
+                )
                 .show(ctx, |ui| {
-                    ui.label("Reusable visual settings for the current scene.");
-                    ui.small("Signal channels are preserved. Use scenes for complete setups.");
-                    ui.allocate_ui(egui::vec2(ui.available_width(), NAV_HEIGHT), |ui| {
-                        actions.extend(self.preset_toolbar(ui, storage, selected_kind, true));
+                    ui.set_width(width);
+                    let base = ui.visuals().window_fill;
+                    let text = ui.visuals().text_color();
+                    let accent = ui.visuals().selection.bg_fill;
+                    let selected_ink = ui.visuals().selection.stroke;
+                    crate::dropdown::popup_style(ui.style_mut(), base, text, accent);
+                    ui.visuals_mut().override_text_color = None;
+                    ui.visuals_mut().selection.bg_fill = accent;
+                    ui.visuals_mut().selection.stroke = selected_ink;
+                    ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+                    ui.style_mut().override_font_id = Some(FontId::proportional(12.0));
+                    ui.horizontal(|ui| {
+                        ui.strong("Visual presets");
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if icons::sized_button(
+                                ui,
+                                Icon::Close,
+                                false,
+                                24.0,
+                                "Close visual presets",
+                            )
+                            .clicked()
+                            {
+                                self.presets_open = false;
+                            }
+                        });
                     });
+                    ui.separator();
+                    actions.extend(self.preset_catalog(ui, storage, selected_kind));
                 });
+            if response.should_close() {
+                self.presets_open = false;
+            }
         }
-        self.presets_open = open;
 
         let mut finish = false;
         if let Some(save) = &mut self.save {
@@ -985,17 +1033,146 @@ impl Manager {
         actions
     }
 }
+fn preset_card(
+    ui: &mut egui::Ui,
+    preset: &Preset,
+    width: f32,
+    compatible: bool,
+    selected: bool,
+) -> egui::Response {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 110.0), Sense::hover());
+    let response = ui.interact(
+        rect,
+        ui.id().with(("preset-card", &preset.id)),
+        Sense::click(),
+    );
+    #[cfg(test)]
+    ui.data_mut(|d| d.insert_temp(egui::Id::new(("visual-preset-rect", &preset.id)), rect));
+    if !ui.is_rect_visible(rect) {
+        return response;
+    }
+    let visuals = ui.visuals();
+    let fill = if (response.hovered() && compatible) || selected {
+        visuals.widgets.hovered.bg_fill
+    } else {
+        visuals.widgets.inactive.bg_fill
+    };
+    let border = if selected {
+        visuals.selection.bg_fill
+    } else {
+        visuals.widgets.inactive.bg_stroke.color
+    };
+    ui.painter().rect_filled(rect, 3.0, fill);
+    ui.painter().rect_stroke(
+        rect,
+        3.0,
+        Stroke::new(if selected { 1.5 } else { 1.0 }, border),
+        egui::StrokeKind::Inside,
+    );
+    let preview = Rect::from_min_max(
+        rect.min + Vec2::splat(6.0),
+        egui::pos2(rect.right() - 6.0, rect.top() + 64.0),
+    );
+    ui.painter()
+        .rect_filled(preview, 2.0, visuals.extreme_bg_color);
+    if let Some(tree) = preset.content.tree() {
+        thumbnail(
+            ui,
+            tree,
+            &preset.content,
+            preview.shrink(3.0),
+            visuals.selection.bg_fill,
+        );
+    } else if let PresetContent::Component(settings) = &preset.content {
+        icons::paint(
+            ui,
+            Rect::from_center_size(preview.center(), Vec2::splat(34.0)),
+            settings.kind().icon(),
+            visuals.selection.bg_fill,
+        );
+    }
+    let name_rect = Rect::from_min_max(
+        egui::pos2(rect.left() + 6.0, preview.bottom() + 4.0),
+        egui::pos2(rect.right() - 6.0, preview.bottom() + 22.0),
+    );
+    let detail_rect = name_rect.translate(Vec2::new(0.0, 19.0));
+    let detail = match &preset.content {
+        PresetContent::Component(settings) => settings.kind().label(),
+        PresetContent::View { .. } => "Full view",
+        PresetContent::Layout(_) => "Layout",
+    };
+    for (label, area, color, size) in [
+        (
+            &*preset.name,
+            name_rect,
+            if compatible {
+                visuals.text_color()
+            } else {
+                visuals.weak_text_color()
+            },
+            12.0,
+        ),
+        (detail, detail_rect, visuals.weak_text_color(), 10.0),
+    ] {
+        let galley = egui::WidgetText::from(label).into_galley(
+            ui,
+            Some(egui::TextWrapMode::Truncate),
+            area.width(),
+            FontId::proportional(size),
+        );
+        ui.painter_at(area).galley(
+            egui::pos2(area.left(), area.center().y - galley.size().y * 0.5),
+            galley,
+            color,
+        );
+    }
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::Button, compatible, selected, &preset.name)
+    });
+    response.help_text(if compatible {
+        format!("{}\n{}\nClick to apply.", preset.name, preset.note)
+    } else {
+        "Select a pane with this component type to apply the preset.".into()
+    })
+}
 fn cycle(presets: &[&Preset], active: &str, delta: isize) -> String {
     let current = presets.iter().position(|p| p.id == active).unwrap_or(0);
     let next = (current as isize + delta).rem_euclid(presets.len() as isize) as usize;
     presets[next].id.clone()
 }
-fn thumbnail(ui: &egui::Ui, tree: &workspace::Tile, rect: Rect, color: Color32) {
-    for (_, cell) in tree.geometry(rect).0 {
+fn thumbnail(
+    ui: &egui::Ui,
+    tree: &workspace::Tile,
+    content: &PresetContent,
+    rect: Rect,
+    color: Color32,
+) {
+    for (index, cell) in tree.geometry_with_gaps(rect, false).0 {
+        let cell = cell.shrink(1.0);
+        if cell.width() < 2.0 || cell.height() < 2.0 {
+            continue;
+        }
         ui.painter()
-            .rect_filled(cell, 1.0, color.gamma_multiply(0.18));
-        ui.painter()
-            .rect_stroke(cell, 1.0, Stroke::new(0.7, color), egui::StrokeKind::Inside);
+            .rect_filled(cell, 1.0, color.gamma_multiply(0.15));
+        ui.painter().rect_stroke(
+            cell,
+            1.0,
+            Stroke::new(0.7, color.gamma_multiply(0.7)),
+            egui::StrokeKind::Inside,
+        );
+        if let PresetContent::View { panes, .. } = content
+            && let Some(pane) = panes.get(index)
+        {
+            let size = cell.width().min(cell.height()).min(22.0) - 2.0;
+            if size >= 8.0 {
+                icons::paint(
+                    ui,
+                    Rect::from_center_size(cell.center(), Vec2::splat(size)),
+                    pane.kind.icon(),
+                    color,
+                );
+            }
+        }
     }
 }
 
@@ -1048,6 +1225,67 @@ pub fn drop_hint(ui: &egui::Ui, rect: Rect, message: &str, accent: Color32) {
 mod tests {
     use super::*;
     use eframe::egui::Pos2;
+    #[test]
+    fn visual_preset_catalog_cards_apply_from_search_and_nonmatching_components_stay_disabled() {
+        let dir =
+            std::env::temp_dir().join(format!("symphos-visual-catalog-{}", std::process::id()));
+        let mut storage = Storage::new(dir);
+        storage.presets.push(Preset {
+            id: "example-component".into(),
+            name: "Example waveform".into(),
+            note: String::new(),
+            audio_inputs: vec![],
+            signals: vec![],
+            content: PresetContent::Component(Box::new(
+                crate::modules::ModulePane::new(ModuleKind::Waveform).copy_settings(),
+            )),
+        });
+        let mut manager = Manager::default();
+        manager.open_presets(Scope::Component);
+        manager.preset_search = "Example waveform".into();
+        let ctx = egui::Context::default();
+        let draw = |manager: &mut Manager, kind, events| {
+            let mut actions = Vec::new();
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(640.0, 510.0))),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    actions = manager.preset_catalog(ui, &storage, kind);
+                },
+            );
+            output.textures_delta.clear();
+            actions
+        };
+        draw(&mut manager, ModuleKind::Waterfall, vec![]);
+        let rect = ctx
+            .data(|d| {
+                d.get_temp::<Rect>(egui::Id::new(("visual-preset-rect", "example-component")))
+            })
+            .unwrap();
+        let pos = rect.center();
+        let pointer = |pressed| egui::Event::PointerButton {
+            pos,
+            pressed,
+            button: egui::PointerButton::Primary,
+            modifiers: egui::Modifiers::NONE,
+        };
+        assert!(
+            draw(
+                &mut manager,
+                ModuleKind::Waterfall,
+                vec![egui::Event::PointerMoved(pos), pointer(true)]
+            )
+            .is_empty()
+        );
+        assert!(draw(&mut manager, ModuleKind::Waterfall, vec![pointer(false)]).is_empty());
+        draw(&mut manager, ModuleKind::Waveform, vec![pointer(true)]);
+        assert!(
+            matches!(draw(&mut manager,ModuleKind::Waveform,vec![pointer(false)]).as_slice(),[Action::Apply(id)] if id=="example-component")
+        );
+    }
     #[test]
     fn visual_preset_save_generates_a_new_name_and_retains_note_until_success() {
         let dir =
@@ -1121,9 +1359,12 @@ mod tests {
             .iter()
             .flat_map(|(_, kinds)| kinds.iter().copied())
             .collect();
-        assert_eq!(all.len(), ModuleKind::ALL.len());
+        assert_eq!(all.len(), ModuleKind::ALL.len() - 1);
         for kind in ModuleKind::ALL {
-            assert_eq!(all.iter().filter(|k| **k == kind).count(), 1);
+            assert_eq!(
+                all.iter().filter(|k| **k == kind).count(),
+                usize::from(kind != ModuleKind::Cathedral)
+            );
         }
     }
 
@@ -1142,7 +1383,7 @@ mod tests {
             },
         );
         for kind in ModuleKind::ALL {
-            assert_eq!(output.shapes.iter().filter(|shape| matches!(&shape.shape, egui::Shape::Text(text) if text.galley.job.text == kind.label())).count(), 1, "{} is available exactly once", kind.label());
+            assert_eq!(output.shapes.iter().filter(|shape| matches!(&shape.shape, egui::Shape::Text(text) if text.galley.job.text == kind.label())).count(), usize::from(kind != ModuleKind::Cathedral), "{} catalog visibility", kind.label());
         }
         output.textures_delta.clear();
     }

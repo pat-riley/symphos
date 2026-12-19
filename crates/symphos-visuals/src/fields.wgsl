@@ -4,6 +4,7 @@ struct Frame {
     axis_x: vec4f, axis_y: vec4f, axis_z: vec4f, light: vec4f, color: vec4f,
     gradient: array<vec4f,8>, palette: vec4f, bands: array<vec4f,24>,
     history: array<array<vec4u,6>,24>,
+    gradient_positions: array<vec4f,2>,
 }
 @group(0) @binding(0) var<uniform> f: Frame;
 const PI=3.14159265;
@@ -24,6 +25,7 @@ fn orient(p:vec3f)->vec3f {
 fn colorAt(u:f32)->vec4f {
     let n=u32(clamp(f.palette.x,2.0,8.0));
     let t=clamp(u*f.color.y+f.color.x,0.0,1.0);
+    if f.palette.w>0.5 { return positioned_gradient(f.gradient,f.gradient_positions,n,f.palette.y>0.5,t,1.0); }
     let x=select(t*f32(n-1u),fract(t)*f32(n),f.palette.y>0.5);
     let i=min(u32(x),n-1u);
     return mix(f.gradient[i],f.gradient[(i+1u)%n],fract(x));

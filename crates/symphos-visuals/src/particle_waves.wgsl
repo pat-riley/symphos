@@ -1,4 +1,4 @@
-struct Layer { transform:vec4f, rotation:vec4f, style:vec4f, a:vec4f, b:vec4f, c:vec4f, gradient:array<vec4f,8>, palette:vec4f }
+struct Layer { transform:vec4f, rotation:vec4f, style:vec4f, a:vec4f, b:vec4f, c:vec4f, gradient:array<vec4f,8>, palette:vec4f, gradient_positions:array<vec4f,2> }
 struct Frame {
     clock:vec4f, geometry:vec4f, arrangement:vec4f, motion:vec4f, response:vec4f,
     ripple:vec4f, look:vec4f, optics:vec4f, color:vec4f, light:vec4f,
@@ -90,6 +90,7 @@ fn palette_color(l:Layer,t:f32)->vec3f {
         return mix(first,l.c.xyz,smoothstep(0.9-0.2*width,0.9+0.1*width,t));
     }
     let n=u32(clamp(l.palette.x,2.0,8.0));
+    if l.palette.w>0.5 { return positioned_gradient(l.gradient,l.gradient_positions,n,l.palette.y>0.5,t,blend).rgb; }
     var x=t*f32(n-1u);var i=min(u32(x),n-2u);var next=i+1u;
     if l.palette.y>0.5 { x=fract(t)*f32(n);i=u32(x)%n;next=(i+1u)%n; }
     let fraction=x-f32(i);
@@ -105,6 +106,7 @@ fn palette_alpha(l:Layer,t:f32)->f32 {
         return mix(first,l.c.w,smoothstep(0.9-0.2*width,0.9+0.1*width,t));
     }
     let n=u32(clamp(l.palette.x,2.0,8.0));
+    if l.palette.w>0.5 { return positioned_gradient(l.gradient,l.gradient_positions,n,l.palette.y>0.5,t,blend).a; }
     var x=t*f32(n-1u);var i=min(u32(x),n-2u);var next=i+1u;
     if l.palette.y>0.5 { x=fract(t)*f32(n);i=u32(x)%n;next=(i+1u)%n; }
     let fraction=x-f32(i);

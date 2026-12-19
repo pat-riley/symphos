@@ -46,9 +46,37 @@ fn pressure(point:vec3f, phase:f32, k:f32, drive:vec3f)->f32 {
         return 0.63*(cos(u.x+phase)+cos(dot(u.xy,vec2f(-0.5,0.866))-phase*0.6)
              +cos(dot(u.xy,vec2f(-0.5,-0.866))+u.z*0.75))+0.3*sin(layer);
     }
-    let orbit=length(vec2f(r-0.54,p.z*1.6));
-    return sin(k*orbit-1.8*phase)*cos(azimuth+2.*p.z)*axisFade
-         +0.62*sin(radial+3.*cos(2.*a)*r+phase);
+    if mode==5u {
+        let orbit=length(vec2f(r-0.54,p.z*1.6));
+        return sin(k*orbit-1.8*phase)*cos(azimuth+2.*p.z)*axisFade
+             +0.62*sin(radial+3.*cos(2.*a)*r+phase);
+    }
+    if mode==6u {
+        // Three cyclic standing waves form interpenetrating cubic cells.
+        let v=p*k*0.54;
+        let flux=sin(v.x+phase)*cos(v.y)+sin(v.y+phase*0.7)*cos(v.z)
+                +sin(v.z-phase*0.45)*cos(v.x);
+        return 0.68*flux+0.32*cos(radial-0.9*phase+mid*2.);
+    }
+    if mode==7u {
+        // A pair of rotating helical pressure sources. Bass moves their radius,
+        // while treble expands the secondary ripples traveling down each axis.
+        let helix=rotate(vec2f(0.34+0.06*bass,0.),p.z*k*0.25-phase);
+        let d0=length(q-helix);
+        let d1=length(q+helix);
+        return 0.78*(cos(k*d0+phase)+cos(k*d1-phase))
+             +0.32*sin(layer+3.*high)*cos(k*r*0.5);
+    }
+    // Five standing waves at golden-angle spacing never repeat as a square
+    // lattice. Alternating depth phases make the sections rotate independently.
+    var field=0.;
+    for(var n=0u;n<5u;n++) {
+        let theta=f32(n)*2.39996323;
+        let direction=vec2f(cos(theta),sin(theta));
+        field+=cos(dot(q,direction)*k*0.66 + p.z*k*0.35*cos(theta+phase)
+                   +phase*sin(theta)+high*0.35);
+    }
+    return field*0.39+0.25*sin(radial-phase);
 }
 
 fn hologram(screen:vec2f)->vec4f {
@@ -85,7 +113,9 @@ fn hologram(screen:vec2f)->vec4f {
     let full=view==0u;
     let section=f.audio.w;
     let chord=sqrt(max(0.,1.-r*r));
-    let count=select(1u,u32(f.clock.w*0.65),full);
+    // Use a consistent world-space step on shorter edge rays. A fixed sample
+    // count would waste close to half the volume work near the silhouette.
+    let count=select(1u,max(6u,u32(ceil(f.clock.w*0.65*chord))),full);
     let step=2.*chord/f32(count);
     let right=orient(vec3f(1,0,0));
     let up=orient(vec3f(0,1,0));
@@ -103,6 +133,7 @@ fn hologram(screen:vec2f)->vec4f {
         var pos=offset+ray*depth;
         if !full {pos=select(vec3f(p.x,section,p.y),vec3f(p,section),view==1u);}
         let distance=length(pos);
+        if distance>=1. { continue; }
         let freq=clamp(distance*95.,0.,95.);
         let band=u32(freq);
         let next=min(95u,band+1u);
@@ -112,14 +143,21 @@ fn hologram(screen:vec2f)->vec4f {
         let body=1.-smoothstep(select(0.74,0.65,full),1.,distance);
         let threshold=select(0.38,1.1,full)-width*0.65;
         let density=smoothstep(threshold-softness,threshold+0.49,magnitude);
+        let glow=f.light.z*0.045*magnitude;
+        // Negligible pressure contributes no visible light. Avoid sampling
+        // custom gradient stops and evaluating emission for empty regions.
+        if (density+glow)*body<0.001 { continue; }
         let tint=colorAt(0.5+sign(value)*clamp(0.43-magnitude*0.155,0.11,0.45));
         let hot=pow(max(0.,magnitude-0.64),3.)*f.color.w;
-        let radiance=tint.rgb*tint.rgb*(0.36+0.5*magnitude+signal*0.52)+vec3f(hot*0.7);
-        let glow=f.light.z*0.065*magnitude;
-        let fog=select(1.15,step*3.55,full)*(density+glow)*body*tint.a;
-        let weight=fog*(1.-coverage*0.8);
+        // Emission and absorption share the same pressure density. Near-side
+        // crests naturally occlude the far side, giving the field actual depth.
+        let diffuse=0.42+0.55*magnitude+signal*0.70;
+        let radiance=tint.rgb*tint.rgb*diffuse+vec3f(hot*0.9);
+        let fog=select(1.8,step*4.2,full)*(density+glow)*body*tint.a;
+        let weight=(1.-exp(-fog))*(1.-coverage);
         rgb+=radiance*weight;
-        coverage=clamp(coverage+weight*0.78,0.,1.);
+        coverage+=weight;
+        if coverage>0.995 { break; }
     }
-    return tone(rgb+rim.rgb*guide*rim.a,coverage*1.8+guide*rim.a);
+    return tone(rgb*1.45+rim.rgb*guide*rim.a,coverage*1.35+guide*rim.a);
 }

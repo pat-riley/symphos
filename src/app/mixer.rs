@@ -1,13 +1,15 @@
-//! Source faders, Master and the currently selected channel's effects rack.
+//! Source faders, Master and inspector controls.
 use super::*;
-use crate::layers::{self, Blend, Effects, LevelCc};
+use crate::layers::{self, Blend, EffectKind, Effects, LevelCc};
 
-pub(super) fn channel_color(theme: &AppTheme, index: usize) -> Color32 {
+fn default_channel_color(theme: &AppTheme, index: usize) -> Color32 {
     let colors = [
-        theme.accent,
         theme.accent_alt,
+        Color32::from_rgb(103, 157, 232),
         Color32::from_rgb(211, 138, 250),
         Color32::from_rgb(69, 204, 155),
+        Color32::from_rgb(238, 129, 116),
+        Color32::from_rgb(179, 178, 100),
     ];
     colors[index % colors.len()]
 }
@@ -16,12 +18,22 @@ pub(super) fn blend(ui: &mut egui::Ui, value: &mut Blend, width: f32) {
     crate::dropdown::ComboBox::from_id_salt("blend")
         .width(width)
         .control_height(22.)
-        .selected_text(format!("{value:?}"))
+        .selected_text(value.label())
+        .height(420.)
         .show_ui(ui, |ui| {
-            for b in [Blend::Normal, Blend::Screen, Blend::Add, Blend::Multiply] {
-                ui.selectable_value(value, b, format!("{b:?}"));
+            for (index, group) in Blend::GROUPS.iter().enumerate() {
+                if index > 0 {
+                    crate::dropdown::menu_separator(ui);
+                }
+                for &mode in *group {
+                    if ui.selectable_value(value, mode, mode.label()).clicked() {
+                        ui.close();
+                    }
+                }
             }
-        });
+        })
+        .response
+        .help_text("Blend this layer with the accumulated layers to its left");
 }
 
 // The fill, label and editable readout share one row even on narrow displays.
@@ -89,22 +101,220 @@ pub(super) fn amount(
 
 fn rack(ui: &mut egui::Ui, fx: &mut Effects) {
     ui.horizontal(|ui| {
+        let (icon, _) = ui.allocate_exact_size(Vec2::splat(18.), Sense::hover());
+        icons::paint(ui, icon, Icon::Effects, ui.visuals().text_color());
         ui.strong("Effects");
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if ui.small_button("Reset").clicked() {
+            if ui
+                .small_button("Reset")
+                .on_hover_text("Remove all effects")
+                .clicked()
+            {
                 *fx = Effects::default();
             }
-            ui.toggle_value(&mut fx.bypass, "Bypass");
+            ui.toggle_value(&mut fx.bypass, "Bypass")
+                .on_hover_text("Compare with the entire rack bypassed");
         });
     });
-    ui.add_enabled_ui(!fx.bypass, |ui| {
-        amount(ui, "Exposure", &mut fx.exposure, -2.0..=2., 0.);
-        amount(ui, "Contrast", &mut fx.contrast, 0.0..=2., 1.);
-        amount(ui, "Saturation", &mut fx.saturation, 0.0..=2., 1.);
-        amount(ui, "Bloom", &mut fx.bloom, 0.0..=1., 0.);
-        amount(ui, "Grain", &mut fx.grain, 0.0..=1., 0.);
-        amount(ui, "Vignette", &mut fx.vignette, 0.0..=1., 0.);
+    let available = EffectKind::ALL.iter().any(|&effect| !fx.contains(effect));
+    let mut added = None;
+    ui.add_enabled_ui(available, |ui| {
+        let add_menu = crate::dropdown::ComboBox::from_id_salt("add-visual-effect")
+            .width(ui.available_width())
+            .control_height(26.)
+            .selected_text("+ Add effect…")
+            .show_ui(ui, |ui| {
+                for effect in EffectKind::ALL {
+                    if fx.contains(effect) {
+                        continue;
+                    }
+                    let choice = ui
+                        .selectable_label(false, effect.label())
+                        .on_hover_text(effect.description());
+                    #[cfg(test)]
+                    ui.data_mut(|data| {
+                        data.insert_temp(
+                            egui::Id::new(("choose-effect", effect.label())),
+                            choice.rect,
+                        )
+                    });
+                    if choice.clicked() {
+                        added = Some(effect);
+                        ui.close();
+                    }
+                }
+            });
+        #[cfg(test)]
+        ui.data_mut(|data| data.insert_temp(egui::Id::new("add-effect"), add_menu.response.rect));
+        let _ = add_menu;
     });
+    if let Some(effect) = added {
+        fx.add(effect);
+        let id = ui.id().with(("visual-effect", effect.label()));
+        let mut state =
+            egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, true);
+        state.set_open(true);
+        state.store(ui.ctx());
+    }
+    for effect in EffectKind::ALL {
+        if !fx.contains(effect) {
+            continue;
+        }
+        let id = ui.id().with(("visual-effect", effect.label()));
+        let mut removed = false;
+        ui.push_id(effect.label(), |ui| {
+            ui.separator();
+            let mut title_clicked = false;
+            let mut enabled = fx.enabled(effect);
+            let mut header = egui::collapsing_header::CollapsingState::load_with_default_open(
+                ui.ctx(),
+                id,
+                true,
+            )
+            .show_header(ui, |ui| {
+                let width = (ui.available_width() - 54.).max(30.);
+                let title = ui
+                    .add_sized(
+                        [width, 20.],
+                        egui::Label::new(egui::RichText::new(effect.label()).strong().color(
+                            if enabled && !fx.bypass {
+                                ui.visuals().text_color()
+                            } else {
+                                ui.visuals().weak_text_color()
+                            },
+                        ))
+                        .truncate()
+                        .halign(Align::LEFT)
+                        .sense(Sense::click()),
+                    )
+                    .on_hover_text(effect.description());
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let remove = icons::sized_button(ui, Icon::Close, false, 20., "Remove effect");
+                    removed = remove.clicked();
+                    let bypass = icons::sized_button(
+                        ui,
+                        Icon::Eye,
+                        enabled,
+                        20.,
+                        if enabled {
+                            "Bypass effect"
+                        } else {
+                            "Enable effect"
+                        },
+                    );
+                    if bypass.clicked() {
+                        enabled = !enabled;
+                    }
+                    #[cfg(test)]
+                    ui.data_mut(|data| {
+                        data.insert_temp(
+                            egui::Id::new(("remove-effect", effect.label())),
+                            remove.rect,
+                        );
+                        data.insert_temp(
+                            egui::Id::new(("bypass-effect", effect.label())),
+                            bypass.rect,
+                        );
+                    });
+                });
+                title_clicked = title.clicked();
+            });
+            // The disclosure glyph and the title both toggle the parameter card.
+            if title_clicked {
+                header.toggle();
+            }
+            if enabled != fx.enabled(effect) {
+                fx.set_enabled(effect, enabled);
+            }
+            let before = *fx;
+            header.body_unindented(|ui| {
+                ui.add_enabled_ui(enabled && !fx.bypass, |ui| effect_controls(ui, fx, effect));
+            });
+            if before != *fx {
+                fx.retain(effect);
+            }
+        });
+        if removed {
+            fx.remove(effect);
+        }
+    }
+}
+
+fn effect_controls(ui: &mut egui::Ui, fx: &mut Effects, effect: EffectKind) {
+    match effect {
+        EffectKind::ColorGrade => {
+            amount(ui, "Exposure", &mut fx.exposure, -2.0..=2., 0.);
+            amount(ui, "Contrast", &mut fx.contrast, 0.0..=2., 1.);
+            amount(ui, "Saturation", &mut fx.saturation, 0.0..=2., 1.);
+        }
+        EffectKind::Bloom => {
+            amount(ui, "Amount", &mut fx.bloom, 0.0..=1., 0.28);
+            amount(ui, "Radius", &mut fx.bloom_radius, 0.0..=1., 0.45);
+            amount(ui, "Threshold", &mut fx.bloom_threshold, 0.0..=0.95, 0.38);
+        }
+        EffectKind::Grain => amount(ui, "Amount", &mut fx.grain, 0.0..=1., 0.18),
+        EffectKind::Vignette => amount(ui, "Amount", &mut fx.vignette, 0.0..=1., 0.35),
+        EffectKind::Blur => {
+            amount(ui, "Amount", &mut fx.blur, 0.0..=1., 0.45);
+            amount(ui, "Radius", &mut fx.blur_radius, 0.0..=1., 0.35);
+        }
+        EffectKind::Chromatic => amount(ui, "Amount", &mut fx.chromatic, 0.0..=1., 0.28),
+        EffectKind::HueShift => {
+            amount(ui, "Amount", &mut fx.hue_mix, 0.0..=1., 1.);
+            crate::modules::property_row(ui, "Rotation °", |ui| {
+                ui.add_sized(
+                    [ui.available_width(), 22.],
+                    egui::DragValue::new(&mut fx.hue_degrees)
+                        .range(-180.0..=180.0)
+                        .speed(0.7)
+                        .suffix("°"),
+                );
+            });
+        }
+        EffectKind::Posterize => {
+            amount(ui, "Amount", &mut fx.posterize, 0.0..=1., 0.75);
+            crate::modules::property_row(ui, "Levels", |ui| {
+                if ui
+                    .add_sized(
+                        [ui.available_width(), 22.],
+                        egui::DragValue::new(&mut fx.posterize_levels)
+                            .range(2.0..=32.0)
+                            .speed(0.15)
+                            .fixed_decimals(0),
+                    )
+                    .changed()
+                {
+                    fx.posterize_levels = fx.posterize_levels.round();
+                }
+            });
+        }
+        EffectKind::Kaleidoscope => {
+            amount(ui, "Amount", &mut fx.kaleidoscope, 0.0..=1., 1.);
+            crate::modules::property_row(ui, "Sectors", |ui| {
+                if ui
+                    .add_sized(
+                        [ui.available_width(), 22.],
+                        egui::DragValue::new(&mut fx.kaleidoscope_segments)
+                            .range(2.0..=16.0)
+                            .speed(0.15)
+                            .fixed_decimals(0),
+                    )
+                    .changed()
+                {
+                    fx.kaleidoscope_segments = fx.kaleidoscope_segments.round();
+                }
+            });
+            crate::modules::property_row(ui, "Rotation °", |ui| {
+                ui.add_sized(
+                    [ui.available_width(), 22.],
+                    egui::DragValue::new(&mut fx.kaleidoscope_rotation)
+                        .range(-180.0..=180.0)
+                        .speed(0.7)
+                        .suffix("°"),
+                );
+            });
+        }
+    }
 }
 
 fn fader(ui: &mut egui::Ui, value: &mut f32, height: f32, color: Color32) -> egui::Response {
@@ -153,7 +363,7 @@ fn fader(ui: &mut egui::Ui, value: &mut f32, height: f32, color: Color32) -> egu
 impl SymphosApp {
     pub(super) fn open_mixer(&mut self) {
         self.studio.mixer = true;
-        self.studio.rack_only = false;
+        self.ensure_mix_layers();
         self.scene_macros.open = false;
         self.recording.open = false;
         self.signal_ui
@@ -169,6 +379,19 @@ impl SymphosApp {
             self.open_mixer();
         }
     }
+
+    pub(super) fn inspect_mix(&mut self, channel: Option<usize>) {
+        self.ensure_mix_layers();
+        self.studio.fx_target = channel;
+        self.studio.inspecting_mix = true;
+        if let Some(i) = channel {
+            self.selected_pane = i;
+        }
+        self.inspecting_macro = None;
+        self.inspecting_signal = false;
+        self.sidebar_open = true;
+    }
+
     pub(super) fn mixer_midi(&mut self, s: &crate::midi::Snapshot) {
         let prev = self.studio.serial.replace(s.serial).unwrap_or(s.serial);
         if let Some((target, after)) = self.studio.learn
@@ -209,274 +432,540 @@ impl SymphosApp {
         }
     }
 
-    fn strip(
-        &mut self,
-        ui: &mut egui::Ui,
-        channel: Option<usize>,
-        h: f32,
-        width: f32,
-        color: Color32,
-    ) {
-        let selected = channel == self.studio.fx_target;
+    fn mixer_color(&self, channel: Option<usize>) -> Color32 {
+        let (color, automatic) = match channel {
+            Some(i) => (
+                self.panes[i].layer.and_then(|layer| layer.color),
+                default_channel_color(&self.theme, i),
+            ),
+            None => (
+                self.scene_macros.master.color,
+                Color32::from_rgb(238, 173, 80),
+            ),
+        };
+        color.map_or(automatic, |[r, g, b]| Color32::from_rgb(r, g, b))
+    }
+
+    fn strip(&mut self, ui: &mut egui::Ui, channel: Option<usize>, h: f32, width: f32) -> Rect {
+        let color = self.mixer_color(channel);
+        let selected = self.studio.inspecting_mix && channel == self.studio.fx_target;
         let name = channel.map_or_else(
             || "Master".to_string(),
             |i| format!("{}  {}", i + 1, self.panes[i].layer_name()),
         );
-        ui.allocate_ui_with_layout(Vec2::new(width, h), Layout::top_down(Align::Min), |ui| {
-            let frame = egui::Frame::new()
-                .fill(if selected {
-                    self.theme.card
+        let (area, _) = ui.allocate_exact_size(Vec2::new(width, h), Sense::hover());
+        workspace_ui::strip_surface(ui, area, color, selected);
+        let header = Rect::from_min_size(area.min, Vec2::new(width, 28.));
+        let ink = contrasting_color(color, Color32::WHITE, Color32::BLACK);
+        let title = header.shrink2(Vec2::new(8., 0.));
+        if let Some(i) = channel.filter(|&i| !self.panes[i].channel_name().is_empty()) {
+            let pane = &self.panes[i];
+            let top = Rect::from_min_max(title.min, Pos2::new(title.right(), title.top() + 15.));
+            workspace_ui::strip_title(ui, top, format!("{}  {}", i + 1, pane.channel_name()), ink);
+            let subtitle =
+                egui::WidgetText::from(RichText::new(pane.visualizer_name()).size(10.0).color(ink))
+                    .into_galley(
+                        ui,
+                        Some(egui::TextWrapMode::Truncate),
+                        title.width(),
+                        FontId::proportional(10.),
+                    );
+            ui.painter_at(title).galley(
+                Pos2::new(title.left(), title.bottom() - subtitle.size().y - 1.),
+                subtitle,
+                ink,
+            );
+        } else {
+            workspace_ui::strip_title(ui, title, name.clone(), ink);
+        }
+        let response = ui
+            .interact(header, ui.id().with("mixer-title"), Sense::click_and_drag())
+            .on_hover_and_drag_cursor(egui::CursorIcon::Grab)
+            .on_hover_text(if channel.is_some() {
+                "Drag horizontally to change layer order, or onto the canvas to show this channel."
+            } else {
+                "Drag Master onto the canvas or click to inspect its output."
+            });
+        response.dnd_set_drag_payload(workspace_ui::DragPayload::Mixer(channel));
+        #[cfg(test)]
+        ui.data_mut(|d| d.insert_temp(egui::Id::new(("test-mixer-title", channel)), response.rect));
+        if response.clicked() {
+            self.inspect_mix(channel);
+        }
+        if let Some(i) = channel
+            && response.double_clicked()
+        {
+            self.begin_channel_rename(i);
+        }
+        crate::dropdown::context_popup(ui, egui::Popup::context_menu(&response)).show(|ui| {
+            if let Some(i) = channel
+                && ui.button("Rename channel…").clicked()
+            {
+                self.begin_channel_rename(i);
+                ui.close();
+            }
+            if ui
+                .button(if channel.is_some() {
+                    "Inspect layer…"
                 } else {
-                    self.theme.panel
+                    "Inspect Master…"
                 })
-                .corner_radius(3)
-                .inner_margin(6);
-            frame.show(ui, |ui| {
-                ui.set_width(width - 12.);
-                let left = ui.cursor().min;
-                ui.painter().hline(
-                    left.x..=left.x + (width - 12.),
-                    left.y - 4.,
-                    Stroke::new(2., color),
-                );
-                let response = ui.add_sized(
-                    [(width - 12.), 22.],
-                    egui::Button::new(RichText::new(&name).strong().size(12.))
-                        .selected(selected)
-                        .truncate(),
-                );
-                if response
-                    .on_hover_text(format!("{name} · Edit effects"))
-                    .clicked()
-                {
-                    self.studio.fx_target = channel;
-                    if let Some(i) = channel {
-                        self.selected_pane = i;
-                    }
-                }
-                let master = &mut self.scene_macros.master;
-                let (level, cc, fx) = if let Some(i) = channel {
-                    let layer = self.panes[i].layer.as_mut().unwrap();
-                    blend(ui, &mut layer.blend, width - 12.);
-                    (&mut layer.opacity, &mut layer.cc, layer.fx)
+                .clicked()
+            {
+                self.inspect_mix(channel);
+                ui.close();
+            }
+            crate::dropdown::menu_separator(ui);
+            ui.small("Channel color");
+            let mut choice = crate::signals::ui::color_palette(ui, color).map(Some);
+            if ui.button("Automatic color").clicked() {
+                choice = Some(None);
+                ui.close();
+            }
+            if let Some(choice) = choice {
+                self.begin_edit(true);
+                if let Some(i) = channel {
+                    self.panes[i].layer.as_mut().unwrap().color = choice;
                 } else {
-                    if ui
-                        .add_sized(
-                            [(width - 12.), 22.],
-                            egui::Button::new(if self.studio.master_view {
-                                "Show panes"
-                            } else {
-                                "View Master"
-                            }),
-                        )
-                        .clicked()
-                    {
-                        self.studio.master_view = !self.studio.master_view;
-                    }
-                    (&mut master.level, &mut master.cc, master.fx)
-                };
-                let r = fader(ui, level, (h - 128.).max(64.), color);
-                #[cfg(test)]
-                ui.data_mut(|d| d.insert_temp(egui::Id::new(("mix-fader", channel)), r.rect));
-                r.context_menu(|ui| {
-                    if ui.button("Learn MIDI CC…").clicked() {
-                        self.studio.learn = Some((channel, self.studio.serial.unwrap_or(0)));
-                        ui.close();
-                    }
-                    if let Some(input) = *cc
-                        && ui
-                            .button(format!("Remove CC {} · Ch {}", input.number, input.channel))
-                            .clicked()
-                    {
-                        *cc = None;
-                        ui.close();
-                    }
-                });
-                ui.horizontal(|ui| {
-                    let mut pct = *level * 100.;
-                    if ui
-                        .add(egui::DragValue::new(&mut pct).range(0.0..=100.).suffix("%"))
-                        .changed()
-                    {
-                        *level = pct / 100.;
-                    }
-                    if width < 104. && cc.is_none() {
-                        return;
-                    }
-                    if let Some(input) = *cc {
-                        ui.small(format!("CC {}", input.number));
-                    } else {
-                        ui.small(if channel.is_some() {
-                            "Opacity"
-                        } else {
-                            "Level"
-                        });
-                    }
-                });
-                ui.horizontal(|ui| {
-                    if let Some(i) = channel {
-                        let l = self.panes[i].layer.as_mut().unwrap();
-                        ui.toggle_value(&mut l.visible, "On")
-                            .on_hover_text("Include in Master");
-                    } else {
-                        ui.label("Main");
-                    }
-                    if ui
-                        .selectable_label(
-                            selected,
-                            if fx.active() == Effects::default() {
-                                "FX"
-                            } else {
-                                "FX •"
-                            },
-                        )
-                        .clicked()
-                    {
-                        self.studio.fx_target = channel;
-                        self.studio.rack_only = true;
-                    }
-                });
+                    self.scene_macros.master.color = choice;
+                }
+                self.finish_edit();
+            }
+        });
+        let body = Rect::from_min_max(area.min + Vec2::new(8., 36.), area.max - Vec2::splat(8.));
+        let mut controls = ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt("mixer-strip")
+                .max_rect(body)
+                .layout(Layout::top_down(Align::Min)),
+        );
+        controls.set_clip_rect(body.intersect(ui.clip_rect()));
+        let ui = &mut controls;
+        // A compact source monitor gives the same visual identity to the strip and its layer.
+        if h >= 242. {
+            let (preview, preview_response) =
+                ui.allocate_exact_size(Vec2::new(body.width(), 50.), Sense::click_and_drag());
+            let output = self.studio.master_preview.as_ref().unwrap_or(&self.output);
+            ui.painter().rect_filled(preview, 3., Color32::BLACK);
+            if let Some(i) = channel {
+                let id = self.panes[i].instance_id();
+                if let Some(texture) = output
+                    .thumbnail(id)
+                    .or_else(|| self.recording.thumbnail(id))
+                {
+                    crate::output::paint(ui, texture, crate::output::fit(preview, output.canvas()));
+                } else {
+                    icons::paint(
+                        ui,
+                        Rect::from_center_size(preview.center(), Vec2::splat(24.)),
+                        self.panes[i].kind.icon(),
+                        self.theme.muted,
+                    );
+                }
+            } else {
+                output.monitor(ui, preview);
+            }
+            preview_response.dnd_set_drag_payload(workspace_ui::DragPayload::Mixer(channel));
+            if preview_response.clicked() {
+                self.inspect_mix(channel);
+            }
+        }
+        let master = &mut self.scene_macros.master;
+        let (level, cc, fx) = if let Some(i) = channel {
+            let layer = self.panes[i].layer.as_mut().unwrap();
+            blend(ui, &mut layer.blend, body.width());
+            (&mut layer.opacity, &mut layer.cc, layer.fx)
+        } else {
+            let view = ui.add_sized(
+                [body.width(), 22.],
+                egui::Button::new(if self.studio.master_view {
+                    "Show panes"
+                } else {
+                    "View Master"
+                }),
+            );
+            #[cfg(test)]
+            ui.data_mut(|d| d.insert_temp(egui::Id::new("test-master-view"), view.rect));
+            if view.clicked() {
+                self.studio.master_view = !self.studio.master_view;
+            }
+            (&mut master.level, &mut master.cc, master.fx)
+        };
+        let r = fader(ui, level, (ui.available_height() - 56.).max(36.), color);
+        #[cfg(test)]
+        ui.data_mut(|d| d.insert_temp(egui::Id::new(("mix-fader", channel)), r.rect));
+        r.context_menu(|ui| {
+            if ui.button("Learn MIDI CC…").clicked() {
+                self.studio.learn = Some((channel, self.studio.serial.unwrap_or(0)));
+                ui.close();
+            }
+            if let Some(input) = *cc
+                && ui
+                    .button(format!("Remove CC {} · Ch {}", input.number, input.channel))
+                    .clicked()
+            {
+                *cc = None;
+                ui.close();
+            }
+        });
+        let mut pct = *level * 100.;
+        ui.horizontal(|ui| {
+            ui.weak(if channel.is_some() {
+                "Opacity"
+            } else {
+                "Level"
+            });
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui
+                    .add_sized(
+                        [66., 22.],
+                        egui::DragValue::new(&mut pct).range(0.0..=100.).suffix("%"),
+                    )
+                    .changed()
+                {
+                    *level = pct / 100.;
+                }
+                if let Some(input) = *cc {
+                    ui.small(format!("CC {}", input.number));
+                }
             });
         });
+        let mut inspect = false;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.;
+            let button_width = (ui.available_width() - 4.) * 0.5;
+            if let Some(i) = channel {
+                let layer = self.panes[i].layer.as_mut().unwrap();
+                if ui
+                    .add_sized(
+                        [button_width, 22.],
+                        egui::Button::selectable(
+                            layer.visible,
+                            if layer.visible { "Visible" } else { "Hidden" },
+                        ),
+                    )
+                    .on_hover_text("Include this layer in Master")
+                    .clicked()
+                {
+                    layer.visible = !layer.visible;
+                }
+            } else {
+                if ui
+                    .add_sized(
+                        [button_width, 22.],
+                        egui::Button::selectable(
+                            self.studio.master_pane.is_some() && !self.studio.master_view,
+                            "Dock",
+                        ),
+                    )
+                    .on_hover_text("Show or hide Master alongside the pane layout")
+                    .clicked()
+                {
+                    if self.studio.master_pane.is_some() && !self.studio.master_view {
+                        self.studio.master_pane = None;
+                    } else {
+                        self.studio.master_pane = Some(Edge::Right);
+                        self.studio.master_view = false;
+                    }
+                }
+            }
+            inspect = ui
+                .add_sized(
+                    [button_width, 22.],
+                    egui::Button::new(if fx.active() != Effects::default() {
+                        "FX •"
+                    } else if EffectKind::ALL.iter().any(|&effect| fx.contains(effect)) {
+                        "FX ◦"
+                    } else {
+                        "FX"
+                    }),
+                )
+                .on_hover_text("Edit effects in the inspector")
+                .clicked();
+        });
+        if inspect {
+            self.inspect_mix(channel);
+        }
+        area
     }
 
     pub(super) fn mixer_dock(&mut self, ui: &mut egui::Ui, rect: Rect) {
-        let show_gaps = self.appearance.show_panel_gaps;
-        let rect = rect.shrink(workspace_ui::dock_inset(show_gaps));
+        self.ensure_mix_layers();
+        let gaps = self.appearance.show_panel_gaps;
+        let rect = rect.shrink2(Vec2::new(0., workspace_ui::dock_inset(gaps)));
         if rect.width() < 32. || rect.height() < 32. {
             return;
         }
-        ui.painter().rect_filled(
-            rect,
-            if show_gaps { 7.0 } else { 0.0 },
-            self.theme.navigation,
+        let radius = if gaps { 7. } else { 0. };
+        ui.painter()
+            .rect_filled(rect, radius, self.theme.navigation);
+        let content = rect.shrink(1.);
+        let width = 180_f32.min(content.width() * 0.48);
+        let master_rect = Rect::from_min_max(
+            Pos2::new(content.right() - width, content.top()),
+            content.max,
         );
-        let mut panel = ui.new_child(
-            egui::UiBuilder::new()
-                .max_rect(rect.shrink(8.))
-                .id_salt("mixer"),
-        );
-        panel.set_clip_rect(rect.intersect(ui.clip_rect()));
-        workspace_ui::inspector_controls_style(&mut panel, &self.theme);
-        panel.spacing_mut().item_spacing = Vec2::new(6., 4.);
-        panel.visuals_mut().selection.bg_fill = self.theme.accent;
+        let tracks =
+            Rect::from_min_max(content.min, Pos2::new(master_rect.left(), content.bottom()));
+        let mut panel = ui.new_child(egui::UiBuilder::new().max_rect(content).id_salt("mixer"));
+        panel.set_clip_rect(content.intersect(ui.clip_rect()));
+        workspace_ui::sidebar_style(&mut panel, &self.theme);
+        workspace_ui::dock_style(&mut panel);
+        panel.spacing_mut().item_spacing = Vec2::new(0., 5.);
         panel.style_mut().override_font_id = Some(FontId::proportional(12.));
-        panel.spacing_mut().interact_size.y = 21.;
-        let ids = self.open_panes();
-        let stack = layers::stack(&self.panes, &ids);
+        let mut stack = layers::stack(&self.panes, &self.open_panes());
         if self.studio.fx_target.is_some_and(|i| !stack.contains(&i)) {
             self.studio.fx_target = None;
+            self.studio.inspecting_mix = false;
         }
-        if !self.follow_master(&mut panel) {
-            return;
-        }
-        let target = self.studio.fx_target;
-        let narrow = panel.available_width() < (1 + stack.len()) as f32 * 116. + 208.;
-        let label = target
-            .map_or("Master", |i| self.panes[i].layer_name())
-            .to_owned();
-        panel.horizontal_wrapped(|ui| {
-            if ui.button("Layers").clicked() {
-                self.manager.library_open = true;
-                self.manager.browser_tab = workspace_ui::BrowserTab::Layers;
-            }
-            self.master_pane_button(ui);
-            self.add_layer_menu(ui, &ids, &stack);
-            if stack.is_empty() && ids.len() > 1 && ui.button("Mix panes").clicked() {
-                for &i in ids.iter().take(layers::MAX_LAYERS) {
-                    self.toggle_layer(i);
-                }
-            }
-            if narrow {
-                if ui
-                    .button(if self.studio.rack_only {
-                        "Faders"
-                    } else {
-                        "Effects"
-                    })
-                    .clicked()
-                {
-                    self.studio.rack_only = !self.studio.rack_only;
-                }
-                ui.weak(label);
-            } else {
-                ui.weak(format!("Effects  /  {label}"));
-            }
-            if !narrow && ui.available_width() > 145. {
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    self.mixer_output_controls(ui)
-                });
-            }
-        });
-        let h = panel.available_height().max(206.);
-        let available = panel.available_width();
-        let channels = (1 + stack.len()) as f32;
-        let only_fx = narrow && self.studio.rack_only;
-        let width = if narrow {
-            (available / channels - 6.).clamp(94., 136.)
-        } else {
-            ((available - 240.) / channels - 6.).clamp(110., 158.)
-        };
-        let fixed = (width + 6.) * channels;
-        let preview = self.studio.master_pane.is_none()
-            && !self.studio.master_view
-            && available >= fixed + 420.;
-        let rack_width = if only_fx {
-            available.max(198.)
-        } else {
-            (available - fixed - if preview { 194. } else { 12. }).clamp(198., 364.)
-        };
+        let mut reorder = None;
+        let mut board = panel.new_child(
+            egui::UiBuilder::new()
+                .max_rect(tracks)
+                .id_salt("mix-channels")
+                .layout(Layout::top_down(Align::Min)),
+        );
+        board.set_clip_rect(tracks.intersect(panel.clip_rect()));
+        board
+            .painter()
+            .rect_filled(tracks, 0., board.visuals().extreme_bg_color);
         egui::ScrollArea::both()
-            .id_salt("mix-channels")
+            .id_salt("mix-scroll")
             .auto_shrink([false, false])
-            .show(&mut panel, |ui| {
+            .show(&mut board, |ui| {
+                let h = ui.available_height().max(200.);
                 ui.horizontal_top(|ui| {
-                    if preview {
-                        ui.allocate_ui_with_layout(
-                            Vec2::new(180., h),
-                            Layout::top_down(Align::Min),
-                            |ui| {
-                                ui.strong("Master preview");
-                                self.mixer_monitor(ui, (h - 62.).clamp(68., 158.));
-                                if ui.button("View Master").clicked() {
-                                    self.studio.master_view = true;
-                                }
-                            },
+                    for (n, &i) in stack.iter().enumerate() {
+                        let area = ui.push_id(i, |ui| self.strip(ui, Some(i), h, 180.)).inner;
+                        if let Some(payload) =
+                            egui::DragAndDrop::payload::<workspace_ui::DragPayload>(ui.ctx())
+                            && let workspace_ui::DragPayload::Mixer(Some(source)) = *payload
+                            && ui.rect_contains_pointer(area)
+                            && tracks.contains(ui.ctx().pointer_interact_pos().unwrap_or_default())
+                        {
+                            let before =
+                                ui.ctx().pointer_interact_pos().unwrap().x < area.center().x;
+                            let boundary = n + usize::from(!before);
+                            let x = if before { area.left() } else { area.right() };
+                            ui.painter().vline(
+                                x,
+                                area.y_range(),
+                                Stroke::new(2., self.theme.accent),
+                            );
+                            if ui.input(|i| i.pointer.any_released()) {
+                                reorder = Some((source, boundary));
+                            }
+                        }
+                    }
+                    let free = (tracks.right() - ui.next_widget_position().x).max(0.);
+                    let (empty, _) = ui.allocate_exact_size(Vec2::new(free, h), Sense::hover());
+                    if let Some(payload) =
+                        egui::DragAndDrop::payload::<workspace_ui::DragPayload>(ui.ctx())
+                        && let workspace_ui::DragPayload::Mixer(Some(source)) = *payload
+                        && ui.rect_contains_pointer(empty)
+                        && free > 0.
+                    {
+                        ui.painter().vline(
+                            empty.left(),
+                            empty.y_range(),
+                            Stroke::new(2., self.theme.accent),
                         );
-                    }
-                    if !only_fx {
-                        let master = |app: &mut Self, ui: &mut egui::Ui| {
-                            ui.push_id("master", |ui| {
-                                app.strip(ui, None, h, width, Color32::from_rgb(247, 169, 69))
-                            });
-                        };
-                        if narrow {
-                            master(self, ui);
-                        }
-                        for (n, &i) in stack.iter().enumerate() {
-                            let color = channel_color(&self.theme, n);
-                            ui.push_id(i, |ui| self.strip(ui, Some(i), h, width, color));
-                        }
-                        if !narrow {
-                            master(self, ui);
+                        if ui.input(|i| i.pointer.any_released()) {
+                            reorder = Some((source, stack.len()));
                         }
                     }
-                    if narrow && !only_fx {
-                        return;
-                    }
-                    ui.allocate_ui_with_layout(
-                        Vec2::new(rack_width, h),
-                        Layout::top_down(Align::Min),
-                        |ui| {
-                            ui.set_width(rack_width);
-                            let fx = match target {
-                                Some(i) => &mut self.panes[i].layer.as_mut().unwrap().fx,
-                                None => &mut self.scene_macros.master.fx,
-                            };
-                            ui.push_id(("fx", target), |ui| rack(ui, fx));
-                        },
-                    );
                 });
             });
+        if let Some((source, boundary)) = reorder
+            && let Some(from) = stack.iter().position(|&i| i == source)
+        {
+            stack.remove(from);
+            stack.insert(
+                boundary
+                    .saturating_sub(usize::from(from < boundary))
+                    .min(stack.len()),
+                source,
+            );
+            self.order_layers(&stack);
+            egui::DragAndDrop::clear_payload(ui.ctx());
+        }
+        let mut master = panel.new_child(
+            egui::UiBuilder::new()
+                .id_salt("master-strip")
+                .max_rect(master_rect)
+                .layout(Layout::top_down(Align::Min)),
+        );
+        master.set_clip_rect(master_rect.intersect(panel.clip_rect()));
+        egui::ScrollArea::vertical()
+            .id_salt("master-scroll")
+            .auto_shrink([false, false])
+            .show(&mut master, |ui| {
+                let height = ui.available_height().max(200.);
+                self.strip(ui, None, height, width);
+            });
+        if gaps {
+            workspace_ui::rounded_content_corners(ui, content, radius - 1., self.theme.navigation);
+        }
+        ui.painter().rect_stroke(
+            rect,
+            radius,
+            Stroke::new(1., self.theme.foreground.gamma_multiply(0.22)),
+            egui::StrokeKind::Inside,
+        );
+    }
+
+    pub(super) fn mix_inspector(&mut self, ui: &mut egui::Ui) {
+        workspace_ui::inspector_style(ui, &self.theme);
+        let target = self
+            .studio
+            .fx_target
+            .filter(|&i| self.open_panes().contains(&i));
+        let (title, subtitle, icon) = target.map_or_else(
+            || {
+                (
+                    "Master".to_owned(),
+                    "Final composition".to_owned(),
+                    Icon::Mixer,
+                )
+            },
+            |i| {
+                (
+                    self.panes[i].layer_name().into_owned(),
+                    self.panes[i].visualizer_name().to_string(),
+                    self.panes[i].kind.icon(),
+                )
+            },
+        );
+        let metadata = if target.is_none() {
+            let [w, h] = self.output.canvas();
+            format!(
+                "{w} × {h} · {} layers",
+                layers::stack(&self.panes, &self.open_panes()).len()
+            )
+        } else {
+            "Layer properties".into()
+        };
+        if workspace_ui::sidebar_header(
+            ui,
+            icon,
+            &title,
+            &subtitle,
+            &metadata,
+            "Close mixer inspector",
+        )
+        .clicked()
+        {
+            self.sidebar_open = false;
+        }
+        workspace_ui::inspector_scroll(ui, ("mix-properties", target), |ui| {
+            if let Some(i) = target {
+                ui.strong("Layer");
+                self.layer_source(ui, i);
+                if let Some(layer) = &mut self.panes[i].layer {
+                    crate::modules::property_row(ui, "Blend", |ui| {
+                        blend(ui, &mut layer.blend, ui.available_width())
+                    });
+                    amount(ui, "Opacity", &mut layer.opacity, 0.0..=1., 1.);
+                    ui.checkbox(&mut layer.visible, "Visible in Master");
+                    ui.separator();
+                    ui.strong("Transform");
+                    amount(ui, "Scale", &mut layer.scale, 0.1..=3., 1.);
+                    amount(ui, "X", &mut layer.x, -1.0..=1., 0.);
+                    amount(ui, "Y", &mut layer.y, -1.0..=1., 0.);
+                    ui.separator();
+                    rack(ui, &mut layer.fx);
+                }
+                if ui.button("Visualizer settings…").clicked() {
+                    self.inspect_panel(i);
+                }
+            } else {
+                self.output_window_toggle(ui);
+                ui.separator();
+                ui.strong("Output");
+                self.output.format_controls(ui, self.recording.active());
+                let ids = self.open_panes();
+                self.output.routing(
+                    ui,
+                    &self.panes,
+                    &ids,
+                    self.selected_pane,
+                    self.recording.active(),
+                );
+                ui.separator();
+                amount(
+                    ui,
+                    "Master level",
+                    &mut self.scene_macros.master.level,
+                    0.0..=1.,
+                    1.,
+                );
+                ui.separator();
+                rack(ui, &mut self.scene_macros.master.fx);
+                ui.separator();
+                self.background.controls(ui);
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn effect_chooser_adds_adjustable_cards_and_preserves_bypassed_values() {
+        let context = egui::Context::default();
+        context.style_mut_of(egui::Theme::Dark, |style| style.animation_time = 0.0);
+        let mut effects = Effects::default();
+        let render = |effects: &mut Effects, events| {
+            let mut out = context.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(280., 900.))),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    workspace_ui::inspector_controls_style(ui, &AppTheme::default());
+                    rack(ui, effects);
+                },
+            );
+            out.textures_delta.clear();
+        };
+        let press = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            pressed,
+            button: egui::PointerButton::Primary,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let click = |effects: &mut Effects, id| {
+            let rect: Rect = context.data(|data| data.get_temp(id)).unwrap();
+            assert!(
+                rect.left() >= 0. && rect.right() <= 280.,
+                "Control outside inspector: {rect:?}"
+            );
+            let pos = rect.center();
+            for pressed in [true, false] {
+                render(
+                    effects,
+                    vec![egui::Event::PointerMoved(pos), press(pos, pressed)],
+                );
+            }
+            render(effects, vec![]);
+        };
+        for _ in 0..2 {
+            render(&mut effects, vec![]);
+        }
+        click(&mut effects, egui::Id::new("add-effect"));
+        let name = EffectKind::Chromatic.label();
+        click(&mut effects, egui::Id::new(("choose-effect", name)));
+        assert!(effects.contains(EffectKind::Chromatic));
+        assert_eq!(effects.chromatic, 0.28);
+        click(&mut effects, egui::Id::new(("bypass-effect", name)));
+        assert_eq!(effects.active().chromatic, 0.);
+        assert_eq!(effects.chromatic, 0.28);
+        click(&mut effects, egui::Id::new(("bypass-effect", name)));
+        assert_eq!(effects.active().chromatic, 0.28);
+        click(&mut effects, egui::Id::new(("remove-effect", name)));
+        assert_eq!(effects, Effects::default());
     }
 }

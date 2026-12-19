@@ -16,6 +16,37 @@ automatic camera rotation do not generate edits.
 Restoring a parameter preserves surviving components' simulation and capture
 state. Deleting and recreating a component necessarily recreates that runtime.
 
+## Assigning macros
+
+Click **+ Map parameter** in an empty macro strip. The selected visualizer's
+inspector opens with eligible numeric labels highlighted. Click the parameter
+label to assign it, then choose its modulation source from the macro strip.
+The mapping banner identifies the selected macro and offers cancellation.
+Escape also cancels mapping. To assign from the inspector directly, right-click
+any numeric parameter and choose **Map to Macro** or **Choose macro…**.
+You can also drag the parameter label to a macro slot as before.
+
+Reassigning a slot keeps its source, strength, name, and color. The macro knob
+exposes its editable manual value and indicates live modulation.
+A macro context menu or inspector offers MIDI Learn and, on macOS, gamepad
+control assignment. Use the source selector to connect a shared audio response
+or LFO, or create a new one. The first available macro is proposed automatically.
+
+## Scene launcher and preset browser
+
+Open Scenes in the left toolbar or click the current scene name in the top
+navigation to launch from a grid. A colored outline identifies the active scene.
+Drag cards to rearrange the scene order. The grid follows the project's scene
+order. Every scene keeps its own identity, visualizers, routed audio and macros.
+Use Library for managing complete scenes and saved scene presets. Preview
+images are used when available; pane-layout diagrams identify uncaptured scenes.
+The Library supports grid and list views, search, rename, duplicate and delete.
+
+Choose **Visual presets…** in the scene menu to browse existing full-view,
+layout and component presets in a compact searchable grid. Click a compatible
+card to apply it. Right-click a saved card to manage its name, note or deletion.
+Factory scene packs also show preview cards by collection.
+
 ## MIDI Learn
 
 Enable the desired input under **Settings > MIDI**. Right-click a numeric

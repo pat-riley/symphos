@@ -20,7 +20,6 @@ pub enum Action {
     Inspector,
     Macros,
     Signals,
-    Modulation,
     Info,
     PanelFullscreen,
     Fullscreen,
@@ -84,7 +83,6 @@ impl Action {
             Self::Inspector => 21,
             Self::Macros => 22,
             Self::Signals => 23,
-            Self::Modulation => 33,
             Self::Info => 24,
             Self::PanelFullscreen => 25,
             Self::Fullscreen => 26,
@@ -265,7 +263,7 @@ pub fn menus() -> &'static [Entry] {
                         "Component",
                         ModuleKind::ALL
                             .into_iter()
-                            .filter(|kind| crate::visualizer_catalog::season::available(*kind))
+                            .filter(|kind| crate::visualizer_catalog::season::creatable(*kind))
                             .map(|kind| plain(Add(kind), kind.label()))
                             .collect(),
                     ),
@@ -321,7 +319,6 @@ pub fn menus() -> &'static [Entry] {
                     item(Inspector, "Inspector", "n", 0),
                     item(Macros, "Macros", "b", CMD),
                     item(Signals, "Signals", "b", CMD | SHIFT),
-                    plain(Modulation, "Modulation"),
                     item(Info, "Info View", "\u{f704}", 0),
                     Sep,
                     item(PanelGaps, "Show Panel Gaps", "g", CMD | SHIFT),
@@ -641,7 +638,10 @@ mod tests {
             }
         }
         for kind in ModuleKind::ALL {
-            assert!(commands().any(|c| c.action == Action::Add(kind)));
+            assert_eq!(
+                commands().any(|c| c.action == Action::Add(kind)),
+                kind != ModuleKind::Cathedral
+            );
         }
         for method in [Method::Intensity, Method::Lfo, Method::Midi] {
             assert!(commands().any(|c| c.action == Action::Signal(method)));

@@ -47,6 +47,7 @@ pub enum Icon {
     Palette,
     Eye,
     Mixer,
+    Effects,
     Monitor,
     #[cfg(feature = "development")]
     Camera,
@@ -107,6 +108,75 @@ pub(crate) fn toolbar_toggle(
     response
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .help_text(description)
+}
+
+/// Larger, high-contrast glyphs for the studio's bottom navigation.
+pub(crate) fn paint_dock_icon(ui: &egui::Ui, rect: Rect, icon: Icon, color: Color32) {
+    let painter = ui.painter_at(rect);
+    let unit = rect.width().min(rect.height()) / 26.0;
+    let origin = rect.center() - Vec2::splat(13.0 * unit);
+    let p = |x: f32, y: f32| origin + Vec2::new(x, y) * unit;
+    let stroke = Stroke::new(1.8 * unit, color);
+    let line = |points: &[(f32, f32)]| {
+        painter.add(egui::Shape::line(
+            points.iter().map(|&(x, y)| p(x, y)).collect(),
+            stroke,
+        ));
+    };
+    match icon {
+        Icon::Levels => {
+            for (x, y) in [(3.0, 14.0), (8.0, 8.0), (13.0, 3.0), (18.0, 10.0)] {
+                painter.rect_filled(Rect::from_min_max(p(x, y), p(x + 3.5, 23.0)), 1.2, color);
+            }
+        }
+        Icon::Waveform => {
+            let points = (0..=48)
+                .map(|i| {
+                    let t = i as f32 / 48.0;
+                    p(
+                        2.0 + 22.0 * t,
+                        13.0 - 8.0 * (t * std::f32::consts::TAU).sin(),
+                    )
+                })
+                .collect();
+            painter.add(egui::Shape::line(points, stroke));
+            painter.circle_filled(p(7.5, 5.0), 2.3 * unit, color);
+            painter.circle_filled(p(18.5, 21.0), 2.3 * unit, color);
+        }
+        Icon::Knob => {
+            painter.circle_stroke(p(13.0, 13.0), 10.0 * unit, stroke);
+            painter.circle_stroke(p(13.0, 13.0), 6.6 * unit, stroke);
+            line(&[(13.0, 13.0), (9.5, 8.0)]);
+        }
+        Icon::Mixer => {
+            for (y, x) in [(5.0, 10.0), (13.0, 17.0), (21.0, 8.0)] {
+                line(&[(2.0, y), (24.0, y)]);
+                painter.rect_filled(
+                    Rect::from_center_size(p(x, y), Vec2::new(4.5, 6.0) * unit),
+                    1.0,
+                    color,
+                );
+            }
+        }
+        Icon::Effects => {
+            line(&[(4., 22.), (20., 6.)]);
+            line(&[(13., 9.), (17., 13.)]);
+            for (x, y, radius) in [(5., 6., 3.), (20., 20., 2.5), (21., 3., 2.)] {
+                line(&[(x - radius, y), (x + radius, y)]);
+                line(&[(x, y - radius), (x, y + radius)]);
+            }
+        }
+        Icon::Export => {
+            line(&[(3.0, 15.0), (3.0, 23.0), (23.0, 23.0), (23.0, 15.0)]);
+            line(&[(13.0, 18.0), (13.0, 3.0)]);
+            painter.add(egui::Shape::convex_polygon(
+                vec![p(6.5, 9.5), p(13.0, 2.0), p(19.5, 9.5)],
+                color,
+                Stroke::NONE,
+            ));
+        }
+        _ => paint(ui, rect, icon, color),
+    }
 }
 
 pub fn paint(ui: &egui::Ui, rect: Rect, icon: Icon, color: Color32) {
@@ -193,6 +263,14 @@ pub fn paint(ui: &egui::Ui, rect: Rect, icon: Icon, color: Color32) {
                     1.,
                     color,
                 );
+            }
+        }
+        Icon::Effects => {
+            line(&[(3., 17.), (16., 4.)]);
+            line(&[(10., 7.), (13., 10.)]);
+            for (x, y) in [(4., 4.), (16., 16.)] {
+                line(&[(x - 2., y), (x + 2., y)]);
+                line(&[(x, y - 2.), (x, y + 2.)]);
             }
         }
         Icon::Palette => {

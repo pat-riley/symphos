@@ -7,7 +7,11 @@ fn shared_particle_color(t:f32)->vec4f {
     if f.particle_palette.y>0.5 {position=fract(t)*f32(count);}
     let i=min(u32(floor(position)),count-1u);
     let next=select(min(i+1u,count-1u),(i+1u)%count,f.particle_palette.y>0.5);
-    let color=mix(f.particle_stops[i],f.particle_stops[next],fract(position));
+    var color=mix(f.particle_stops[i],f.particle_stops[next],fract(position));
+    if f.particle_palette.w>0.5 {
+        let u=select(1.0-abs(fract(t*0.5)*2.0-1.0),t,f.particle_palette.y>0.5);
+        color=positioned_gradient(f.particle_stops,f.particle_positions,count,f.particle_palette.y>0.5,u,1.0);
+    }
     return vec4f(pow(color.rgb,vec3f(2.2)),color.a);
 }
 fn optical_hash(n:u32)->f32 {

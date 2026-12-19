@@ -255,20 +255,145 @@ fn beat_detector_tracks_regular_onsets_without_inventing_beats_in_silence() {
         for i in 0..fps * 6 {
             let time = i as f64 / fps as f64;
             let energy = if i % (fps / 2) == 0 { 0.2 } else { 0.0 };
-            let (hit, _, _, _) = beat.step(energy, true, dt, time, 1.5, false, 120.0);
+            let (hit, _, _, _) = beat.step(energy, true, dt, time, 1.5, false, 120.0, false);
             hits += usize::from(hit);
         }
         assert!((10..=12).contains(&hits));
         assert!((60.0 / beat.period - 120.0).abs() < 1.0);
         assert!(beat.confidence > 0.7);
         for i in fps * 6..fps * 8 {
-            let (hit, _, _, _) = beat.step(0.0, true, dt, i as f64 / fps as f64, 1.5, false, 120.0);
+            let (hit, _, _, _) = beat.step(
+                0.0,
+                true,
+                dt,
+                i as f64 / fps as f64,
+                1.5,
+                false,
+                120.0,
+                false,
+            );
             assert!(!hit);
         }
         assert_eq!(beat.confidence, 0.0);
         assert!(beat.pulse < 0.001);
     }
 }
+#[test]
+fn new_auto_sensitivity_detects_quiet_and_loud_transients_and_ignores_noise() {
+    for amplitude in [0.001, 0.01, 0.1, 0.5] {
+        for fps in [30, 60, 120] {
+            let mut beat = BeatState::default();
+            let mut hits = 0;
+            let dt = 1.0 / fps as f32;
+            // Eight bars at 120 BPM. Relative onset detection should not lose quiet recordings.
+            for i in 0..fps * 8 {
+                let energy = if i % (fps / 2) < (fps / 15).max(1) {
+                    amplitude
+                } else {
+                    amplitude * 0.15
+                };
+                let (hit, _, _, _) = beat.step(
+                    energy,
+                    true,
+                    dt,
+                    i as f64 / fps as f64,
+                    1.5,
+                    false,
+                    120.,
+                    true,
+                );
+                hits += usize::from(hit);
+            }
+            assert!((15..=16).contains(&hits), "{amplitude}, {fps}: {hits}");
+            assert!((60.0 / beat.period - 120.).abs() < 1.0);
+            for i in fps * 8..fps * 11 {
+                // Below the calibrated silence floor.
+                let (hit, _, _, _) = beat.step(
+                    0.00002,
+                    true,
+                    dt,
+                    i as f64 / fps as f64,
+                    1.5,
+                    false,
+                    120.,
+                    true,
+                );
+                assert!(!hit);
+            }
+            assert!(beat.pulse < 0.001 && beat.confidence == 0.);
+        }
+    }
+    let route = Detection::new(Detector::Hits).response;
+    for amplitude in [0.001, 0.01, 0.1, 0.5] {
+        let mut voice = Voice::default();
+        let mut hits = 0;
+        for i in 0..240 {
+            let level = if i % 60 < 12 {
+                amplitude
+            } else {
+                amplitude * 0.05
+            };
+            voice.advance(level, 1., &route, true, 1. / 120.);
+            hits += usize::from(voice.fired);
+        }
+        assert_eq!(hits, 4, "{amplitude}");
+        let mut voice = Voice::default();
+        for _ in 0..480 {
+            voice.advance(amplitude, 1., &route, true, 1. / 120.);
+        }
+        assert!(
+            voice.output < 0.001,
+            "sustained tone must settle without repeated hits"
+        );
+    }
+}
+
+#[test]
+fn guided_frequency_presets_isolate_control_bands_without_filtering_the_audio_feed() {
+    let mut bank = Bank::default();
+    let presets = [
+        crate::signals::guided::Kind::SubBass,
+        crate::signals::guided::Kind::Bass,
+        crate::signals::guided::Kind::Mid,
+        crate::signals::guided::Kind::High,
+    ];
+    for kind in presets {
+        let id = bank.add_source(Input::System).unwrap();
+        let definition = bank.channels.iter_mut().find(|d| d.id == id).unwrap();
+        assert!(definition.set_signal_kind(kind));
+    }
+    bank.sync_audio_channels();
+    assert!(bank.valid());
+    for (index, frequency) in [40., 100., 900., 6000.].into_iter().enumerate() {
+        let mut f = AnalysisFrame {
+            mix_rms: 0.004,
+            rms: [0.004; 2],
+            bins: vec![crate::analysis::FrequencyBin {
+                frequency_hz: frequency,
+                magnitude: 0.004,
+                dbfs: -48.,
+            }]
+            .into(),
+            ..Default::default()
+        };
+        let mut processor = Processor::default();
+        let mut snapshot = Snapshot::default();
+        for i in 0..60 {
+            f.sequence = i + 1;
+            snapshot = processor.step(&bank, &f, (i + 1) as f64 / 120., true);
+        }
+        for (i, d) in bank.channels.iter().enumerate() {
+            assert_eq!(snapshot.audio[&d.id].frame.mix_rms, f.mix_rms);
+            let value = snapshot.values[&d.id].value;
+            let expected = i == index || (index == 0 && i == 1); // deep bass also belongs to the wider bass range.
+            assert!(
+                if expected { value > 0.7 } else { value < 0.001 },
+                "detector {i} at {frequency}: {value}"
+            );
+        }
+    }
+}
+
 #[test]
 fn deleting_a_paired_audio_channel_removes_both_outputs_and_duplicate_is_independent() {
     let mut b = Bank::default();

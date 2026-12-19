@@ -1,20 +1,56 @@
 # Signals, visual mappings, and projects
 
-**Signals** shows a strip for every visualizer pane in the current scene.
-Choose the main capture, a shared scene source or **Unassigned** independently
-on each strip. Unassigned silences built-in audio response while macro modulation
-continues. The spectrum and peak level show the signal arriving at the pane.
+**Signals** contains the permanent system-audio strip and every audio, detector,
+LFO and MIDI channel in the scene. Audio strips show a spectrum and input gain;
+control strips show a modulation trace and amount knob. The system audio strip
+includes its own live stereo meters and shares the same footer alignment. Drag
+the dock to grow the graphs. A compact footer keeps the amount, mute and solo
+controls available as the dock shrinks. Channels with detectors
+provide both audio and modulation output. The same strip controls, colors and
+context menus apply across source types.
 
-Choose **Bass** (below 180 Hz), **Mids** (180 Hz to 4 kHz), **Highs** (above
-4 kHz), **Left** or **Right** to create an editable source from the shared input.
-Reuse it from **Scene signals** on any other pane. **Edit source** affects all
-panes connected to it. The project saves routes with each scene. **Audio settings**
-changes the single physical capture for the whole app.
+Right-click the empty workspace or an existing strip to add a source. Select
+**Full spectrum**, **Sub-bass**, **Bass**, **Mids**, **Highs**, Left, Right, Mid
+(L+R) or Side (L−R) in an audio source's Response menu, or choose a modulation
+detector. Use the routing menu to
+connect one or more visualizers. Each visualizer can also select its source in
+its **Driven by** menu. The permanent system-audio strip offers direct routing
+without creating another channel.
 
-Click a strip header to inspect its pane. Drag the top edge to resize the dock.
-The source list stays visible alongside the pane strips. Use **+ Audio** to add
-a source and click its name to edit it in the inspector. The pane title picker switches the display to a visualizer already in the scene
-or the live Master mix.
+### Audio response presets
+
+- **Loudness** follows stereo energy and responds to short rises in music.
+- **Sub-bass**, **Bass**, **Mid** and **Treble Energy** isolate control movement
+  to useful musical frequency ranges. **Band Energy** exposes a custom range.
+- **Percussive Attacks** produces a short transient envelope from a 20 ms stereo
+  energy window. **Bass Hits** detects low-frequency accents.
+- **Beat** pulses on estimated bass onsets; **Beat Phase** advances during a
+  confidently established beat period. Either can use a manual BPM clock.
+- **Spectral Change** follows changes in spectral activity and **Stereo Balance**
+  follows left/right intensity.
+
+New detectors enable **Auto sensitivity**, which tracks recent audible peaks and
+adapts immediately to the recording level. The Noise floor still suppresses quiet
+background noise. Attack, release and the six response-feel presets retain control
+of the motion. Bass hits and attacks offer retrigger timing. Turning off automatic
+sensitivity uses fixed level mapping. Older saved response settings keep their
+calibration until explicitly edited. Modulation detectors drive macros and leave
+the routed audio waveform and spectrum intact.
+
+### Hardware audio inputs (macOS)
+
+Connect an audio interface before opening a source's capture menu. Right-click
+in Signals and choose **New audio source**, then choose your interface and a
+numbered mono input or adjacent stereo pair (1/2, 3/4, etc.). Grant microphone
+access if macOS prompts you. Each source captures its selected channels while
+system playback continues independently. Mono inputs are duplicated into stereo
+for analysis. Create several sources to use different inputs or to process the
+same pair differently. Device discovery refreshes automatically.
+
+The project saves the interface's stable device identifier and channel numbers.
+Disconnected inputs fall silent, retain their routes and resume when the same
+interface returns. Select another input to use the project on a different device.
+The recording soundtrack still comes from the main capture selected in Settings.
 
 ```mermaid
 flowchart LR
@@ -33,9 +69,10 @@ flowchart LR
 ## First use
 
 1. Choose system playback or your default input in Settings → Audio.
-2. Open **Modulation** and use **+ Audio response**, **+ LFO**, or **+ MIDI**.
-   Choose **+ Audio** in **Signals** to create a source for pane routing.
-   You can also add and assign an LFO directly from a macro’s source menu.
+2. Open **Signals**, right-click an empty area or channel, and choose **New audio source**, **New audio response**, **New LFO**, or **New MIDI source**.
+   For audio, select its capture and **Response**, then use the routing menu to connect visualizers.
+   The macro source menu also creates and assigns LFOs, MIDI sources and audio
+   responses directly.
 3. Click a channel name. Its right inspector edits the frequency range,
    sensitivity, and response. Input and output meters help distinguish capture
    from shaping. The input meter shows measured activity before envelopes, so
@@ -54,15 +91,15 @@ capture information; custom channels provide independent inserts and processing.
 
 ### Modulation channels
 
-Open **Modulation** to work with LFOs, MIDI and audio detectors. Open the source
+Open **Signals** to work with LFOs, MIDI and audio detectors. Open the source
 inspector to edit its insert chain.
 Channel colors remain in headers, meters, and activity traces; selecting a
 channel adds a subtle border without changing its background.
 
-Channel knobs adjust **visual influence** (0–200%, with 100% as unity). Drag
+Control channel knobs adjust **modulation amount** (0–200%, with 100% as unity). Drag
 vertically, hold Shift for fine adjustment, double-click to reset, or type a percentage.
 **M** mutes a channel; **S** solos it. Multiple solos can be active together, and
-Mute still silences a soloed channel. These controls affect visual modulation.
+Mute still silences a soloed channel. Audio channels affect audio and their modulation output.
 Mute and Solo are saved with each scene. Drag the top edge of the dock to enlarge the graphs. Horizontal scrolling appears
 only when existing channels exceed the available width.
 Right-click a track header or body for **Cut, Copy, Paste, Duplicate, Delete,
@@ -96,7 +133,7 @@ selected component types in the workspace, including retained closed pane slots.
 
 1. Open **Symphos → Settings… → MIDI** (`Cmd+,`). Enable a hardware input or
    use the enabled **Symphos Input · virtual** destination. Ports refresh automatically.
-2. Choose **Modulation → + MIDI**. Alternatively,
+2. Right-click in **Signals** and choose **New MIDI source**. Alternatively,
    switch an existing channel’s Source to MIDI. Inputs never create channels automatically.
 3. Click the channel and open its Source inspector. Choose **Learn MIDI**, then move
    a control or play a note. Learn captures the port, channel, message and number.
@@ -384,8 +421,7 @@ navbar inspector toggle both retract it.
 
 Each channel remembers its selected tab for the current app session.
 
-The bottom toolbar switches between **Signals**, **Modulation**, **Macros**, **Mixer**, and
-**Export**. Info View sits on the left. Clicking the FPS readout
+The bottom toolbar switches between **Signals**, **Macros**, **Mixer**, and **Export**. Info View sits on the left. Clicking the FPS readout
 opens the local 30/60/90/120 target selector, shared with Settings. The labeled
 System audio meters on the right show the master capture before Signals inserts
 or channel gain (Audio input/Demo audio is labeled accordingly when selected).
@@ -405,7 +441,7 @@ field has focus.
 
 After selecting a macro or signal, Left/Up selects the previous channel and
 Right/Down selects the next in displayed order. Selection stops at the ends;
-the fixed default input is the final signal. The inspector follows selection,
+the fixed default input is the first signal. The inspector follows selection,
 and horizontal scrolling reveals offscreen channels. Navigation does not change
 values or create an undo entry. Focused controls, text editing, open menus, and
 modal dialogs retain their normal keyboard behavior.

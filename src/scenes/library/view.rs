@@ -48,6 +48,7 @@ impl Availability {
 
 impl Library {
     pub fn show(&mut self, ui: &mut egui::Ui, rect: Rect, book: &Book) -> Option<Command> {
+        self.prune_textures(book);
         let mut command = None;
         let mut edit = None;
         let mut selection = self.selection;
@@ -56,13 +57,23 @@ impl Library {
             egui::UiBuilder::new()
                 .id_salt("scene-library")
                 .layout(Layout::top_down(Align::Min))
-                .max_rect(rect.shrink(24.0)),
+                .max_rect(rect.shrink(14.0)),
         );
         page.set_clip_rect(rect);
+        let base = ui.visuals().window_fill;
+        let text = ui.visuals().text_color();
+        let accent = ui.visuals().selection.bg_fill;
+        crate::dropdown::popup_style(page.style_mut(), base, text, accent);
+        page.visuals_mut().override_text_color = None;
+        page.visuals_mut().selection.bg_fill = accent;
+        page.visuals_mut().selection.stroke =
+            egui::Stroke::new(1.0, ui.visuals().selection.stroke.color);
+        page.style_mut().override_font_id = Some(FontId::proportional(12.0));
+        page.spacing_mut().item_spacing = Vec2::new(6.0, 5.0);
         page.spacing_mut().interact_size.y = CONTROL_HEIGHT;
-        page.spacing_mut().button_padding = egui::vec2(10.0, 6.0);
+        page.spacing_mut().button_padding = Vec2::new(7.0, 4.0);
         page.horizontal(|ui| {
-            ui.heading(RichText::new("Library").size(24.0).strong());
+            ui.label(RichText::new("Library").size(15.0).strong());
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui
                     .button("Back to workspace")
@@ -73,11 +84,7 @@ impl Library {
                 }
             });
         });
-        page.add_space(4.0);
-        page.label(
-            RichText::new("Your scenes, ready to perform.").color(page.visuals().weak_text_color()),
-        );
-        page.add_space(18.0);
+        page.separator();
         page.horizontal_wrapped(|ui| {
             let previous = self.preset_tab;
             if ui
@@ -147,11 +154,14 @@ impl Library {
                 if grid.clicked() {
                     self.list_view = false;
                 }
-                let width = (ui.available_width() - 12.0).clamp(100.0, 240.0);
-                ui.add_sized(
-                    [width, CONTROL_HEIGHT],
-                    egui::TextEdit::singleline(&mut self.query).hint_text("Search names or notes…"),
-                );
+                let width = (ui.available_width() - 12.0).min(240.0);
+                if width >= 92.0 {
+                    ui.add_sized(
+                        [width, CONTROL_HEIGHT],
+                        egui::TextEdit::singleline(&mut self.query)
+                            .hint_text("Search names or notes…"),
+                    );
+                }
             });
         });
         if self.factory_tab {
@@ -169,7 +179,7 @@ impl Library {
         {
             self.notice = Some(format!("Could not remember Library view: {error}"));
         }
-        page.add_space(12.0);
+        page.add_space(4.0);
         let entries = if self.preset_tab {
             &self.presets.entries
         } else {
@@ -218,7 +228,8 @@ impl Library {
                     command = Some(Command::Load(key));
                 }
                 ui.add_enabled_ui(selected.is_some(), |ui| {
-                    ui.menu_button("More  ···", |ui| {
+                    let button = ui.button("More  ···");
+                    crate::dropdown::context_popup(ui, egui::Popup::menu(&button)).show(|ui| {
                         if let Some((key, index, scene)) = selected {
                             edit_menu(
                                 ui,
@@ -239,7 +250,7 @@ impl Library {
                     });
                 });
                 if let Some((_, _, scene)) = selected {
-                    let width = (ui.available_width() - 16.0).min(300.0);
+                    let width = (ui.available_width() - 16.0).clamp(1.0, 300.0);
                     ui.add_sized(
                         [width, CONTROL_HEIGHT],
                         egui::Label::new(
@@ -258,7 +269,7 @@ impl Library {
                     .color(page.visuals().weak_text_color()),
             );
         }
-        page.add_space(12.0);
+        page.add_space(4.0);
         let body = Rect::from_min_max(
             page.cursor().min,
             egui::pos2(page.max_rect().right(), page.max_rect().bottom() - 32.0),
@@ -292,13 +303,13 @@ impl Library {
                     let columns = if self.list_view {
                         1
                     } else {
-                        ((ui.available_width() + 16.0) / 260.0).floor().max(1.0) as usize
+                        ((ui.available_width() + 8.0) / 205.0).floor().max(1.0) as usize
                     };
                     let width =
-                        (ui.available_width() - 16.0 * (columns - 1) as f32) / columns as f32;
+                        (ui.available_width() - 8.0 * (columns - 1) as f32) / columns as f32;
                     for row in visible.chunks(columns) {
                         ui.horizontal_top(|ui| {
-                            ui.spacing_mut().item_spacing.x = 16.0;
+                            ui.spacing_mut().item_spacing.x = 8.0;
                             for (index, scene) in row {
                                 let key = item_key(self.preset_tab, scene.id);
                                 let active = key == Selection::Scene(book.active_scene)
@@ -413,7 +424,7 @@ impl Library {
                                 }
                             }
                         });
-                        ui.add_space(if self.list_view { 4.0 } else { 16.0 });
+                        ui.add_space(if self.list_view { 4.0 } else { 8.0 });
                     }
                 }
             });
@@ -562,7 +573,7 @@ fn draw_item(
     item: Item<'_>,
     width: f32,
     list: bool,
-    textures: &mut HashMap<Selection, egui::TextureHandle>,
+    textures: &mut HashMap<Selection, PreviewTexture>,
 ) -> Response {
     let Item {
         scene,
@@ -574,22 +585,38 @@ fn draw_item(
     let height = if list {
         ROW_HEIGHT
     } else {
-        (width - 16.0) * 0.5625 + 104.0 + if scene.note.is_empty() { 0.0 } else { 24.0 }
+        (width - 16.0) * 0.5625 + 92.0
     };
-    let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(width, height), Sense::click_and_drag());
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), Sense::hover());
+    let response = ui.interact(
+        rect,
+        ui.id().with(("library-card", key)),
+        Sense::click_and_drag(),
+    );
+    if !ui.is_rect_visible(rect) {
+        return response;
+    }
     let base = ui.visuals().widgets.inactive.bg_fill;
     let fill = if response.hovered() {
         ui.visuals().widgets.hovered.bg_fill
     } else {
         base
     };
-    ui.painter().rect_filled(rect, 8.0, fill);
-    if selected {
+    ui.painter().rect_filled(rect, 3.0, fill);
+    ui.painter().rect_stroke(
+        rect,
+        3.0,
+        ui.visuals().widgets.inactive.bg_stroke,
+        egui::StrokeKind::Inside,
+    );
+    if selected || active {
         ui.painter().rect_stroke(
             rect,
-            8.0,
-            Stroke::new(1.5, ui.visuals().selection.bg_fill),
+            3.0,
+            Stroke::new(
+                if selected { 1.5 } else { 1.0 },
+                ui.visuals().selection.bg_fill,
+            ),
             egui::StrokeKind::Inside,
         );
     }
@@ -624,7 +651,7 @@ fn draw_item(
                 egui::pos2(name_left, rect.top() + 12.0),
                 egui::pos2(name_right, rect.top() + 34.0),
             ),
-            &scene.name,
+            &scene.display_name(),
             14.0,
             ui.visuals().text_color(),
         );
@@ -678,7 +705,7 @@ fn draw_item(
         paint_text(
             ui,
             title,
-            &format!("{:02}  {}", index + 1, scene.name),
+            &format!("{:02}  {}", index + 1, scene.display_name()),
             14.0,
             ui.visuals().text_color(),
         );
@@ -692,23 +719,18 @@ fn draw_item(
         paint_text(
             ui,
             title.translate(egui::vec2(0.0, 46.0)),
-            &format!(
-                "{} signals · {} macros",
-                scene.state.signals.channels.len(),
-                macro_count(scene)
-            ),
+            &if scene.note.is_empty() {
+                format!(
+                    "{} signals · {} macros",
+                    scene.state.signals.channels.len(),
+                    macro_count(scene)
+                )
+            } else {
+                scene.note.lines().next().unwrap_or_default().to_owned()
+            },
             12.0,
             muted,
         );
-        if !scene.note.is_empty() {
-            paint_text(
-                ui,
-                title.translate(egui::vec2(0.0, 70.0)),
-                scene.note.lines().next().unwrap_or_default(),
-                12.0,
-                muted,
-            );
-        }
         if active {
             badge(
                 ui,
@@ -735,13 +757,19 @@ fn paint_preview(
     rect: Rect,
     scene: &Scene,
     key: Selection,
-    textures: &mut HashMap<Selection, egui::TextureHandle>,
+    textures: &mut HashMap<Selection, PreviewTexture>,
 ) {
     ui.painter()
-        .rect_filled(rect, 5.0, ui.visuals().extreme_bg_color);
+        .rect_filled(rect, 3.0, ui.visuals().extreme_bg_color);
     if let Some(preview) = &scene.preview {
-        let texture = textures.entry(key).or_insert_with(|| {
-            ui.ctx().load_texture(
+        if textures.get(&key).is_some_and(|t| !t.matches(preview)) {
+            textures.remove(&key);
+        }
+        let texture = textures.entry(key).or_insert_with(|| PreviewTexture {
+            rgb: preview.rgb.clone(),
+            width: preview.width,
+            height: preview.height,
+            handle: ui.ctx().load_texture(
                 format!(
                     "scene-preview-{}-{}",
                     matches!(key, Selection::Preset(_)),
@@ -749,37 +777,70 @@ fn paint_preview(
                 ),
                 preview.image(),
                 Default::default(),
-            )
+            ),
         });
         let size = egui::vec2(preview.width as f32, preview.height as f32);
         let fit = (rect.width() / size.x).min(rect.height() / size.y);
         ui.painter().image(
-            texture.id(),
+            texture.handle.id(),
             Rect::from_center_size(rect.center(), size * fit),
             Rect::from_min_max(Pos2::ZERO, egui::pos2(1.0, 1.0)),
             Color32::WHITE,
         );
+    } else if let Some(layout) = &scene.state.layout {
+        ui.painter()
+            .rect_filled(rect, 3.0, scene.state.background.sample([0.5, 0.5]));
+        let (leaves, _) = layout.geometry_with_gaps(rect.shrink(5.0), false);
+        for (index, pane_rect) in leaves {
+            let pane_rect = pane_rect.shrink(1.0);
+            if let Some(pane) = scene.state.panes.get(index)
+                && pane_rect.width() >= 4.0
+                && pane_rect.height() >= 4.0
+            {
+                let color = pane
+                    .layer
+                    .and_then(|layer| layer.color)
+                    .map_or(ui.visuals().selection.bg_fill, |[r, g, b]| {
+                        Color32::from_rgb(r, g, b)
+                    });
+                let background = scene.state.background.sample([0.5, 0.5]);
+                let brightness = 0.2126 * f32::from(background.r())
+                    + 0.7152 * f32::from(background.g())
+                    + 0.0722 * f32::from(background.b());
+                let ink = color.lerp_to_gamma(
+                    if brightness > 140.0 {
+                        Color32::BLACK
+                    } else {
+                        Color32::WHITE
+                    },
+                    0.40,
+                );
+                ui.painter()
+                    .rect_filled(pane_rect, 2.0, color.gamma_multiply(0.15));
+                ui.painter().rect_stroke(
+                    pane_rect,
+                    2.0,
+                    Stroke::new(1., color.gamma_multiply(0.45)),
+                    egui::StrokeKind::Inside,
+                );
+                let size = pane_rect.width().min(pane_rect.height()).min(28.0) - 2.0;
+                if size >= 8.0 {
+                    icons::paint(
+                        ui,
+                        Rect::from_center_size(pane_rect.center(), Vec2::splat(size)),
+                        pane.kind.icon(),
+                        ink,
+                    );
+                }
+            }
+        }
     } else {
-        let center = if rect.width() > 140.0 {
-            rect.center() - egui::vec2(0.0, 9.0)
-        } else {
-            rect.center()
-        };
         icons::paint(
             ui,
-            Rect::from_center_size(center, Vec2::splat(22.0)),
-            Icon::Surface,
-            ui.visuals().weak_text_color().gamma_multiply(0.4),
+            Rect::from_center_size(rect.center(), Vec2::splat(rect.height().min(22.0))),
+            Icon::GridView,
+            ui.visuals().weak_text_color(),
         );
-        if rect.width() > 140.0 {
-            ui.painter().text(
-                center + egui::vec2(0.0, 25.0),
-                egui::Align2::CENTER_CENTER,
-                "Preview not captured",
-                FontId::proportional(12.0),
-                ui.visuals().weak_text_color(),
-            );
-        }
     }
 }
 fn badge(ui: &egui::Ui, rect: Rect, label: &str) {
@@ -851,4 +912,282 @@ fn empty_state(ui: &mut egui::Ui, preset: bool, search: bool) {
             "Create a scene to get started."
         });
     });
+}
+
+/// Scene launcher used by both the left drawer and the quick navbar menu.
+/// Positions are derived from the ordered scene book; click addresses always use IDs.
+impl Library {
+    pub(crate) fn launch_grid(
+        &mut self,
+        ui: &mut egui::Ui,
+        book: &Book,
+        columns: usize,
+    ) -> Option<super::super::Action> {
+        use super::super::Action;
+        self.prune_textures(book);
+        let gap = 6.0;
+        let max_columns = ((ui.available_width() + gap) / (48.0 + gap))
+            .floor()
+            .max(1.0) as usize;
+        let columns = columns.clamp(1, max_columns);
+        let width = ((ui.available_width() - gap * (columns - 1) as f32) / columns as f32).max(1.0);
+        let height = (width * 0.58).clamp(48.0, 100.0) + 31.0;
+        let mut action = None;
+        for (row_index, row) in book.scenes.chunks(columns).enumerate() {
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                for (column, scene) in row.iter().enumerate() {
+                    let index = row_index * columns + column;
+                    let key = Selection::Scene(scene.id);
+                    let active = scene.id == book.active_scene;
+                    let (rect, _) =
+                        ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
+                    let response = ui.interact(
+                        rect,
+                        ui.id().with(("launch-scene", scene.id)),
+                        Sense::click_and_drag(),
+                    );
+                    if ui.is_rect_visible(rect) {
+                        let visuals = ui.visuals();
+                        let border = if active {
+                            visuals.selection.bg_fill
+                        } else {
+                            visuals.widgets.inactive.bg_stroke.color
+                        };
+                        let fill = if active {
+                            visuals.panel_fill.lerp_to_gamma(border, 0.14)
+                        } else if response.hovered() {
+                            visuals.widgets.hovered.bg_fill
+                        } else {
+                            visuals.widgets.noninteractive.bg_fill
+                        };
+                        ui.painter().rect_filled(rect, 3.0, fill);
+                        let preview = Rect::from_min_max(
+                            rect.min + Vec2::splat(4.0),
+                            egui::pos2(rect.right() - 4.0, rect.bottom() - 29.0),
+                        );
+                        paint_preview(ui, preview, scene, key, &mut self.textures);
+                        let index_rect = Rect::from_min_size(
+                            preview.min + Vec2::splat(3.0),
+                            egui::vec2(23.0, 17.0),
+                        );
+                        ui.painter()
+                            .rect_filled(index_rect, 2.0, Color32::from_black_alpha(195));
+                        ui.painter().text(
+                            index_rect.center(),
+                            egui::Align2::CENTER_CENTER,
+                            format!("{:02}", index + 1),
+                            FontId::monospace(10.0),
+                            Color32::WHITE,
+                        );
+                        if active {
+                            ui.painter().circle_filled(
+                                preview.right_top() + egui::vec2(-8.0, 8.0),
+                                3.5,
+                                border,
+                            );
+                        }
+                        paint_text(
+                            ui,
+                            Rect::from_min_max(
+                                egui::pos2(rect.left() + 6.0, rect.bottom() - 24.0),
+                                rect.right_bottom() - Vec2::new(6.0, 4.0),
+                            ),
+                            &scene.display_name(),
+                            12.0,
+                            ui.visuals().text_color(),
+                        );
+                        ui.painter().rect_stroke(
+                            rect,
+                            3.0,
+                            Stroke::new(if active { 1.5 } else { 1.0 }, border),
+                            egui::StrokeKind::Inside,
+                        );
+                    }
+                    #[cfg(test)]
+                    ui.data_mut(|d| d.insert_temp(egui::Id::new(("launch-rect", scene.id)), rect));
+                    response.widget_info(|| {
+                        egui::WidgetInfo::selected(
+                            egui::WidgetType::Button,
+                            true,
+                            active,
+                            scene.display_name(),
+                        )
+                    });
+                    if response.clicked() {
+                        action = Some(Action::Switch(scene.id));
+                    }
+                    if response.drag_started() {
+                        response.dnd_set_drag_payload(key);
+                    }
+                    if let Some(payload) = response.dnd_hover_payload::<Selection>()
+                        && *payload != key
+                    {
+                        ui.painter().rect_stroke(
+                            rect,
+                            3.0,
+                            Stroke::new(2.0, ui.visuals().selection.bg_fill),
+                            egui::StrokeKind::Inside,
+                        );
+                    }
+                    if let Some(payload) = response.dnd_release_payload::<Selection>()
+                        && let Selection::Scene(id) = *payload
+                        && let Some(from) = book.scenes.iter().position(|s| s.id == id)
+                        && from != index
+                    {
+                        action = Some(Action::Move(id, index as isize - from as isize));
+                    }
+                    crate::workspace_ui::drag_cursor(response).help_text(format!(
+                        "Launch {} · scene {}\n{}\nDrag to reorder.",
+                        scene.name,
+                        index + 1,
+                        scene.note
+                    ));
+                }
+            });
+        }
+        action
+    }
+}
+
+#[cfg(test)]
+mod grid_tests {
+    use super::*;
+    use crate::{
+        modules::{ModuleKind, ModulePane},
+        project::SceneState,
+        workspace::Tile,
+    };
+    fn book() -> Book {
+        let state = SceneState {
+            background: Default::default(),
+            macros: None,
+            signals: Default::default(),
+            panes: vec![ModulePane::new(ModuleKind::Waterfall).snapshot()],
+            layout: Some(Tile::Pane(0)),
+            selected_pane: 0,
+            analysis: Default::default(),
+        };
+        let mut book = Book::new(state.clone());
+        for index in 2..=6 {
+            book.insert(
+                format!("Scene {index} · long descriptive name for display"),
+                state.clone(),
+            )
+            .unwrap();
+        }
+        book.scenes[0].note = "One short note".into();
+        book
+    }
+    fn pad(ctx: &egui::Context, id: u64) -> Rect {
+        ctx.data(|d| d.get_temp(egui::Id::new(("launch-rect", id))))
+            .unwrap()
+    }
+    fn button(pos: Pos2, pressed: bool) -> egui::Event {
+        egui::Event::PointerButton {
+            pos,
+            pressed,
+            button: egui::PointerButton::Primary,
+            modifiers: egui::Modifiers::NONE,
+        }
+    }
+    #[test]
+    fn launcher_pads_keep_equal_rows_and_use_scene_ids_after_reorder() {
+        let book = book();
+        for width in [200.0, 300.0, 420.0] {
+            let ctx = egui::Context::default();
+            let columns = if width < 350.0 { 2 } else { 4 };
+            let mut library = Library::default();
+            let render = |library: &mut Library, events| {
+                let mut action = None;
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(width, 600.0))),
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| {
+                        action = library.launch_grid(ui, &book, columns);
+                    },
+                );
+                output.textures_delta.clear();
+                action
+            };
+            render(&mut library, vec![]);
+            let first = pad(&ctx, 1);
+            let second = pad(&ctx, 2);
+            let next = pad(&ctx, columns as u64 + 1);
+            assert_eq!(first.height(), second.height());
+            assert_eq!(first.height(), next.height());
+            assert!(second.left() > first.right());
+            assert!(next.top() > first.bottom());
+            assert!(second.right() <= width + 1.0);
+            let to = second.center();
+            render(
+                &mut library,
+                vec![egui::Event::PointerMoved(to), button(to, true)],
+            );
+            assert!(matches!(
+                render(&mut library, vec![button(to, false)]),
+                Some(super::super::super::Action::Switch(2))
+            ));
+            let from = first.center();
+            render(
+                &mut library,
+                vec![egui::Event::PointerMoved(from), button(from, true)],
+            );
+            render(
+                &mut library,
+                vec![egui::Event::PointerMoved(from + Vec2::new(20.0, 0.0))],
+            );
+            render(&mut library, vec![egui::Event::PointerMoved(to)]);
+            assert!(matches!(
+                render(&mut library, vec![button(to, false)]),
+                Some(super::super::super::Action::Move(1, 1))
+            ));
+        }
+    }
+    #[test]
+    fn library_cards_keep_uniform_grid_and_fit_narrow_workspace() {
+        let book = book();
+        for size in [
+            Vec2::new(768.0, 700.0),
+            Vec2::new(900.0, 680.0),
+            Vec2::new(1440.0, 900.0),
+        ] {
+            let ctx = egui::Context::default();
+            let mut library = Library::default();
+            library.open(&book);
+            for _ in 0..2 {
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                        ..Default::default()
+                    },
+                    |ui| {
+                        library.show(ui, ui.max_rect(), &book);
+                    },
+                );
+                output.textures_delta.clear();
+            }
+            let rect = |id| {
+                ctx.data(|d| {
+                    d.get_temp::<Rect>(egui::Id::new(("library-item-rect", Selection::Scene(id))))
+                })
+                .unwrap()
+            };
+            let first = rect(1);
+            let second = rect(2);
+            assert_eq!(first.height(), second.height());
+            assert!(first.top() >= 0.0 && first.bottom() < size.y);
+            assert!(second.left() > first.right());
+            for id in 1..=6 {
+                let r = rect(id);
+                assert!(
+                    r.left() >= 0.0 && r.right() <= size.x + 1.0,
+                    "{id}: {r:?} at {size:?}"
+                );
+            }
+        }
+    }
 }

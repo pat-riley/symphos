@@ -7,6 +7,7 @@ use crate::project_menu::{Action, ItemState};
 impl SymphosApp {
     pub(super) fn workspace_menu_blocked(&self, ctx: &egui::Context) -> bool {
         self.settings_window.open
+            || self.studio.rename_channel.is_some()
             || crate::color_picker::is_open(ctx)
             || self.project_dialog.open
             || self.project_dialog.pending_new
@@ -107,8 +108,8 @@ impl SymphosApp {
                 };
                 true
             }
-            Signals | Modulation => {
-                checked = signals_open && (self.studio.modulation == (action == Modulation));
+            Signals => {
+                checked = signals_open;
                 !panel_fullscreen
             }
             Info => {
@@ -149,9 +150,10 @@ impl SymphosApp {
                 selected
                     && (live
                         || if action == Pause {
-                            pane.is_frozen()
+                            pane.is_frozen() || pane.is_media()
                         } else {
-                            ids.iter().any(|id| self.panes[*id].is_frozen())
+                            ids.iter()
+                                .any(|id| self.panes[*id].is_frozen() || self.panes[*id].is_media())
                         })
             }
             FftDiagnostics => {
@@ -182,6 +184,7 @@ impl SymphosApp {
         }
     }
     pub(super) fn toggle_macros(&mut self) {
+        self.studio.inspecting_mix = false;
         let switching_docks = self.studio.mixer || self.recording.open;
         self.studio.mixer = false;
         self.recording.open = false;
@@ -202,20 +205,12 @@ impl SymphosApp {
         }
     }
     pub(super) fn toggle_signals(&mut self) {
-        self.toggle_signal_dock(false);
-    }
-
-    pub(super) fn toggle_modulation(&mut self) {
-        self.toggle_signal_dock(true);
-    }
-
-    fn toggle_signal_dock(&mut self, modulation: bool) {
+        self.studio.inspecting_mix = false;
         self.studio.mixer = false;
         self.recording.open = false;
         let mut panel = self.signal_ui.lock().unwrap_or_else(|e| e.into_inner());
-        panel.show_signals = !panel.show_signals || self.studio.modulation != modulation;
+        panel.show_signals = !panel.show_signals;
         if panel.show_signals {
-            self.studio.modulation = modulation;
             self.scene_macros.open = false;
             self.inspecting_signal = self.tiles.is_none();
             self.inspecting_macro = None;
@@ -259,7 +254,7 @@ impl SymphosApp {
                 let rate = self.engine.analysis().snapshot.load().sample_rate;
                 self.recording.toggle_capture(rate);
             }
-            OutputSettings => self.output.settings_open = true,
+            OutputSettings => self.inspect_mix(None),
             Output => self.output.toggle(&self.panes[self.selected_pane]),
             DesignSystem => {
                 #[cfg(feature = "development")]
@@ -288,7 +283,6 @@ impl SymphosApp {
             Inspector => self.sidebar_open = !self.sidebar_open,
             Macros => self.toggle_macros(),
             Signals => self.toggle_signals(),
-            Modulation => self.toggle_modulation(),
             Info => self.help_open = !self.help_open,
             PanelFullscreen => self.toggle_panel_fullscreen(self.selected_pane, Instant::now()),
             Fullscreen => self.toggle_fullscreen(ctx),
@@ -349,7 +343,6 @@ impl SymphosApp {
                     panel.selected = Some(id);
                     self.studio.mixer = false;
                     self.recording.open = false;
-                    self.studio.modulation = panel.is_modulation(id);
                     panel.show_signals = true;
                     panel.inspect_requested = true;
                     self.scene_macros.open = false;

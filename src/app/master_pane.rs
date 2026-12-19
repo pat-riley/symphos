@@ -2,8 +2,6 @@
 //! it cannot become a layer, audio target, recorded input or persisted sketch.
 use super::*;
 
-struct MasterDrag;
-
 fn split(rect: Rect, edge: Edge, fraction: f32, gaps: bool) -> (Rect, Rect, workspace::Divider) {
     let axis = if matches!(edge, Edge::Top | Edge::Bottom) {
         Axis::Vertical
@@ -16,57 +14,67 @@ fn split(rect: Rect, edge: Edge, fraction: f32, gaps: bool) -> (Rect, Rect, work
     (leaves[1 - master].1, leaves[master].1, dividers.remove(0))
 }
 
-fn draggable(r: egui::Response) -> egui::Response {
-    r.dnd_set_drag_payload(MasterDrag);
-    r.on_hover_and_drag_cursor(egui::CursorIcon::Grab)
-        .on_hover_text("Click to toggle the Master pane or drag to a canvas edge")
-}
-
 impl SymphosApp {
-    pub(super) fn master_pane_button(&mut self, ui: &mut egui::Ui) {
-        let visible = self.studio.master_pane.is_some() && !self.studio.master_view;
-        let response = ui.add_enabled(
-            self.tiles.is_some(),
-            egui::Button::selectable(visible, "Master pane").sense(Sense::click_and_drag()),
-        );
-        #[cfg(test)]
-        ui.data_mut(|d| d.insert_temp(egui::Id::new("test-master-pane"), response.rect));
-        if draggable(response).clicked() {
-            self.toggle_master_pane();
-        }
-    }
-
-    fn toggle_master_pane(&mut self) {
-        if self.studio.master_pane.is_some() && !self.studio.master_view {
-            self.studio.master_pane = None;
-        } else {
-            self.studio.master_pane.get_or_insert(Edge::Right);
-            self.studio.master_view = false;
-        }
-    }
-
-    pub(super) fn mixer_monitor(&mut self, ui: &mut egui::Ui, height: f32) {
-        let (rect, r) = ui.allocate_exact_size(
-            Vec2::new(ui.available_width(), height),
-            Sense::click_and_drag(),
-        );
-        self.output.monitor(ui, rect);
-        if draggable(r).clicked() {
-            self.toggle_master_pane();
-        }
-    }
-
     pub(super) fn studio_canvas(&mut self, ui: &mut egui::Ui, rect: Rect, frame: &AnalysisFrame) {
         self.scene_library.canvas = Some(rect);
+        #[cfg(test)]
+        ui.data_mut(|d| d.insert_temp(egui::Id::new("test-studio-canvas"), rect));
         if self.tiles.is_none() {
             self.dashboard(ui, rect, frame);
             return;
         }
         // Pane drop targets consume egui's payload on release even when its
         // type differs. Remember a monitor drag before visiting those targets.
-        let dragging_master = egui::DragAndDrop::has_payload_of_type::<MasterDrag>(ui.ctx());
+        let dragging_master = egui::DragAndDrop::payload::<workspace_ui::DragPayload>(ui.ctx())
+            .is_some_and(|payload| matches!(*payload, workspace_ui::DragPayload::Mixer(None)));
         if self.studio.master_view {
-            self.output.monitor(ui, rect);
+            let preview = self
+                .studio
+                .master_preview
+                .as_mut()
+                .unwrap_or(&mut self.output);
+            preview.note_preview(rect, ui.ctx().pixels_per_point(), self.recording.canvas());
+            preview.monitor(ui, rect);
+            let control =
+                Rect::from_min_size(rect.right_top() + Vec2::new(-36.0, 8.0), Vec2::splat(28.0));
+            let mut chrome = ui.new_child(
+                egui::UiBuilder::new()
+                    .id_salt("master-view-restore")
+                    .max_rect(control),
+            );
+            chrome.set_clip_rect(rect.intersect(ui.clip_rect()));
+            let response = icons::sized_button(
+                &mut chrome,
+                Icon::Restore,
+                false,
+                26.0,
+                "Return to the pane layout · Esc",
+            );
+            #[cfg(test)]
+            ui.data_mut(|d| {
+                d.insert_temp(egui::Id::new("test-master-view-restore"), response.rect)
+            });
+            if response.clicked() {
+                self.studio.master_view = false;
+            } else if ui.rect_contains_pointer(rect) && ui.input(|i| i.pointer.any_click()) {
+                self.inspect_mix(None);
+            }
+            if let Some(payload) = egui::DragAndDrop::payload::<workspace_ui::DragPayload>(ui.ctx())
+                && let workspace_ui::DragPayload::Mixer(Some(source)) = *payload
+                && ui.rect_contains_pointer(rect)
+            {
+                workspace_ui::drop_hint(
+                    ui,
+                    rect.shrink(4.),
+                    "Return to channel panes",
+                    self.theme.accent,
+                );
+                if ui.input(|i| i.pointer.any_released()) {
+                    self.studio.master_view = false;
+                    self.apply_pane_content(source, pane_menu::PaneContent::Visualizer(source));
+                    egui::DragAndDrop::clear_payload(ui.ctx());
+                }
+            }
         } else if let Some(edge) = self.studio.master_pane {
             let (panes, monitor, divider) = split(
                 rect,
@@ -110,23 +118,61 @@ impl SymphosApp {
                 .pointer_interact_pos()
                 .filter(|p| rect.contains(*p))
         {
-            let edge = match workspace::drop_zone(rect, pos).0 {
-                Edge::Center => Edge::Right,
-                edge => edge,
+            let edge = workspace::drop_zone(rect, pos).0;
+            let target = if edge == Edge::Center && !self.studio.master_view {
+                self.tiles.as_ref().and_then(|tree| {
+                    let (leaves, _) = tree.geometry_with_gaps(
+                        self.scene_library.canvas.unwrap_or(rect),
+                        self.appearance.show_panel_gaps,
+                    );
+                    leaves.into_iter().find(|(_, cell)| cell.contains(pos))
+                })
+            } else {
+                None
             };
-            let (_, preview, _) = split(rect, edge, 0.5, self.appearance.show_panel_gaps);
-            workspace_ui::drop_hint(ui, preview, "Dock Master", self.theme.accent);
+            let dock_edge = if edge == Edge::Center {
+                Edge::Right
+            } else {
+                edge
+            };
+            if let Some((_, cell)) = target {
+                workspace_ui::drop_hint(ui, cell.shrink(4.), "Show Master here", self.theme.accent);
+            } else {
+                let (_, preview, _) = split(rect, dock_edge, 0.5, self.appearance.show_panel_gaps);
+                workspace_ui::drop_hint(ui, preview, "Dock Master", self.theme.accent);
+            }
             if ui.input(|i| i.pointer.any_released()) {
                 egui::DragAndDrop::clear_payload(ui.ctx());
                 self.studio.master_view = false;
-                self.studio.master_pane = Some(edge);
-                self.studio.master_fraction = 0.5;
+                if let Some((target, _)) = target {
+                    self.apply_pane_content(target, pane_menu::PaneContent::Master);
+                } else {
+                    self.studio.master_pane = Some(dock_edge);
+                    self.studio.master_fraction = 0.5;
+                }
+                self.inspect_mix(None);
             }
         }
     }
 
     fn monitor_pane(&mut self, ui: &mut egui::Ui, rect: Rect) {
-        self.output.monitor(ui, rect);
+        if ui.rect_contains_pointer(rect)
+            && ui.input(|i| {
+                i.pointer.any_click()
+                    && i.pointer
+                        .interact_pos()
+                        .is_some_and(|p| p.y > rect.top() + 40.)
+            })
+        {
+            self.inspect_mix(None);
+        }
+        let preview = self
+            .studio
+            .master_preview
+            .as_mut()
+            .unwrap_or(&mut self.output);
+        preview.note_preview(rect, ui.ctx().pixels_per_point(), self.recording.canvas());
+        preview.monitor(ui, rect);
         if self.appearance.show_panel_gaps {
             ui.painter_at(rect).rect_stroke(
                 rect,
@@ -173,7 +219,7 @@ impl SymphosApp {
                 Icon::Fullscreen,
                 false,
                 24.,
-                "Expand preview. Choose Panes to return.",
+                "Expand preview. Use Restore or Esc to return.",
             )
             .clicked()
         {
@@ -181,8 +227,11 @@ impl SymphosApp {
         }
         let drag = bar.available_rect_before_wrap();
         if drag.width() > 12. {
-            let r = bar.interact(drag, bar.id().with("move-monitor"), Sense::drag());
-            r.dnd_set_drag_payload(MasterDrag);
+            let r = bar.interact(drag, bar.id().with("move-monitor"), Sense::click_and_drag());
+            r.dnd_set_drag_payload(workspace_ui::DragPayload::Mixer(None));
+            if r.clicked() {
+                self.inspect_mix(None);
+            }
             r.on_hover_and_drag_cursor(egui::CursorIcon::Grab)
                 .on_hover_text("Drag to a canvas edge to move the preview");
             let tag = Rect::from_min_size(drag.min, Vec2::new(drag.width().min(66.), 24.));
@@ -191,12 +240,7 @@ impl SymphosApp {
             workspace_ui::strip_title(
                 &bar,
                 tag.shrink2(Vec2::new(8., 0.)),
-                if self.output.follow {
-                    "Master"
-                } else {
-                    "Pinned"
-                }
-                .into(),
+                "Master".into(),
                 Color32::WHITE,
             );
         }

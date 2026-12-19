@@ -782,6 +782,7 @@ impl Processor {
             &crate::midi::Snapshot::default(),
         )
     }
+    #[cfg(test)]
     pub fn step_with_midi(
         &mut self,
         bank: &Bank,
@@ -789,6 +790,18 @@ impl Processor {
         time: f64,
         connected: bool,
         midi: &crate::midi::Snapshot,
+    ) -> Snapshot {
+        self.step_with_sources(bank, frame, time, connected, midi, &BTreeMap::new())
+    }
+
+    fn step_with_sources(
+        &mut self,
+        bank: &Bank,
+        frame: &AnalysisFrame,
+        time: f64,
+        connected: bool,
+        midi: &crate::midi::Snapshot,
+        hardware: &BTreeMap<crate::audio::HardwareInput, Arc<AnalysisFrame>>,
     ) -> Snapshot {
         let dt = (time - self.last_step).clamp(0.0, 0.1) as f32;
         self.last_step = time;
@@ -831,7 +844,41 @@ impl Processor {
                 bus.solo = d.solo;
             }
         }
-        let mut audio = self.inputs.process(&buses, frame);
+        let mut audio = self.inputs.process_with_hardware(&buses, frame, hardware);
+        // A connected branch can have a different clock from the system tap.
+        // Resolve capture availability through the upstream graph.
+        let mut source_live = BTreeMap::new();
+        for bus in &buses {
+            source_live.insert(
+                bus.id,
+                bus.enabled
+                    && bus.hardware.as_ref().map_or(live, |input| {
+                        hardware.get(input).is_some_and(|frame| frame.sequence > 0)
+                    }),
+            );
+        }
+        for _ in 0..bank.channels.len() {
+            let mut changed = false;
+            for d in &bank.channels {
+                if d.input != Input::System {
+                    continue;
+                }
+                let available = match d.audio_input {
+                    audio::Connection::Main => source_live.get(&d.id).copied().unwrap_or(live),
+                    audio::Connection::Off => false,
+                    audio::Connection::Input(parent) => {
+                        source_live.get(&parent).copied().unwrap_or(false)
+                    }
+                } && d.enabled
+                    && (!any_solo || d.solo);
+                if source_live.insert(d.id, available) != Some(available) {
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
         for d in &bank.channels {
             let routed = match d.audio_input {
                 audio::Connection::Input(id) => audio.get(&id).map(|f| f.frame.as_ref()),
@@ -870,6 +917,7 @@ impl Processor {
                     audio::Connection::Off => true,
                     audio::Connection::Input(_) => routed.is_none(),
                 };
+            let source_live = source_live.get(&d.id).copied().unwrap_or(live);
             let status = if !d.enabled || (any_solo && !d.solo) || disconnected_input {
                 Status::Muted
             } else if d.input == Input::Lfo {
@@ -882,9 +930,12 @@ impl Processor {
                 }
             } else if d.input != Input::System {
                 Status::Planned
-            } else if live {
+            } else if source_live {
                 Status::Live
-            } else if self.sequence.is_some() {
+            } else if self.sequence.is_some()
+                || s.sample.status == Status::Live
+                || s.sample.status == Status::Stale
+            {
                 Status::Stale
             } else {
                 Status::Waiting
@@ -1062,6 +1113,11 @@ impl Processor {
                     None
                 };
                 let state = self.states.get_mut(&d.id).unwrap();
+                if matches!(state.sample.status, Status::Waiting | Status::Stale)
+                    && dependency_status == Some(Status::Muted)
+                {
+                    state.sample.status = Status::Muted;
+                }
                 if state.sample.status == Status::Live
                     && let Some(status) = dependency_status.filter(|s| *s != Status::Live)
                 {
@@ -1077,10 +1133,18 @@ impl Processor {
                         state.sample.availability = 0.0;
                     }
                 }
-                let result = self.chains.entry(d.id).or_default().process(
+                let source = feed.as_ref().map(|feed| feed.frame.clone());
+                let source = source.as_deref().unwrap_or(frame);
+                let runtime = self.chains.entry(d.id).or_default();
+                let (fresh, frame_dt) = if d.input == Input::System {
+                    runtime.capture_timing(source, time)
+                } else {
+                    (fresh, frame_dt)
+                };
+                let result = runtime.process(
                     d,
                     feed,
-                    frame,
+                    source,
                     &state.sample,
                     time,
                     dt,
@@ -1128,6 +1192,7 @@ pub struct Runtime {
     pub definitions: Arc<ArcSwap<Bank>>,
     pub snapshot: Arc<ArcSwap<Snapshot>>,
     pub connected: Arc<AtomicBool>,
+    hardware: Arc<ArcSwap<crate::audio::HardwareStreams>>,
     stop: Arc<AtomicBool>,
     worker: Option<std::thread::JoinHandle<()>>,
 }
@@ -1141,6 +1206,10 @@ impl Runtime {
         let definitions = Arc::new(ArcSwap::from_pointee(Bank::default()));
         let snapshot = Arc::new(ArcSwap::from_pointee(Snapshot::default()));
         let connected = Arc::new(AtomicBool::new(true));
+        let hardware = Arc::new(ArcSwap::from_pointee(
+            crate::audio::HardwareStreams::default(),
+        ));
+        let interface_streams = hardware.clone();
         let stop = Arc::new(AtomicBool::new(false));
         let (defs, out, live, quit) = (
             definitions.clone(),
@@ -1154,6 +1223,7 @@ impl Runtime {
             let mut bound = source.load_full();
             let interval = Duration::from_secs_f64(1.0 / 120.0);
             let mut deadline = Instant::now();
+            let mut last_hardware = BTreeMap::new();
             while !quit.load(Ordering::Relaxed) {
                 let next = source.load_full();
                 if !Arc::ptr_eq(&bound, &next) {
@@ -1165,12 +1235,33 @@ impl Runtime {
                     bound = next;
                 }
                 let time = start.elapsed().as_secs_f64();
-                out.store(Arc::new(processor.step_with_midi(
+                let streams = interface_streams.load();
+                last_hardware.retain(|key, _| streams.contains_key(key));
+                let mut frames = BTreeMap::new();
+                for (input, stream) in streams.iter() {
+                    let frame = stream.load_full();
+                    if frame.sequence == 0 {
+                        continue;
+                    }
+                    let last = last_hardware.entry(input.clone()).or_insert((
+                        frame.capture_epoch,
+                        frame.sequence,
+                        time,
+                    ));
+                    if (last.0, last.1) != (frame.capture_epoch, frame.sequence) {
+                        *last = (frame.capture_epoch, frame.sequence, time);
+                    }
+                    if time - last.2 <= STALE_SECONDS {
+                        frames.insert(input.clone(), frame);
+                    }
+                }
+                out.store(Arc::new(processor.step_with_sources(
                     &defs.load(),
                     &bound.load(),
                     time,
                     live.load(Ordering::Relaxed),
                     &midi.load(),
+                    &frames,
                 )));
                 // Processing time is part of the 120 Hz budget, not added to it.
                 // Skip missed deadlines instead of issuing bursts after a stall.
@@ -1188,6 +1279,7 @@ impl Runtime {
             definitions,
             snapshot,
             connected,
+            hardware,
             stop,
             worker: Some(worker),
         }
@@ -1195,6 +1287,12 @@ impl Runtime {
     pub fn bind_audio(&self, audio: Arc<ArcSwap<AnalysisFrame>>) {
         if !Arc::ptr_eq(&self.audio.load_full(), &audio) {
             self.audio.store(audio);
+        }
+    }
+    pub fn bind_hardware(&self, streams: Arc<crate::audio::HardwareStreams>) {
+        let current = self.hardware.load();
+        if !Arc::ptr_eq(&current, &streams) && !(current.is_empty() && streams.is_empty()) {
+            self.hardware.store(streams);
         }
     }
     pub fn publish(&self, bank: &Bank) {
@@ -1299,6 +1397,77 @@ mod tests {
             ..Default::default()
         }
     }
+    #[test]
+    fn interface_channels_are_independent_persistent_and_silence_on_disconnect() {
+        let mut bank = Bank::default();
+        let bass = bank.add_source(Input::System).unwrap();
+        let treble = bank.add_source(Input::System).unwrap();
+        let system = bank.add_source(Input::System).unwrap();
+        let downstream = bank.add_source(Input::System).unwrap();
+        let input = |left, right| crate::audio::HardwareInput {
+            device: "Test interface UID".into(),
+            left,
+            right,
+        };
+        let left = input(0, 0);
+        let stereo = input(2, 3);
+        bank.audio_inputs[0].hardware = Some(left.clone());
+        bank.audio_inputs[1].hardware = Some(stereo.clone());
+        bank.channels[0].set_signal_kind(guided::Kind::Loudness);
+        bank.channels[3].set_signal_kind(guided::Kind::Bass);
+        bank.channels[3].audio_input = audio::Connection::Input(bass);
+        bank.sync_audio_channels();
+        let serialized = serde_json::to_string(&bank).unwrap();
+        let mut bank: Bank = serde_json::from_str(&serialized).unwrap();
+        assert!(bank.valid());
+        let duplicate = bank.duplicate(treble).unwrap();
+        bank.sync_audio_channels();
+        assert_eq!(
+            bank.audio_inputs
+                .iter()
+                .find(|bus| bus.id == duplicate)
+                .unwrap()
+                .hardware,
+            Some(stereo.clone())
+        );
+        let mut low_frame = crate::analysis::test_audio_frame(&[(80., 0.5)]);
+        low_frame.capture_epoch = 100;
+        let mut high_frame = crate::analysis::test_audio_frame(&[(4400., 0.15)]);
+        high_frame.capture_epoch = 200;
+        let main = crate::analysis::test_audio_frame(&[(440., 0.3)]);
+        let mut hardware = BTreeMap::from([
+            (left.clone(), Arc::new(low_frame.clone())),
+            (stereo.clone(), Arc::new(high_frame.clone())),
+        ]);
+        let midi = crate::midi::Snapshot::default();
+        let mut processor = Processor::default();
+        let initial = processor.step_with_sources(&bank, &main, 0.02, true, &midi, &hardware);
+        assert_eq!(initial.audio[&bass].frame.mix_rms, low_frame.mix_rms);
+        assert_eq!(initial.audio[&treble].frame.mix_rms, high_frame.mix_rms);
+        assert_eq!(initial.audio[&system].frame.mix_rms, main.mix_rms);
+        assert_eq!(initial.audio[&duplicate].frame.mix_rms, high_frame.mix_rms);
+        assert_eq!(initial.audio[&downstream].frame.mix_rms, low_frame.mix_rms);
+        assert_eq!(initial.values[&bass].status, Status::Live);
+        assert!(initial.values[&bass].value > 0.0);
+        assert_eq!(initial.values[&downstream].status, Status::Live);
+        let system_off = processor.step_with_sources(&bank, &main, 0.04, false, &midi, &hardware);
+        assert_eq!(system_off.values[&bass].status, Status::Live);
+        assert_eq!(system_off.audio[&bass].frame.mix_rms, low_frame.mix_rms);
+        assert_eq!(system_off.audio[&system].frame.mix_rms, 0.0);
+        hardware.remove(&left);
+        let unplugged = processor.step_with_sources(&bank, &main, 0.06, true, &midi, &hardware);
+        assert_eq!(unplugged.values[&bass].status, Status::Stale);
+        assert_eq!(unplugged.audio[&bass].frame.mix_rms, 0.0);
+        assert_eq!(unplugged.audio[&downstream].frame.mix_rms, 0.0);
+        assert_eq!(unplugged.audio[&treble].frame.mix_rms, high_frame.mix_rms);
+        low_frame.capture_epoch += 1;
+        hardware.insert(left, Arc::new(low_frame.clone()));
+        let restored = processor.step_with_sources(&bank, &main, 0.08, true, &midi, &hardware);
+        assert_eq!(restored.values[&bass].status, Status::Live);
+        assert_eq!(restored.audio[&bass].frame.mix_rms, low_frame.mix_rms);
+        assert_eq!(restored.audio[&downstream].frame.mix_rms, low_frame.mix_rms);
+    }
+
     fn bank(method: Method) -> Bank {
         Bank {
             audio_inputs: Vec::new(),

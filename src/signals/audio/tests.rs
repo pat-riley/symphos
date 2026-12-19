@@ -293,3 +293,85 @@ fn connection_menu_keeps_default_capture_separate_and_available_without_scene_si
         assert_eq!(buses.len(), usize::from(custom));
     }
 }
+
+#[test]
+fn hardware_picker_exposes_system_mono_and_stereo_input_choices() {
+    let ctx = egui::Context::default();
+    set_hardware_devices(
+        &ctx,
+        vec![crate::audio::HardwareDevice {
+            uid: "test-uid".into(),
+            name: "Test interface".into(),
+            channels: 4,
+        }],
+    );
+    let mut input = None;
+    let mut connection = Connection::Input(42);
+    let mut render = |events| {
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(800., 600.),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                ui.set_width(240.);
+                hardware_picker(ui, &mut input, Some(&mut connection));
+            },
+        );
+        out.textures_delta.clear();
+        out
+    };
+    let text = |out: &egui::FullOutput, label: &str| {
+        out.shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(t) if t.galley.job.text == label => {
+                    Some(t.pos + t.galley.size() * 0.5)
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("missing {label}"))
+    };
+    let click = |render: &mut dyn FnMut(Vec<egui::Event>) -> egui::FullOutput, pos| {
+        render(vec![egui::Event::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            render(vec![egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            }]);
+        }
+    };
+    let out = render(vec![]);
+    click(&mut render, text(&out, "Upstream signal"));
+    let out = render(vec![]);
+    text(&out, "System audio");
+    let device = text(&out, "Test interface");
+    click(&mut render, device);
+    let out = render(vec![]);
+    for label in ["Input 1 · Mono", "Inputs 1 / 2 · Stereo", "Input 4 · Mono"] {
+        text(&out, label);
+    }
+    click(&mut render, text(&out, "Inputs 3 / 4 · Stereo"));
+    drop(render);
+    assert_eq!(connection, Connection::Main);
+    assert_eq!(
+        input,
+        Some(crate::audio::HardwareInput {
+            device: "test-uid".into(),
+            left: 2,
+            right: 3
+        })
+    );
+    assert_eq!(hardware_label(&ctx, &input), "Test interface · 3 / 4");
+    set_hardware_devices(&ctx, vec![]);
+    assert_eq!(
+        hardware_label(&ctx, &input),
+        "Disconnected interface · 3 / 4"
+    );
+}

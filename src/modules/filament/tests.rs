@@ -68,6 +68,8 @@ fn settings_round_trip_and_old_panes_gain_the_new_component_without_losing_data(
             && s.get("Undertow").is_none()
             && s.get("Tunnel").is_none()
             && s.get("Hologram").is_none()
+            && s.get("Image").is_none()
+            && s.get("Video").is_none()
     });
     saved["sections"].as_array_mut().unwrap().truncate(18);
     saved["macros"]["banks"]

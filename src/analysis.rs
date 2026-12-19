@@ -207,11 +207,52 @@ impl AnalysisRuntime {
         dropped_samples: Arc<std::sync::atomic::AtomicU64>,
         settings: Arc<Mutex<AnalysisSettings>>,
     ) -> Self {
+        Self::start_capture(
+            consumer,
+            sample_rate,
+            channels,
+            dropped_samples,
+            settings,
+            true,
+            0,
+        )
+    }
+
+    /// Interface feeds have independent FFT/history but only the main capture
+    /// contributes to the movie audio track.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn start_interface(
+        consumer: Consumer<StereoSample>,
+        rate: u32,
+        dropped_samples: Arc<AtomicU64>,
+        settings: Arc<Mutex<AnalysisSettings>>,
+    ) -> Self {
+        static NEXT_INTERFACE: AtomicU64 = AtomicU64::new(1);
+        Self::start_capture(
+            consumer,
+            Arc::new(std::sync::atomic::AtomicU32::new(rate)),
+            Arc::new(std::sync::atomic::AtomicU32::new(2)),
+            dropped_samples,
+            settings,
+            false,
+            NEXT_INTERFACE.fetch_add(1, Ordering::Relaxed) << 32,
+        )
+    }
+
+    fn start_capture(
+        consumer: Consumer<StereoSample>,
+        sample_rate: Arc<std::sync::atomic::AtomicU32>,
+        channels: Arc<std::sync::atomic::AtomicU32>,
+        dropped_samples: Arc<std::sync::atomic::AtomicU64>,
+        settings: Arc<Mutex<AnalysisSettings>>,
+        record_audio: bool,
+        initial_epoch: u64,
+    ) -> Self {
         let snapshot = Arc::new(ArcSwap::from_pointee(AnalysisFrame::default()));
         let stop = Arc::new(AtomicBool::new(false));
         let capture_history =
             Arc::new(Mutex::new(crate::capture_history::CaptureHistory::default()));
-        let capture_epoch = Arc::new(AtomicU64::new(0));
+        let capture_epoch = Arc::new(AtomicU64::new(initial_epoch));
         let worker = {
             let snapshot = snapshot.clone();
             let settings = settings.clone();
@@ -231,6 +272,7 @@ impl AnalysisRuntime {
                         stop,
                         capture_history,
                         capture_epoch,
+                        record_audio,
                     );
                 })
                 .expect("failed to start analysis thread")
@@ -329,6 +371,8 @@ impl Analyzer {
         let mut squares = [0.0_f64; 2];
         let mut mix_peak = 0.0_f32;
         let mut mix_squares = 0.0_f64;
+        let short_count = ((sample_rate as usize * 20 / 1000).max(1)).min(self.size);
+        let mut short_stereo_squares = 0.0_f64;
         let mut zero_crossings = 0_u32;
         let mut previous = 0.0_f32;
         // Named inputs must retain a complete FFT window even at low sample rates.
@@ -355,6 +399,9 @@ impl Analyzer {
             peak[1] = peak[1].max(sample[1].abs());
             squares[0] += f64::from(sample[0] * sample[0]);
             squares[1] += f64::from(sample[1] * sample[1]);
+            if i >= self.size - short_count {
+                short_stereo_squares += f64::from(sample[0] * sample[0] + sample[1] * sample[1]);
+            }
             let mix = (sample[0] + sample[1]) * 0.5;
             mix_peak = mix_peak.max(mix.abs());
             mix_squares += f64::from(mix) * f64::from(mix);
@@ -465,9 +512,10 @@ impl Analyzer {
         let mono_rms = ((rms[0] * rms[0] + rms[1] * rms[1]) * 0.5).sqrt();
 
         let mix_rms = (mix_squares / self.size as f64).sqrt() as f32;
-        let features = Some(Arc::new(crate::modulation::AudioFeatures::new(
-            &bins, mix_rms, rms,
-        )));
+        let short_rms = (short_stereo_squares / (2 * short_count) as f64).sqrt() as f32;
+        let features = Some(Arc::new(
+            crate::modulation::AudioFeatures::new(&bins, mix_rms, rms).with_short_rms(short_rms),
+        ));
         AnalysisFrame {
             analysis_settings: Arc::new(settings.clone()),
             signals: None,
@@ -511,6 +559,7 @@ fn run_analysis(
     stop: Arc<AtomicBool>,
     capture_history: Arc<Mutex<crate::capture_history::CaptureHistory>>,
     requested_epoch: Arc<AtomicU64>,
+    record_audio: bool,
 ) {
     let mut capture_rate = sample_rate.load(Ordering::Relaxed).max(1);
     let mut ring = vec![[0.0; 2]; capture_capacity(capture_rate)];
@@ -543,7 +592,9 @@ fn run_analysis(
             analyzer = Analyzer::new(analyzer.size, analyzer.last_window);
         }
         let mut received = 0_usize;
-        let recording = crate::recording::audio::current();
+        let recording = record_audio
+            .then(crate::recording::audio::current)
+            .flatten();
         let mut recorded = Vec::new();
         while let Ok(sample) = consumer.pop() {
             if recording.is_some() {
@@ -898,6 +949,31 @@ mod tests {
             }
         }
         assert!(make_log_bands(&[], 20.0, 20000.0, 0).is_empty());
+    }
+
+    #[test]
+    fn short_stereo_rms_preserves_percussion_and_side_energy_without_changing_the_meter() {
+        let mut pcm = vec![[0.0; 2]; 8192];
+        let tail = 480; // ten milliseconds at 48 kHz
+        for (i, sample) in pcm[8192 - tail..].iter_mut().enumerate() {
+            let signal = (i as f32 / 11.).sin() * 0.4;
+            *sample = [signal, -signal];
+        }
+        let settings = AnalysisSettings {
+            fft_size: 8192,
+            ..Default::default()
+        };
+        let frame =
+            Analyzer::new(8192, settings.window).analyze(&pcm, 0, 48000, 2, &settings, 1, 0);
+        let features = frame.features.as_ref().unwrap();
+        assert_eq!(
+            frame.mix_rms, 0.0,
+            "the calibrated mono mix cancels side-only audio"
+        );
+        assert!(features.stereo_rms > 0.05);
+        assert!(features.short_rms > features.stereo_rms * 2.0);
+        let scaled = features.scaled(2.0);
+        assert!((scaled.short_rms - features.short_rms * 2.0).abs() < 1e-6);
     }
 
     #[test]

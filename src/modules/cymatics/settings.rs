@@ -90,10 +90,11 @@ impl CymaticsSettings {
                 count: 2,
                 alpha: [255; 8],
                 cyclic: false,
+                positions: None,
             })
         })
     }
-    pub fn gpu_palette(&self, theme: &AppTheme) -> ([[f32; 4]; 8], [f32; 4]) {
+    pub fn gpu_palette(&self, theme: &AppTheme) -> ([[f32; 4]; 8], [f32; 4], [[f32; 4]; 2]) {
         let gradient = self.resolved_palette().gradient(theme);
         (
             gradient.gpu(),
@@ -101,8 +102,9 @@ impl CymaticsSettings {
                 gradient.count.clamp(2, 8) as f32,
                 u8::from(gradient.cyclic) as f32,
                 0.0,
-                0.0,
+                f32::from(gradient.positions.is_some()),
             ],
+            gradient.gpu_positions(),
         )
     }
 }

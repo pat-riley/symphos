@@ -33,7 +33,6 @@ fn insert_menu(ui: &mut egui::Ui, d: &Definition, index: usize) -> Option<StripA
 }
 
 const INSERT_HEIGHT: f32 = 22.0;
-const INSERT_GAP: f32 = 10.0;
 
 fn insert_button(
     ui: &mut egui::Ui,
@@ -193,12 +192,12 @@ pub(super) fn strip(
     rect: Rect,
     slot: usize,
     d: &mut Definition,
-    bus: Option<&mut audio::InputBus>,
+    mut bus: Option<&mut audio::InputBus>,
     snapshot: &Snapshot,
     selected: bool,
-    _selected_insert: Option<(u64, u64)>,
     history: Option<&history::History>,
-    _midi: (&crate::midi::Snapshot, Option<&midi_preview::History>),
+    panes: &mut [crate::modules::ModulePane],
+    pane_ids: &[usize],
 ) -> StripOutput {
     let color = channel_color(d);
     let [r, g, b] = d.color_rgb();
@@ -208,11 +207,6 @@ pub(super) fn strip(
         egui::Color32::from_rgb(12, 18, 26)
     };
     workspace_ui::strip_surface(ui, rect, color, selected);
-    // Keep full-height selection/drag surfaces, but do not stretch graphs indefinitely.
-    let rect = Rect::from_min_size(
-        rect.min,
-        egui::vec2(rect.width(), rect.height().min(outputs::MAX_CONTENT_HEIGHT)),
-    );
     let title = Rect::from_min_max(rect.min, egui::pos2(rect.right() - 24.0, rect.top() + 28.0));
     workspace_ui::strip_title(
         ui,
@@ -221,6 +215,8 @@ pub(super) fn strip(
         ink,
     );
     let response=workspace_ui::drag_cursor(ui.interact(title,ui.id().with("insert-channel-title"),egui::Sense::click_and_drag())).help_text("Select channel · double-click to rename · drag to reorder · right-click for channel actions");
+    #[cfg(test)]
+    ui.data_mut(|data| data.insert_temp(egui::Id::new(("test-audio-source", d.id)), response.rect));
     let mut action = if response.double_clicked() {
         Some(StripAction::Rename(d.id))
     } else {
@@ -244,91 +240,60 @@ pub(super) fn strip(
     {
         action = Some(StripAction::Delete(d.id));
     }
-    let controls_rect = Rect::from_min_max(
-        rect.min + egui::vec2(INSERT_GAP, 38.0),
-        egui::pos2(rect.right() - INSERT_GAP, rect.top() + 82.0),
-    );
-    let mut source = ui.new_child(
+    #[cfg(test)]
+    let bottom = rect.bottom() - outputs::footer_height(rect.height());
+    let audio_source = d.input == Input::System;
+    let audio_only = audio_source && !d.has_control_output();
+    let row = outputs::top_controls(rect);
+    let mut controls = ui.new_child(
         egui::UiBuilder::new()
-            .max_rect(controls_rect)
+            .id_salt("signal-source")
+            .max_rect(row)
             .layout(egui::Layout::top_down(egui::Align::Min)),
     );
-    source.style_mut().override_font_id = Some(egui::FontId::proportional(11.0));
-    source.spacing_mut().item_spacing.y = 6.0;
-    source.spacing_mut().interact_size.y = 24.0;
-    source.horizontal(|ui| {
-        ui.small("Source");
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if icons::toolbar_toggle(
-                ui,
-                Icon::Inspector,
-                false,
-                16.0,
-                "Edit signal response and outputs…",
-            )
-            .clicked()
-            {
-                action = Some(StripAction::Processor(d.id));
-            }
-        });
-    });
-    if source
+    controls.set_clip_rect(row.intersect(ui.clip_rect()));
+    controls.style_mut().override_font_id = Some(egui::FontId::proportional(11.0));
+    controls.spacing_mut().interact_size.y = 22.;
+    controls.spacing_mut().item_spacing.y = 4.;
+    if audio_source {
+        if let Some(bus) = bus.as_deref_mut() {
+            audio::hardware_picker(&mut controls, &mut bus.hardware, Some(&mut d.audio_input));
+        } else {
+            controls.label(audio::default_source_label(controls.ctx()));
+        }
+        if audio_only {
+            super::compact::response_picker(&mut controls, d);
+        } else {
+            super::guided::type_picker(&mut controls, d);
+        }
+        super::compact::destinations(
+            &mut controls,
+            panes,
+            pane_ids,
+            audio::Connection::Input(d.id),
+        );
+    } else if controls
         .add_sized(
-            [source.available_width(), 24.0],
-            egui::Button::new(match d.input {
-                Input::System => audio::default_source_label(source.ctx()),
-                Input::Lfo => "LFO".into(),
-                _ => "MIDI".into(),
-            }),
-        )
-        .clicked()
-    {
-        action = Some(StripAction::Select(d.id));
-    }
-    let bottom = rect.bottom() - outputs::FOOTER_HEIGHT;
-    let list_rect = Rect::from_min_size(
-        egui::pos2(
-            rect.left() + INSERT_GAP,
-            source.min_rect().bottom() + INSERT_GAP,
-        ),
-        egui::vec2(rect.width() - 2.0 * INSERT_GAP, 24.0),
-    );
-    let mut list = ui.new_child(
-        egui::UiBuilder::new()
-            .id_salt("guided-signal")
-            .max_rect(list_rect)
-            .layout(egui::Layout::top_down(egui::Align::Min)),
-    );
-    list.set_clip_rect(list_rect.intersect(ui.clip_rect()));
-    list.spacing_mut().item_spacing.y = 6.0;
-    list.spacing_mut().interact_size.y = 24.0;
-    list.style_mut().override_font_id = Some(egui::FontId::proportional(11.0));
-    if d.input == Input::System {
-        super::guided::type_picker(&mut list, d);
-    }
-    if d.input != Input::System
-        && insert_button(
-            &mut list,
-            if d.input == Input::Lfo {
+            [row.width(), 22.],
+            egui::Button::new(if d.input == Input::Lfo {
                 "Edit LFO…"
             } else {
                 "Edit MIDI…"
-            },
-            false,
-            egui::Sense::click(),
+            }),
         )
         .clicked()
     {
         action = Some(StripAction::Processor(d.id));
     }
-    let graph = Rect::from_min_max(
-        egui::pos2(rect.left() + INSERT_GAP, list_rect.bottom() + INSERT_GAP),
-        egui::pos2(rect.right() - INSERT_GAP, bottom - 12.0),
-    );
-    let audio_only = d.input == Input::System && !d.has_control_output();
+    let graph = outputs::graph(rect, controls.min_rect().bottom());
     let frame = snapshot.audio.get(&d.id).map(|f| f.frame.as_ref());
-    let (audio_rect, modulation_rect) =
-        outputs::layout(graph, d.input == Input::System, d.has_control_output());
+    let (audio_rect, modulation_rect) = if audio_only {
+        (graph, Rect::NOTHING)
+    } else if audio_source {
+        outputs::layout(graph, true, true)
+    } else {
+        (Rect::NOTHING, graph)
+    };
     #[cfg(test)]
     ui.data_mut(|data| {
         data.insert_temp(egui::Id::new(("signal-audio-output", d.id)), audio_rect);
@@ -341,15 +306,19 @@ pub(super) fn strip(
             Rect::from_min_max(egui::pos2(rect.left(), bottom), rect.max),
         );
     });
-    outputs::audio(ui, audio_rect, frame, color, d.input == Input::System);
-    outputs::modulation(
-        ui,
-        modulation_rect,
-        d,
-        &snapshot.values.get(&d.id).cloned().unwrap_or_default(),
-        history,
-        color,
-    );
+    if audio_source {
+        outputs::audio(ui, audio_rect, frame, color, true);
+    }
+    if !audio_only {
+        outputs::modulation(
+            ui,
+            modulation_rect,
+            d,
+            &snapshot.values.get(&d.id).cloned().unwrap_or_default(),
+            history,
+            color,
+        );
+    }
     if audio_only && let Some(bus) = bus {
         bus.enabled = d.enabled;
         bus.solo = d.solo;
@@ -493,8 +462,30 @@ impl Panel {
                 });
                 if d.input == Input::System {
                     property_row(ui, "Capture", |ui| {
-                        ui.label(audio::default_source_label(ui.ctx())).help_text("The main capture is configured in Settings. Inserts process a private branch without changing speaker output.");
+                        if let Some(bus) =
+                            self.bank.audio_inputs.iter_mut().find(|bus| bus.id == id)
+                        {
+                            audio::hardware_picker(ui, &mut bus.hardware, Some(&mut d.audio_input));
+                        }
                     });
+                    super::compact::response_picker(ui, &mut d);
+                    if self
+                        .bank
+                        .audio_inputs
+                        .iter()
+                        .any(|bus| bus.id == id && bus.hardware.is_none())
+                    {
+                        property_row(ui, "Upstream", |ui| {
+                            let buses: Vec<_> = self
+                                .bank
+                                .audio_inputs
+                                .iter()
+                                .filter(|bus| bus.id != id)
+                                .cloned()
+                                .collect();
+                            audio::connection_picker(ui, &mut d.audio_input, &buses);
+                        });
+                    }
                 }
                 if d.input == Input::Lfo {
                     lfo_editor(ui, &mut d.lfo);
@@ -712,7 +703,15 @@ pub(super) fn effect_controls(ui: &mut egui::Ui, effect: &mut Effect, monitor: O
                 });
         }),
         Effect::Detect(d) => {
-            if matches!(d.detector, Detector::Band | Detector::Bass | Detector::Hits) {
+            if matches!(
+                d.detector,
+                Detector::Band
+                    | Detector::Bass
+                    | Detector::SubBass
+                    | Detector::Mid
+                    | Detector::High
+                    | Detector::Hits
+            ) {
                 number(
                     ui,
                     "Low frequency",
@@ -772,10 +771,16 @@ pub(super) fn effect_controls(ui: &mut egui::Ui, effect: &mut Effect, monitor: O
                     "",
                 );
             }
-            property_row(ui, "Auto level", |ui| {
-                ui.checkbox(&mut d.adaptive, "").help_text("Adapts to recent signal strength so quiet and loud material remain useful. Disable for fixed sensitivity.");
+            property_row(ui, "Auto sensitivity", |ui| {
+                if ui
+                    .checkbox(&mut d.adaptive, "")
+                    .help_text("Adapt to recent signal strength. Disable for fixed sensitivity.")
+                    .changed()
+                {
+                    d.response.adaptive_response = true;
+                }
             });
-            if d.detector == Detector::Hits {
+            if matches!(d.detector, Detector::Hits | Detector::Attacks) {
                 number(
                     ui,
                     "Hit threshold",
@@ -797,6 +802,7 @@ pub(super) fn effect_controls(ui: &mut egui::Ui, effect: &mut Effect, monitor: O
             manual,
             bpm,
             output,
+            adaptive,
         } => {
             property_row(ui, "Timing", |ui| {
                 crate::dropdown::ComboBox::from_id_salt("beat-timing")
@@ -813,6 +819,9 @@ pub(super) fn effect_controls(ui: &mut egui::Ui, effect: &mut Effect, monitor: O
             if *manual {
                 number(ui, "Tempo", bpm, 40.0..=240.0, " BPM");
             } else {
+                property_row(ui, "Auto sensitivity", |ui| {
+                    ui.checkbox(adaptive, "").help_text("Detect relative bass transients across quiet and loud sources. Uses a noise floor to reject silence.");
+                });
                 number(ui, "Sensitivity", sensitivity, 0.5..=4.0, " ×");
             }
             property_row(ui, "Output", |ui| {
@@ -1122,19 +1131,31 @@ mod tests {
                 .data(|data| data.get_temp::<Rect>(egui::Id::new(("signal-output-footer", id))))
                 .unwrap();
             assert!(
-                audio_rect.height() >= 60.0 && modulation_rect.height() >= 60.0,
+                audio_rect.height() >= 22.0 && modulation_rect.height() >= 22.0,
                 "at {height}: audio={audio_rect:?}, modulation={modulation_rect:?}"
             );
-            assert!(audio_rect.bottom() + 8.0 <= modulation_rect.top());
-            assert!(modulation_rect.bottom() + 12.0 <= footer.top());
+            assert!(audio_rect.bottom() + 5.0 <= modulation_rect.top());
+            assert!(modulation_rect.bottom() + 6.0 <= footer.top());
+            assert!(footer.height() >= 68.0, "footer has its own controls");
             assert!(
-                footer.height() >= 150.0,
-                "labels and knobs need their own space"
+                modulation_rect.bottom() - footer.top() > -11.0,
+                "footer should be anchored to the dock's bottom"
             );
-            assert!(
-                audio_rect.height() <= 260.0 && modulation_rect.height() <= 260.0,
-                "tall docks must not stretch previews without limit"
-            );
+            let master_footer = ctx
+                .data(|d| d.get_temp::<Rect>(egui::Id::new(("signal-output-footer", MASTER_ID))))
+                .unwrap();
+            if height >= 320.0 {
+                assert!(
+                    (master_footer.top() - footer.top()).abs() <= 14.0,
+                    "system audio and signal footers align; {master_footer:?} {footer:?}"
+                );
+            }
+            if height >= 800.0 {
+                assert!(
+                    audio_rect.height() > 250.0,
+                    "tall docks use the space they are given: {audio_rect:?}"
+                );
+            }
             // A short dock scrolls the intact strip instead of crushing graphs into the footer.
             let mut out = ctx.run_ui(
                 egui::RawInput {
@@ -1143,7 +1164,7 @@ mod tests {
                         egui::vec2(900.0, height + 20.0),
                     )),
                     events: vec![
-                        egui::Event::PointerMoved(egui::pos2(90.0, 100.0)),
+                        egui::Event::PointerMoved(egui::pos2(270.0, 100.0)),
                         egui::Event::MouseWheel {
                             unit: egui::MouseWheelUnit::Point,
                             delta: egui::vec2(0.0, -600.0),

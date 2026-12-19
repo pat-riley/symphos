@@ -193,10 +193,24 @@ pub struct Library {
     dialog: Option<Dialog>,
     focus_dialog: bool,
     last_suggested_name: Option<String>,
-    textures: HashMap<Selection, egui::TextureHandle>,
+    textures: HashMap<Selection, PreviewTexture>,
+}
+struct PreviewTexture {
+    rgb: std::sync::Arc<[u8]>,
+    width: usize,
+    height: usize,
+    handle: egui::TextureHandle,
+}
+impl PreviewTexture {
+    fn matches(&self, preview: &Preview) -> bool {
+        self.width == preview.width
+            && self.height == preview.height
+            && std::sync::Arc::ptr_eq(&self.rgb, &preview.rgb)
+    }
 }
 impl Library {
     pub fn select_saved(&mut self, id: u64) {
+        self.factory_tab = false;
         self.preset_tab = true;
         self.query.clear();
         self.selection = Some(Selection::Preset(id));
@@ -224,6 +238,19 @@ impl Library {
     pub fn busy(&self) -> bool {
         self.open || self.dialog.is_some() || self.capture.is_some()
     }
+    fn prune_textures(&mut self, book: &Book) {
+        self.textures.retain(|key, _| match key {
+            Selection::Scene(id) => book
+                .scenes
+                .iter()
+                .any(|s| s.id == *id && s.preview.is_some()),
+            Selection::Preset(id) => self
+                .presets
+                .entries
+                .iter()
+                .any(|s| s.id == *id && s.preview.is_some()),
+        });
+    }
     pub fn invalidate(&mut self, item: Selection) {
         self.textures.remove(&item);
     }
@@ -238,6 +265,7 @@ impl Library {
                     .find(|p| p.id == link.id && p.name == s.name)
             })
         });
+        self.factory_tab = false;
         self.preset_tab = preset.is_some();
         self.selection = Some(preset.map_or(Selection::Scene(book.active_scene), |p| {
             Selection::Preset(p.id)
@@ -577,6 +605,54 @@ mod tests {
                 .all(|c| *c == [0, 0, 255])
         );
         assert!(Preview::capture(&image, Rect::NOTHING, 1.0).is_none());
+    }
+    #[test]
+    fn scene_preview_cache_refreshes_changed_previews_and_releases_removed_ones() {
+        let mut book = Book::new(state());
+        let scene = book.active_scene;
+        let key = Selection::Scene(scene);
+        let preview = |color| {
+            Preview::capture(
+                &egui::ColorImage::filled([10, 10], color),
+                Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(10.0, 10.0)),
+                1.0,
+            )
+            .unwrap()
+        };
+        let original = preview(Color32::RED);
+        book.current_mut().unwrap().preview = Some(original.clone());
+        let ctx = egui::Context::default();
+        let mut library = Library::default();
+        let render = |library: &mut Library, book: &Book| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(400.0, 300.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    library.launch_grid(ui, book, 2);
+                },
+            );
+            output.textures_delta.clear();
+        };
+        render(&mut library, &book);
+        assert!(library.textures[&key].matches(&original));
+        let first = library.textures[&key].handle.id();
+        render(&mut library, &book);
+        assert_eq!(library.textures[&key].handle.id(), first);
+
+        let replacement = preview(Color32::GREEN);
+        book.current_mut().unwrap().preview = Some(replacement.clone());
+        render(&mut library, &book);
+        assert!(library.textures[&key].matches(&replacement));
+        assert_ne!(library.textures[&key].handle.id(), first);
+
+        book.current_mut().unwrap().preview = None;
+        render(&mut library, &book);
+        assert!(!library.textures.contains_key(&key));
     }
     #[test]
     fn card_click_selects_without_loading_and_drag_emits_insertion() {

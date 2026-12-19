@@ -219,6 +219,16 @@ pub struct Flux {
     balance: f32,
 }
 impl Flux {
+    pub(super) fn studio_look(&mut self) {
+        self.settings.color_mode = ColorMode::Frequency;
+        self.settings.zoom = 1.13;
+        self.settings.size = 1.0;
+        self.settings.trails = 0.48;
+        self.settings.glow = 0.85;
+        self.settings.color_drift = 0.06;
+        self.settings.depth_fade = 0.3;
+    }
+
     pub(crate) fn settings_snapshot(&self) -> FluxSettings {
         self.settings.clone()
     }

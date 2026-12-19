@@ -7,11 +7,11 @@
   with F/Esc, and shared editor/recording preview. View → Output Window (Cmd+Shift+O).
 - [A/B performance looks](output-performance.md#ab-performance-looks) capture
   mapped macro values and layer transforms and morph between them while audio modulation continues.
-- [Imagined worlds](imagined-worlds.md): Cathedral, Asterion and Undertow,
-  with nine distinct sculptural forms, measured audio response and bounded GPU quality.
+- [Imagined worlds](imagined-worlds.md): Asterion and Undertow,
+  with six distinct sculptural forms, measured audio response and bounded GPU quality.
 - Refined Cymatics with melting nodal patterns, smoother grain motion, five starting
   looks and optional particle overlays on wave/interference surfaces.
-- [Nine original scene-pack looks](output-performance.md#original-scene-packs)
+- [Eleven scene-pack looks](output-performance.md#original-scene-packs)
   in Library → Scene packs, with coordinated palettes and prepared performance controls.
 
 
@@ -37,12 +37,13 @@
   support grouped edits, absolute controller mappings, and a floating signal editor.
 - [Export](live-recording.md) records the clean output with stereo audio as MP4
   on macOS at a 30, 60 or 120 FPS target. Use [Layers](output-performance.md#layers)
-  to mix up to four panes and keep one take running through scene changes.
+  to mix scene visualizers and keep one take running through scene changes.
 - **Fine-tune response** in the artistic sketch inspector shows two seconds of
-  input and visual drive. Balanced and Punch offer sensitivity. In Punch, gold
-  marks show hits. Increase hit attack to soften sharp onsets or increase release
-  for a longer tail. Direct bypasses adjustment. The measurement visualizers keep
-  calibrated levels. Spectrum Tunnel shows wave energy from the far end toward
+  input and visual drive. Auto sensitivity follows recording level; choose Punch,
+  Balanced, Bass driven, Groove or Ambient to shape movement. Gold marks on
+  transient previews show hits. Increase attack to soften sharp onsets or increase
+  release for a longer tail. Direct follows the input level. The measurement
+  visualizers keep calibrated levels. Spectrum Tunnel shows wave energy from the far end toward
   the camera when Axial ripples is on.
 - [Performance diagnostics](performance-2026-10-21.md) under Help show frame
   timing and component CPU preparation without adding persistent workspace UI.
@@ -56,7 +57,7 @@
   F11 toggles fullscreen; Escape exits panel fullscreen or dismisses a modal/menu.
   Typing, key-repeat events, and open menus/modals do not trigger application actions.
 - [Compact component inspector and color library](component-colors.md) with
-  icon tabs, aligned parameter rows, twelve gradient previews, editable color
+  icon tabs, aligned parameter rows, browsable gradient rows, draggable color
   stops, and saved palettes/swatches shared across components.
 - Numeric module controls: drag the filled field to adjust, Shift-drag for fine
   adjustment, double-click beside its number to reset, or click the number to type
@@ -437,11 +438,19 @@ notarization. See [Mac setup and validation](macos-development.md).
 ### Getting motion from music
 
 Select an input in **Settings → Audio**. New artistic sketches listen immediately.
-Under **Driven by**, the inspector offers three response levels.
+Under **Driven by**, the inspector offers six response modes.
 
-- **Punch** follows the music’s recent level and gives sudden attacks an extra lift.
-- **Balanced** evens out differences in source level with gentler movement.
-- **Direct** follows the original input level. Older saved panes open in this mode.
+- **Punch** follows musical changes and emphasizes sudden attacks.
+- **Balanced** gives gentler motion across different source levels.
+- **Bass driven** follows deep bass and low-frequency impacts.
+- **Groove** follows rhythmic bass accents and changing spectral activity.
+- **Ambient** creates slower swells from musical energy.
+- **Direct** follows the original input level.
+
+New visualizers use automatic sensitivity, which level-matches quiet and loud
+sources without altering the capture. Disable Auto sensitivity for manual gain.
+Legacy panes retain their saved response and calibration; selecting a different
+response activates the updated behavior.
 
 Response changes only the selected sketch. The five analysis instruments keep
 their measurement scales. Signals, macro sources and recorded audio keep their
@@ -454,14 +463,15 @@ look and response for an existing sketch, replacing its current adjustments.
 
 ### Signals and portable projects
 
-Open **Signals** to choose the input for each visualizer in the current scene.
-The strip shows the incoming spectrum and peak level. Click its header to inspect
-the pane. **Edit source** opens the input shared by all panes using that route.
-Use **Modulation** to prepare reusable intensity, band-energy, hit, spectral-change
-and stereo controls. To keep the final image visible alongside the sources,
-click **Mixer → Master pane** or drag the Mixer preview to a canvas edge.
-Use **Signals** or **Macros** in the bottom toolbar to switch docks; only one is
-shown at a time. Signals, Modulation, Macros, Mixer, and Export share the same dock height.
+Open **Signals** to route audio and create modulation channels. The permanent
+system-audio strip shows the main spectrum and levels. Right-click inside the dock
+to create audio sources, audio responses, LFOs or MIDI inputs. Select an audio
+source's capture to use system audio or a connected macOS audio interface's
+individual mono input or stereo pair. Use its routing menu to feed visualizers,
+and choose a response to filter the audio or create a macro modulation signal.
+Click a colored channel header to open its inspector. To keep the final image
+visible alongside sources, drag the Master strip from Mixer to a canvas edge
+or drop it onto an existing pane. Signals, Macros, Mixer, and Export share one dock height.
 Drag its top edge to resize it. Pull below its minimum height to close it.
 Reopening any tab restores the last height you set. Clicking a channel
 shows its right inspector; clicking a visual pane returns to component settings.
@@ -482,7 +492,7 @@ until you choose them. Drag cards (with search cleared), or use Move earlier / l
 to change order. The toolbar Save icon opens a naming dialog for a reusable scene
 preset. Loading one adds a scene to the project and keeps existing scenes intact.
 Scene presets include all channels, mappings, macros, components, and analysis
-settings; device bindings and GUI preferences stay local. Thumbnails capture the
+settings; MIDI port preferences and GUI preferences stay local. Thumbnails capture the
 active workspace when opening Library or saving; **Refresh preview** updates the
 active scene. Older scenes show a placeholder until captured. The Scene presets
 section also links to the existing visual/component preset collection.
@@ -673,9 +683,10 @@ positions, button presses, and trigger pressure. To override an input,
 right-click a numeric inspector parameter and choose **Assign gamepad control**.
 Bindings save with that pane in the project. Closing Settings keeps controls active.
 
-Use **Modulation** to create LFOs, MIDI sources and audio responses such as
-Bass Hits, Loudness and Stereo Balance. You can also create and connect an LFO
-from a macro’s source menu. Click a modulation channel to edit it and expand
+Use **Signals** to create LFOs, MIDI sources and audio responses such as
+Bass Hits, Percussive Attacks, Beat Phase, Loudness and Stereo Balance. You can
+create and connect LFOs, MIDI sources and detector presets from a macro’s source
+menu. Click a modulation channel to edit it and expand
 **Advanced · Insert chain** for individual processors. Assign the audio feed
 for each pane in **Signals**. See [Signals and routing](signal-sources.md).
 
