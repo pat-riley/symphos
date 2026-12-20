@@ -32,7 +32,7 @@ fn dot(mesh: &mut egui::Mesh, rect: Rect, color: egui::Color32) {
         mesh.add_triangle(start, start + 1 + i, start + 1 + (i + 1) % 8);
     }
 }
-fn resolution(plot: Rect, width: f32, appearance: &Appearance) -> (usize, usize) {
+fn resolution(plot: Rect, width: f32, appearance: &Appearance, bands: usize) -> (usize, usize) {
     let budget = if appearance.finish == Finish::Dots {
         8192
     } else {
@@ -42,7 +42,7 @@ fn resolution(plot: Rect, width: f32, appearance: &Appearance) -> (usize, usize)
     loop {
         let columns = (width / pitch).floor().clamp(1.0, 32.0) as usize;
         let rows = (plot.height() / pitch).floor().clamp(1.0, 256.0) as usize;
-        if BANDS * columns * rows <= budget {
+        if bands * columns * rows <= budget {
             return (columns, rows);
         }
         pitch *= 1.1;
@@ -52,7 +52,7 @@ fn resolution(plot: Rect, width: f32, appearance: &Appearance) -> (usize, usize)
 pub(super) fn bars(
     painter: &egui::Painter,
     plot: Rect,
-    levels: &[f32; BANDS],
+    levels: &[f32],
     settings: &FrequencySettings,
     appearance: &Appearance,
     gap: f32,
@@ -62,15 +62,16 @@ pub(super) fn bars(
     live: bool,
 ) {
     let painter = painter.with_clip_rect(plot.intersect(painter.clip_rect()));
-    let band_width = plot.width() / BANDS as f32;
+    let bands = levels.len();
+    let band_width = plot.width() / bands as f32;
     let width = band_width * (1.0 - gap.clamp(0.0, 95.0) / 100.0);
-    let (columns, rows) = resolution(plot, width, appearance);
+    let (columns, rows) = resolution(plot, width, appearance, bands);
     let mut mesh = egui::Mesh::default();
     let color =
         |level, height, freq| appearance.color(palette, level, height, freq, contrast, theme);
     for (band, &db) in levels.iter().enumerate() {
         let level = if live { settings.intensity(db) } else { 0.0 };
-        let frequency = (band as f32 + 0.5) / BANDS as f32;
+        let frequency = (band as f32 + 0.5) / bands as f32;
         let center = plot.left() + (band as f32 + 0.5) * band_width;
         let left = center - width * 0.5;
         let top = plot.bottom() - level * plot.height();
@@ -155,8 +156,12 @@ mod tests {
                     ..Default::default()
                 };
                 let plot = Rect::from_min_size(Pos2::ZERO, size);
-                let (cols, rows) = resolution(plot, size.x / BANDS as f32, &appearance);
-                assert!(BANDS * cols * rows <= if finish == Finish::Dots { 8192 } else { 32768 });
+                for bands in [12, BANDS, MAX_BANDS] {
+                    let (cols, rows) = resolution(plot, size.x / bands as f32, &appearance, bands);
+                    assert!(
+                        bands * cols * rows <= if finish == Finish::Dots { 8192 } else { 32768 }
+                    );
+                }
             }
         }
     }

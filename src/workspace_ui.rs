@@ -276,6 +276,55 @@ pub fn inspector_controls_style(ui: &mut egui::Ui, theme: &AppTheme) {
     }
 }
 
+/// Preferences share the inspector's typography, with a consistent label and
+/// field column across every page of the wider settings dialog.
+pub(crate) fn preference_row(ui: &mut egui::Ui, label: &str, control: impl FnOnce(&mut egui::Ui)) {
+    let width = ui.available_width();
+    if width < 300.0 {
+        ui.label(label);
+        control(ui);
+        return;
+    }
+    let height = 24.0;
+    ui.horizontal_top(|ui| {
+        let (label_rect, _) =
+            ui.allocate_exact_size(Vec2::new(width * 0.43, height), Sense::hover());
+        ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(label_rect)
+                .layout(Layout::left_to_right(Align::Center)),
+        )
+        .add(egui::Label::new(label).truncate())
+        .help_fallback(|| format!("{label}\n{}", crate::help::control_description(label)));
+        let (field_rect, _) = ui.allocate_exact_size(
+            Vec2::new(
+                (width * 0.57 - ui.spacing().item_spacing.x).max(0.0),
+                height,
+            ),
+            Sense::hover(),
+        );
+        let mut field = ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt(label)
+                .max_rect(field_rect)
+                .layout(Layout::left_to_right(Align::Center)),
+        );
+        field.set_width(field_rect.width());
+        control(&mut field);
+    })
+    .response
+    .help_fallback(|| format!("{label}\n{}", crate::help::control_description(label)));
+}
+
+pub(crate) fn preference_section(ui: &mut egui::Ui, label: &str) {
+    if ui.cursor().min.y > ui.min_rect().top() + 8.0 {
+        ui.add_space(10.0);
+    }
+    ui.add(egui::Label::new(RichText::new(label).strong()).truncate());
+    ui.separator();
+    ui.add_space(3.0);
+}
+
 /// Untabbed properties below the pinned identity header. Context is restored so
 /// flat rows and edge-to-edge rules cannot leak into the mixer or plugin windows.
 pub fn inspector_scroll(

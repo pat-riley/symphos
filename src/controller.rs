@@ -251,9 +251,10 @@ impl Controller {
             (Some(_), Some(pad)) => pad.name().into_owned(),
             _ => "Disconnected".to_owned(),
         };
-        ui.horizontal_wrapped(|ui| {
-            ui.label("Gamepad");
+        crate::workspace_ui::preference_row(ui, "Gamepad", |ui| {
             crate::dropdown::ComboBox::from_id_salt("controller-device")
+                .width(ui.available_width())
+                .truncate()
                 .selected_text(selection)
                 .show_ui(ui, |ui| {
                     ui.selectable_value(&mut self.chosen, None, "Automatic");
@@ -265,31 +266,26 @@ impl Controller {
                         );
                     }
                 });
-            if self.chosen.is_none()
-                && let Some(pad) = self.selected()
-            {
-                ui.label(pad.name());
-            }
         });
-        if self.selected().is_none() {
+        if let Some(pad) = self.selected() {
+            crate::workspace_ui::preference_row(ui, "Connected", |ui| {
+                ui.add(egui::Label::new(pad.name()).truncate());
+            });
+        } else {
             let message = if cfg!(target_os = "macos") {
-                "Connect a gamepad by USB or pair it in System Settings → Bluetooth."
+                "Connect a gamepad by USB or pair it in Bluetooth settings."
             } else {
                 "Gamepad input is available on macOS."
             };
             ui.weak(message);
         }
         let pad = self.selected().copied().unwrap_or(Pad::EMPTY);
-        if ui.available_width() >= 540.0 {
-            ui.horizontal_top(|ui| {
-                diagram::show(ui, &pad);
-                ui.vertical(|ui| bindings_ui(ui, pane)).inner
-            })
-            .inner
-        } else {
+        ui.add_space(6.0);
+        ui.vertical_centered(|ui| {
             diagram::show(ui, &pad);
-            bindings_ui(ui, pane)
-        }
+        });
+        crate::workspace_ui::preference_section(ui, "Visualizer controls");
+        bindings_ui(ui, pane)
     }
 }
 

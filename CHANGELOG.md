@@ -5,6 +5,16 @@ All notable changes to Symphos will be documented here. The project follows
 
 ## [Unreleased]
 
+- Reorganize application Settings with a navigation gear, aligned controls and
+  responsive category pages. Default new workspaces to Live dark, and make
+  full-canvas visualizers and their shared previews fill pane edges in both gap modes.
+- Preserve calibrated frequency-spectrum analysis while adding 12–256 bands,
+  band measurement modes, independent rise/fall timing, optional between-frame
+  smoothing and accessible peak controls. Add a reversible Waveform mono mix.
+- Introduce visual response Motion Feel presets and draggable build/trail timing.
+- Reduce redundant workspace recovery validation and spectral surface mesh work.
+  Opening the macOS development bundle now selects its isolated workspace.
+
 - Open, edit and resave v3 projects containing unknown visualizers. Installing
   a matching declarative contour package from the inspector activates the
   saved pane, macro and MIDI assignments, and A/B looks.

@@ -13,12 +13,27 @@ pub struct Options {
     pub dir: PathBuf,
     pub demo: bool,
 }
+
+#[cfg(target_os = "macos")]
+fn development_bundle() -> bool {
+    unsafe extern "C" {
+        fn symphos_is_development_bundle() -> bool;
+    }
+    // SAFETY: reads the immutable identifier of the current application bundle.
+    unsafe { symphos_is_development_bundle() }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn development_bundle() -> bool {
+    false
+}
+
 pub fn options() -> Option<&'static Options> {
     static OPTIONS: OnceLock<Option<Options>> = OnceLock::new();
     OPTIONS
         .get_or_init(|| {
             let args: Vec<_> = std::env::args().collect();
-            if !args.iter().any(|arg| arg == "--dev") {
+            if !args.iter().any(|arg| arg == "--dev") && !development_bundle() {
                 return None;
             }
             let dir = std::env::var_os("SYMPHOS_DEV_DIR")

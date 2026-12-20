@@ -2383,7 +2383,10 @@ pub(crate) fn settings_panel(ui: &mut egui::Ui, title: &str, body: impl FnOnce(&
         if matches!(
             title,
             "Signal Response" | "Audio mappings" | "Frequency Range" | "Channels"
-        ) {
+        ) && !(kind == ModuleKind::Spectrum
+            && matches!(title, "Signal Response" | "Frequency Range"))
+            && !(kind == ModuleKind::Waveform && title == "Channels")
+        {
             return;
         }
         let split = kind == ModuleKind::Orbital && matches!(title, "Particles" | "Orbs")
@@ -2558,7 +2561,9 @@ pub(crate) fn settings_group_with_default(
                 | "Size pulsing",
             ) => SettingsSection::Geometry,
             (ModuleKind::Orbital, "Orbs", _) => SettingsSection::Appearance,
-            (ModuleKind::Spectrum, "Appearance", "Trace") => SettingsSection::Geometry,
+            (ModuleKind::Spectrum, "Appearance", "Trace" | "Peak behavior") => {
+                SettingsSection::Geometry
+            }
             (ModuleKind::Spectrogram, "Appearance", "Layout & detail") => SettingsSection::Geometry,
             (
                 ModuleKind::ParticleWaves | ModuleKind::SpectralBloom | ModuleKind::Flux,
@@ -2983,7 +2988,7 @@ mod tests {
     }
 
     #[test]
-    fn spectrum_keeps_measurement_guides_in_visual_inspector_and_processing_in_signals() {
+    fn spectrum_exposes_measurement_controls_in_geometry_and_appearance() {
         let mut pane = ModulePane::new(ModuleKind::Spectrum);
         pane.select_section(SettingsSection::Appearance);
         let ctx = egui::Context::default();
@@ -3013,7 +3018,7 @@ mod tests {
         };
         draw(&mut pane, false);
         let visual = draw(&mut pane, false);
-        for label in ["Peak markers", "Note labels", "Reference"] {
+        for label in ["Peak marker style", "Note labels", "Reference"] {
             assert!(visual.iter().any(|text| text == label), "missing {label}");
         }
         assert!(
@@ -3021,6 +3026,21 @@ mod tests {
                 .iter()
                 .any(|text| text == "Gain dB" || text == "Time smooth")
         );
+        pane.select_inspector_section(SettingsSection::Geometry);
+        draw(&mut pane, false);
+        let geometry = draw(&mut pane, false);
+        for label in [
+            "Frequency bands",
+            "Band measurement",
+            "Time smooth",
+            "Decay dB/s",
+            "Freq. smooth",
+            "Gain dB",
+            "Peak behavior",
+            "Smooth between frames",
+        ] {
+            assert!(geometry.iter().any(|text| text == label), "missing {label}");
+        }
         let signal = draw(&mut pane, true);
         assert!(signal.iter().any(|text| text == "Gain dB"));
         assert!(signal.iter().any(|text| text == "Time smooth"));

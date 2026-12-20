@@ -41,8 +41,9 @@
 - **Fine-tune response** in the artistic sketch inspector shows two seconds of
   input and visual drive. Auto sensitivity follows recording level; choose Punch,
   Balanced, Bass driven, Groove or Ambient to shape movement. Gold marks on
-  transient previews show hits. Increase attack to soften sharp onsets or increase
-  release for a longer tail. Direct follows the input level. The measurement
+  transient previews show hits. Choose a Motion feel or drag the Build and Trail
+  handles in Fine-tune response. Exact timing is available below the graph.
+  Direct follows the input level. The measurement
   visualizers keep calibrated levels. Spectrum Tunnel shows wave energy from the far end toward
   the camera when Axial ripples is on.
 - [Performance diagnostics](performance-2026-10-21.md) under Help show frame
@@ -292,12 +293,18 @@ settings** restores only the selected module in that pane, preserving retained
 history and leaving global settings and other panes alone.
 
 - **Frequency spectrum:** Bars, Line, and Filled area styles with contextual bar
-  gap, thickness, and opacity controls. Signal Response includes peak hold with
-  a timed hold, independent dB/s falloff, indefinite hold, and peak reset. Appearance
-  adds palettes, heatmap contrast, and independent grid/axis-label switches.
+  gap, thickness, and opacity controls. Geometry includes 12–256 measured frequency
+  bands (96 by default), peak-bin, mean-power or mean-magnitude measurements, log/linear
+  frequency ranges, display gain and dB limits, frequency smoothing, classic dB/s
+  decay, independent rise/fall times, instant response, and optional between-frame
+  smoothing. Peak behavior includes timed or indefinite hold and independent marker
+  falloff. The default peak-bin response retains the original FFT and level ballistics.
+  Appearance adds palettes, heatmap contrast, and independent grid/axis-label switches.
   Capture a live spectrum as a comparison overlay; frozen panes allow a frequency,
   note, and dBFS measurement to be pinned.
 - **Waveform:** One or two independently selected Left, Right, Mid, or Side lanes.
+  Geometry → Layout has a Mono mix toggle that displays (L+R)/2 as one full-height
+  trace and restores the previous lane configuration when disabled.
   Adjustable 10–500 ms travel spans are independent of FFT size, with full-rate
   capture and peak-preserving display reduction. Optional rising/falling threshold
   trigger aligns repeating signals from the first lane, falling back to the latest
@@ -428,7 +435,7 @@ open target/macos/Symphos.app
 ```
 
 Allow system audio recording when macOS requests it. If capture needs to be
-restarted, use **Settings → Audio → Retry audio capture**. Microphone/interface input
+restarted, use **Settings → Audio → Retry capture**. Microphone/interface input
 selection and DAW plugins are not part of this first Mac milestone. The build
 is locally ad-hoc signed; public downloads will require release signing and
 notarization. See [Mac setup and validation](macos-development.md).

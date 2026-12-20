@@ -57,17 +57,17 @@ pub enum ThemeChoice {
     Plum,
     Ember,
     Resolve,
-    Live,
     #[default]
+    Live,
     #[serde(other)]
     Automatic,
 }
 impl ThemeChoice {
     pub const ALL: [Self; 8] = [
+        Self::Live,
         Self::Automatic,
         Self::SymphosDark,
         Self::Resolve,
-        Self::Live,
         Self::Graphite,
         Self::Midnight,
         Self::Plum,

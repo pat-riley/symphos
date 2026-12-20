@@ -1,6 +1,7 @@
 # Application Settings
 
-Open Settings from the application menu or **Cmd+,** on macOS / **Ctrl+,** on
+Open Settings with the gear in the main navigation, from the application menu,
+or **Cmd+,** on macOS / **Ctrl+,** on
 Linux. The Preferences submenu opens a specific settings category directly.
 Drag the Settings title bar to move the window; its position is constrained to
 the app viewport. Close with the X, Escape, or a click outside. Settings blocks
@@ -15,8 +16,8 @@ itself starts closed.
 
 | Category | Controls |
 | --- | --- |
-| Display & Layout | Global display target up to 120 FPS, optional macOS keep-awake during playback, performance diagnostics, interface zoom (60–200%), default zoom, application fullscreen, component inspector, Info View, balance pane sizes |
-| Theme & Colors | App skin previews, per-sketch colors and starting palette override |
+| Display & Layout | Global display target up to 120 FPS, optional macOS keep-awake during playback, performance diagnostics, interface zoom (60–200%), default zoom, application fullscreen, panel gaps, component inspector, Info View, balance pane sizes |
+| Theme & Colors | Theme chooser and color preview, per-sketch colors and starting palette override |
 | Audio | Capture source, connection status, format, signal level, retry capture, platform capture guidance |
 | Controller | Gamepad selection, live diagram and bindings for the selected sketch |
 | MIDI | Hardware/virtual inputs, held-value reset, direct controller mappings for the current scene |
@@ -25,7 +26,7 @@ itself starts closed.
 
 ## App themes
 
-**Automatic**, **Symphos Dark**, **Studio charcoal**, **Live dark**, **Graphite**,
+**Live dark** is the default for new workspaces. Saved theme preferences are restored on launch. **Automatic**, **Symphos Dark**, **Studio charcoal**, **Graphite**,
 **Midnight**, **Plum**, and **Ember** are available. Studio charcoal draws on
 Resolve's cool charcoal workspace and restrained blue highlights; Live dark uses
 Ableton-inspired flat gray surfaces and amber controls. Each skin sets the GUI's
@@ -37,7 +38,7 @@ GUI skins do not recolor visualizations or change their chosen palettes, camera,
 parameters, capture history, or frozen state. Visual backdrops and default signal
 colors continue to use the automatic platform/development palette. Choosing a
 component gradient or swatch is a separate action in its Appearance tab.
-**Edit selected component colors** opens that tab; see the
+**Edit colors** opens that tab; see the
 [component color library](component-colors.md).
 
 Automatic preserves existing platform behavior: Omarchy's active palette on
@@ -47,8 +48,8 @@ remain selected even if the platform/development palette changes.
 
 App appearance belongs to workspace preferences, independently of layout,
 full-view, and component presets. Loading a visualization preset does not change
-the app skin or interface zoom. Existing workspaces without appearance fields
-retain Automatic and their previous default scale.
+the app skin or interface zoom. Workspaces without a saved theme use Live dark
+and their previous default scale.
 
 ## Analysis and audio
 

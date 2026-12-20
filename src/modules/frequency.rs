@@ -6,6 +6,75 @@ use crate::analysis::AnalysisFrame;
 use crate::help::HoverHelp;
 
 pub const BANDS: usize = 96;
+pub(super) const MAX_BANDS: usize = 256;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(super) enum BandAggregation {
+    #[default]
+    Peak,
+    MeanPower,
+    MeanMagnitude,
+}
+
+impl BandAggregation {
+    pub(super) const ALL: [Self; 3] = [Self::Peak, Self::MeanPower, Self::MeanMagnitude];
+
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::Peak => "Peak bin",
+            Self::MeanPower => "Mean power",
+            Self::MeanMagnitude => "Mean magnitude",
+        }
+    }
+
+    fn magnitude(self, bins: impl Iterator<Item = f32>, count: usize) -> f32 {
+        match self {
+            Self::Peak => bins.fold(0.0_f32, f32::max),
+            Self::MeanPower => (bins.map(|v| v * v).sum::<f32>() / count as f32).sqrt(),
+            Self::MeanMagnitude => bins.sum::<f32>() / count as f32,
+        }
+    }
+}
+
+/// Read actual FFT bins across the displayed frequency intervals; the display
+/// band count is independent of the FFT size and never amplifies the source.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn sample_bands(
+    settings: &FrequencySettings,
+    count: usize,
+    magnitude_at: impl Fn(usize) -> f32,
+    source_rate: u32,
+    fft_size: usize,
+    display_rate: u32,
+    aggregation: BandAggregation,
+    targets: &mut [f32],
+) {
+    targets.fill(-120.0);
+    if count == 0 {
+        return;
+    }
+    let bins_per_hz = fft_size as f32 / source_rate.max(1) as f32;
+    let nyquist = source_rate as f32 * 0.5;
+    let bands = targets.len() as f32;
+    for (i, target) in targets.iter_mut().enumerate() {
+        let low = settings.frequency(i as f32 / bands, display_rate);
+        let high = settings
+            .frequency((i + 1) as f32 / bands, display_rate)
+            .min(nyquist);
+        if low >= nyquist {
+            continue;
+        }
+        let start = ((low * bins_per_hz).ceil() as usize).min(count);
+        let end = ((high * bins_per_hz).ceil() as usize).min(count);
+        let magnitude = if start < end {
+            aggregation.magnitude((start..end).map(&magnitude_at), end - start)
+        } else {
+            magnitude_at((((low + high) * 0.5 * bins_per_hz).round() as usize).min(count - 1))
+        };
+        *target = (20.0 * magnitude.max(1.0e-7).log10() + settings.gain).clamp(-120.0, 48.0);
+    }
+    smooth_bands(targets, settings.frequency_smoothing);
+}
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct FrequencySettings {
@@ -92,31 +161,43 @@ impl FrequencySettings {
     pub fn response_controls(&mut self, ui: &mut egui::Ui) {
         ui.spacing_mut().slider_width = ui.spacing().slider_width.min(78.0);
         super::settings_group(ui, "Level & dynamics", |ui| {
-            ui.add(
-                crate::parameter::Parameter::new(&mut self.gain, -24.0..=36.0, 0.0)
-                    .key("frequency.gain")
-                    .bounds(-96.0..=96.0)
-                    .text("Gain dB"),
-            )
-            .help_text(
-                "Boost or reduce displayed levels in this module. Does not change audio volume.",
-            );
-            ui.add(
-                crate::parameter::Parameter::new(&mut self.smoothing, 0.0..=0.98, 0.38)
-                    .key("frequency.smoothing")
-                    .text("Time smooth"),
-            )
-            .help_text("Higher values smooth rapid level changes; lower values respond faster.");
-            ui.add(
-                crate::parameter::Parameter::new(&mut self.decay, 6.0..=96.0, 78.0)
-                    .key("frequency.decay")
-                    .bounds(0.0..=240.0)
-                    .text("Decay dB/s"),
-            )
-            .help_text(
-                "How quickly displayed levels fall after a peak. Higher values fall faster.",
-            );
+            self.gain_control(ui);
+            self.time_controls(ui);
         });
+        self.frequency_smoothing_controls(ui);
+    }
+
+    pub(super) fn gain_control(&mut self, ui: &mut egui::Ui) {
+        ui.add(
+            crate::parameter::Parameter::new(&mut self.gain, -24.0..=36.0, 0.0)
+                .key("frequency.gain")
+                .bounds(-96.0..=96.0)
+                .text("Gain dB"),
+        )
+        .help_text(
+            "Boost or reduce displayed levels in this module. Does not change audio volume.",
+        );
+    }
+
+    pub(super) fn time_controls(&mut self, ui: &mut egui::Ui) {
+        ui.add(
+            crate::parameter::Parameter::new(&mut self.smoothing, 0.0..=0.98, 0.38)
+                .key("frequency.smoothing")
+                .text("Time smooth"),
+        )
+        .help_text(
+            "Higher values slow rising levels; zero shows the current sampled level immediately.",
+        );
+        ui.add(
+            crate::parameter::Parameter::new(&mut self.decay, 6.0..=96.0, 78.0)
+                .key("frequency.decay")
+                .bounds(0.0..=240.0)
+                .text("Decay dB/s"),
+        )
+        .help_text("How quickly displayed levels fall after a peak. Higher values fall faster.");
+    }
+
+    pub(super) fn frequency_smoothing_controls(&mut self, ui: &mut egui::Ui) {
         super::settings_group(ui, "Frequency smoothing", |ui| {
             ui.add(crate::parameter::Parameter::new(&mut self.frequency_smoothing, 0..=8, 0).key("frequency.frequency_smoothing").text("Freq. smooth"))
             .help_text("Blend neighboring displayed frequency bands. 0 is off; higher values soften jagged peaks across frequency, independently of time smoothing. Retained history is reprocessed without clearing it; audio and FFT resolution are unchanged.");
@@ -193,27 +274,41 @@ fn note_label(hz: f32, tuning_hz: f32) -> String {
 
 /// Triangular, edge-normalized smoothing of power, not dB values. A constant
 /// spectrum stays constant and silence cannot pull a neighboring peak to -∞.
+#[cfg(test)]
 fn smooth_frequency(levels: &[f32; BANDS], radius: usize) -> [f32; BANDS] {
+    let mut smoothed = *levels;
+    smooth_bands(&mut smoothed, radius);
+    smoothed
+}
+
+pub(super) fn smooth_bands(levels: &mut [f32], radius: usize) {
     if radius == 0 {
-        return *levels;
+        return;
     }
     let radius = radius.min(8);
-    let power = levels.map(|db| 10.0_f32.powf(db / 10.0));
-    std::array::from_fn(|i| {
+    // The analyzer's band count is bounded. Reuse stack storage for both the
+    // 96-band history renderers and the configurable spectrum.
+    let mut power = [0.0; MAX_BANDS];
+    let power = &mut power[..levels.len()];
+    for (power, &db) in power.iter_mut().zip(levels.iter()) {
+        *power = 10.0_f32.powf(db / 10.0);
+    }
+    let count = levels.len();
+    for (i, level) in levels.iter_mut().enumerate() {
         let mut sum = 0.0;
         let mut weight = 0.0;
         for (j, value) in power
             .iter()
             .enumerate()
-            .take((i + radius + 1).min(BANDS))
+            .take((i + radius + 1).min(count))
             .skip(i.saturating_sub(radius))
         {
             let w = (radius + 1 - i.abs_diff(j)) as f32;
             sum += value * w;
             weight += w;
         }
-        (10.0 * (sum / weight).max(1.0e-12).log10()).clamp(-120.0, 48.0)
-    })
+        *level = (10.0 * (sum / weight).max(1.0e-12).log10()).clamp(-120.0, 48.0);
+    }
 }
 
 pub struct FrequencyData {
@@ -255,6 +350,7 @@ impl FrequencyData {
         )
     }
 
+    #[cfg(test)]
     pub fn snapshot_levels(
         settings: &FrequencySettings,
         magnitudes: &[f32],
@@ -262,35 +358,18 @@ impl FrequencyData {
         fft_size: usize,
         display_sample_rate: u32,
     ) -> [f32; BANDS] {
-        if magnitudes.is_empty() {
-            return [-120.0; BANDS];
-        }
-        let bins_per_hz = fft_size as f32 / source_sample_rate.max(1) as f32;
-        let source_nyquist = source_sample_rate as f32 * 0.5;
         let mut targets = [-120.0; BANDS];
-        for (index, target) in targets.iter_mut().enumerate() {
-            let low = settings.frequency(index as f32 / BANDS as f32, display_sample_rate);
-            let high = settings
-                .frequency((index + 1) as f32 / BANDS as f32, display_sample_rate)
-                .min(source_nyquist);
-            if low >= source_nyquist {
-                continue;
-            }
-            let start = ((low * bins_per_hz).ceil() as usize).min(magnitudes.len());
-            let end = ((high * bins_per_hz).ceil() as usize).min(magnitudes.len());
-            let magnitude = if start < end {
-                magnitudes[start..end]
-                    .iter()
-                    .copied()
-                    .fold(0.0_f32, f32::max)
-            } else {
-                let bin =
-                    (((low + high) * 0.5 * bins_per_hz).round() as usize).min(magnitudes.len() - 1);
-                magnitudes[bin]
-            };
-            *target = (20.0 * magnitude.max(1.0e-7).log10() + settings.gain).clamp(-120.0, 48.0);
-        }
-        smooth_frequency(&targets, settings.frequency_smoothing)
+        sample_bands(
+            settings,
+            magnitudes.len(),
+            |i| magnitudes[i],
+            source_sample_rate,
+            fft_size,
+            display_sample_rate,
+            BandAggregation::Peak,
+            &mut targets,
+        );
+        targets
     }
 
     fn update_magnitudes(
@@ -322,30 +401,18 @@ impl FrequencyData {
             .map_or(1.0 / 60.0, |last| now.duration_since(last).as_secs_f32())
             .min(0.25);
         let attack = 1.0 - self.settings.smoothing.powf(dt * 60.0);
-        let bins_per_hz = fft_size as f32 / sample_rate.max(1) as f32;
         let mut targets = [-120.0; BANDS];
-        for (i, target) in targets.iter_mut().enumerate() {
-            let low = self
-                .settings
-                .frequency(i as f32 / BANDS as f32, sample_rate);
-            let high = self
-                .settings
-                .frequency((i + 1) as f32 / BANDS as f32, sample_rate);
-            let start = ((low * bins_per_hz).ceil() as usize).min(count);
-            let end = ((high * bins_per_hz).ceil() as usize).min(count);
-            let magnitude = if start < end {
-                (start..end).map(&magnitude_at).fold(0.0_f32, f32::max)
-            } else {
-                let index = (((low + high) * 0.5 * bins_per_hz).round() as usize).min(count - 1);
-                magnitude_at(index)
-            };
-            *target =
-                (20.0 * magnitude.max(1.0e-7).log10() + self.settings.gain).clamp(-120.0, 48.0);
-        }
-        for (i, db) in smooth_frequency(&targets, self.settings.frequency_smoothing)
-            .into_iter()
-            .enumerate()
-        {
+        sample_bands(
+            &self.settings,
+            count,
+            magnitude_at,
+            sample_rate,
+            fft_size,
+            sample_rate,
+            BandAggregation::Peak,
+            &mut targets,
+        );
+        for (i, db) in targets.into_iter().enumerate() {
             self.levels[i] = if db > self.levels[i] {
                 self.levels[i] + (db - self.levels[i]) * attack
             } else {
@@ -498,6 +565,35 @@ mod tests {
     use super::*;
     use crate::analysis::FrequencyBin;
     use std::time::Duration;
+
+    #[test]
+    fn alternative_band_measurements_preserve_units_and_use_actual_bin_values() {
+        let settings = FrequencySettings {
+            logarithmic: false,
+            min_hz: 1.0,
+            max_hz: 3.0,
+            ..Default::default()
+        };
+        let magnitudes = [0.0, 1.0, 0.5, 0.0, 0.0];
+        for (method, magnitude) in [
+            (BandAggregation::Peak, 1.0_f32),
+            (BandAggregation::MeanPower, (0.625_f32).sqrt()),
+            (BandAggregation::MeanMagnitude, 0.75),
+        ] {
+            let mut level = [0.0];
+            sample_bands(
+                &settings,
+                magnitudes.len(),
+                |i| magnitudes[i],
+                8,
+                8,
+                8,
+                method,
+                &mut level,
+            );
+            assert!((level[0] - 20.0 * magnitude.log10()).abs() < 0.001);
+        }
+    }
 
     #[test]
     fn frequency_smoothing_is_bounded_symmetric_and_preserves_flat_spectra() {

@@ -500,14 +500,29 @@ impl Palette {
         }
     }
     pub fn color_with_contrast(self, t: f32, contrast: f32, theme: &AppTheme) -> Color32 {
-        let t = if self == Self::Heatmap {
+        self.color(self.contrast_position(t, contrast), theme)
+    }
+    fn contrast_position(self, t: f32, contrast: f32) -> f32 {
+        if self == Self::Heatmap {
             let t = t.clamp(0.0, 1.0);
             let a = t.powf(contrast);
             a / (a + (1.0 - t).powf(contrast))
         } else {
             t
-        };
-        self.color(t, theme)
+        }
+    }
+    /// Resolve a palette once for renderers sampling thousands of vertices.
+    pub fn color_sampler(self, contrast: f32, theme: &AppTheme) -> impl Fn(f32) -> Color32 + '_ {
+        let gradient = self.gradient(theme);
+        let legacy = matches!(self, Self::Theme | Self::Ember | Self::Ocean);
+        move |t| {
+            let t = self.contrast_position(t, contrast);
+            if legacy {
+                self.color(t, theme)
+            } else {
+                gradient.color(t)
+            }
+        }
     }
 }
 
@@ -1388,6 +1403,30 @@ impl Palette {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn resolved_palette_matches_direct_sampling() {
+        let theme = AppTheme::default();
+        let mut custom = Gradient::from_hex(&[0x112233, 0xabcd56, 0xef3467]);
+        custom.positions = Some([0, 13_000, 65_535, 65_535, 65_535, 65_535, 65_535, 65_535]);
+        custom.alpha[1] = 127;
+        custom.cyclic = true;
+        for palette in Palette::FACTORY.into_iter().chain([
+            Palette::Theme,
+            Palette::Solar,
+            Palette::Ion,
+            Palette::Kiln,
+            Palette::Glacier,
+            Palette::Custom(custom),
+        ]) {
+            for contrast in [0.25, 1.0, 3.0] {
+                let sample = palette.color_sampler(contrast, &theme);
+                for step in -2..=102 {
+                    let t = step as f32 / 100.0;
+                    assert_eq!(sample(t), palette.color_with_contrast(t, contrast, &theme));
+                }
+            }
+        }
+    }
     #[test]
     fn compact_picker_filters_at_narrow_sizes_and_resets_after_closing() {
         let ctx = egui::Context::default();

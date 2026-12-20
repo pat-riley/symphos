@@ -1,29 +1,33 @@
 use std::time::{Duration, Instant};
 mod appearance;
 mod raster;
+mod response;
 use appearance::Appearance;
+use response::{BandResponse, SpectrumData};
 
 use eframe::egui::{self, Pos2, Rect, Sense, Stroke, Vec2};
 
 use super::{
     ModuleRenderState, Palette, TraceStyle,
-    frequency::{BANDS, FrequencyData, FrequencySettings},
+    frequency::{BANDS, BandAggregation, FrequencySettings, MAX_BANDS, sample_bands},
     label, mix, settings_panel,
 };
 use crate::help::HoverHelp;
 use crate::{analysis::AnalysisFrame, theme::AppTheme};
 
 pub struct Spectrum {
-    data: FrequencyData,
-    applied_settings: Option<FrequencySettings>,
+    data: SpectrumData,
+    band_count: usize,
+    aggregation: BandAggregation,
+    band_response: BandResponse,
     reference: Option<ReferenceSpectrum>,
     pinned: Option<FrequencyPin>,
     peak_hold: bool,
     hold_seconds: f32,
     peak_falloff: f32,
     infinite_hold: bool,
-    peaks: [f32; BANDS],
-    peak_times: [Option<Instant>; BANDS],
+    peaks: Vec<f32>,
+    peak_times: Vec<Option<Instant>>,
     last_peak_update: Option<Instant>,
     style: TraceStyle,
     bar_gap: f32,
@@ -41,8 +45,9 @@ struct ReferenceSpectrum {
     magnitudes: Vec<f32>,
     sample_rate: u32,
     fft_size: usize,
-    levels: [f32; BANDS],
+    levels: Vec<f32>,
     processed_settings: FrequencySettings,
+    aggregation: BandAggregation,
     processed_sample_rate: u32,
 }
 
@@ -54,6 +59,9 @@ struct FrequencyPin {
 
 module_settings!(Spectrum, SpectrumSettings, {
 frequency: super::frequency::FrequencySettings => data.settings,
+#[serde(default = "default_band_count")] band_count: usize => band_count,
+#[serde(default)] aggregation: BandAggregation => aggregation,
+#[serde(default)] band_response: BandResponse => band_response,
 peak_hold: bool => peak_hold,
 hold_seconds: f32 => hold_seconds,
 peak_falloff: f32 => peak_falloff,
@@ -70,19 +78,25 @@ labels: bool => labels,
 #[serde(default)] appearance: Appearance => appearance,
 });
 
+fn default_band_count() -> usize {
+    BANDS
+}
+
 impl Default for Spectrum {
     fn default() -> Self {
         Self {
-            data: FrequencyData::default(),
-            applied_settings: None,
+            data: SpectrumData::default(),
+            band_count: BANDS,
+            aggregation: BandAggregation::Peak,
+            band_response: BandResponse::default(),
             reference: None,
             pinned: None,
             peak_hold: false,
             hold_seconds: 1.0,
             peak_falloff: 18.0,
             infinite_hold: false,
-            peaks: [-120.0; BANDS],
-            peak_times: [None; BANDS],
+            peaks: vec![-120.0; BANDS],
+            peak_times: vec![None; BANDS],
             last_peak_update: None,
             style: TraceStyle::Bars,
             bar_gap: 15.0,
@@ -111,6 +125,8 @@ impl Spectrum {
     }
 
     fn reset_peaks(&mut self) {
+        self.peaks.resize(self.data.levels.len(), -120.0);
+        self.peak_times.resize(self.data.levels.len(), None);
         self.peaks.fill(-120.0);
         self.peak_times.fill(None);
         self.last_peak_update = None;
@@ -119,7 +135,6 @@ impl Spectrum {
     pub fn clear(&mut self) {
         self.data.clear();
         self.reset_peaks();
-        self.applied_settings = None;
         self.pinned = None;
     }
 
@@ -132,12 +147,16 @@ impl Spectrum {
             return;
         }
         let magnitudes: Vec<_> = frame.bins.iter().map(|bin| bin.magnitude).collect();
-        let levels = FrequencyData::snapshot_levels(
+        let mut levels = vec![-120.0; self.band_count.clamp(12, MAX_BANDS)];
+        sample_bands(
             &self.data.settings,
-            &magnitudes,
+            magnitudes.len(),
+            |i| magnitudes[i],
             frame.sample_rate,
             frame.fft_size,
             frame.sample_rate,
+            self.aggregation,
+            &mut levels,
         );
         self.reference = Some(ReferenceSpectrum {
             magnitudes,
@@ -145,6 +164,7 @@ impl Spectrum {
             fft_size: frame.fft_size,
             levels,
             processed_settings: self.data.settings.clone(),
+            aggregation: self.aggregation,
             processed_sample_rate: frame.sample_rate,
         });
     }
@@ -153,31 +173,37 @@ impl Spectrum {
         let Some(reference) = &mut self.reference else {
             return;
         };
-        if !reference
-            .processed_settings
-            .same_processing(&self.data.settings)
+        let bands = self.band_count.clamp(12, MAX_BANDS);
+        if !response::same_mapping(&reference.processed_settings, &self.data.settings)
+            || reference.aggregation != self.aggregation
+            || reference.levels.len() != bands
             || reference.processed_sample_rate != display_sample_rate
         {
-            reference.levels = FrequencyData::snapshot_levels(
+            reference.levels.resize(bands, -120.0);
+            sample_bands(
                 &self.data.settings,
-                &reference.magnitudes,
+                reference.magnitudes.len(),
+                |i| reference.magnitudes[i],
                 reference.sample_rate,
                 reference.fft_size,
                 display_sample_rate,
+                self.aggregation,
+                &mut reference.levels,
             );
             reference.processed_settings = self.data.settings.clone();
+            reference.aggregation = self.aggregation;
             reference.processed_sample_rate = display_sample_rate;
         }
     }
 
     fn measurement_at(
         settings: &FrequencySettings,
-        levels: &[f32; BANDS],
+        levels: &[f32],
         fraction: f32,
         sample_rate: u32,
     ) -> FrequencyPin {
         let fraction = fraction.clamp(0.0, 0.999);
-        let index = (fraction * BANDS as f32) as usize;
+        let index = ((fraction * levels.len() as f32) as usize).min(levels.len() - 1);
         FrequencyPin {
             frequency_hz: settings.frequency(fraction, sample_rate),
             dbfs: levels[index],
@@ -189,12 +215,35 @@ impl Spectrum {
             self.data.settings.range_controls(ui)
         });
         settings_panel(ui, "Signal Response", |ui| {
-            self.data.settings.response_controls(ui);
+            super::settings_group(ui, "Band response", |ui| {
+                self.band_response.controls(ui, &mut self.data.settings);
+            });
+            self.data.settings.frequency_smoothing_controls(ui);
+            super::settings_group(ui, "Display level", |ui| {
+                self.data.settings.gain_control(ui);
+                self.data.settings.level_controls(ui);
+            });
         });
         settings_panel(ui, "Appearance", |ui| {
             super::settings_group(ui, "Starting look", |ui| self.look_controls(ui));
             super::settings_group(ui, "Trace", |ui| {
                 self.style.controls(ui, true);
+                ui.add(crate::parameter::Parameter::new(&mut self.band_count, 12..=MAX_BANDS, BANDS)
+                    .key("band_count").text("Frequency bands"))
+                    .help_text("Number of measured bands across the visible frequency range. Higher counts reveal narrower detail where the FFT resolution allows.");
+                super::property_row(ui, "Band measurement", |ui| {
+                    super::properties_combo("spectrum-aggregation", ui.available_width(), BandAggregation::ALL.len())
+                        .selected_text(self.aggregation.label()).show_ui(ui, |ui| {
+                            for mode in BandAggregation::ALL {
+                                ui.selectable_value(&mut self.aggregation, mode, mode.label())
+                                    .help_text(match mode {
+                                        BandAggregation::Peak => "Highest FFT magnitude in each band. Preserves narrow tonal peaks.",
+                                        BandAggregation::MeanPower => "Root mean square of the bin magnitudes within a band, expressed in dBFS.",
+                                        BandAggregation::MeanMagnitude => "Arithmetic mean of FFT magnitudes in each band, expressed in dBFS.",
+                                    });
+                            }
+                        });
+                });
                 if self.style == TraceStyle::Bars {
                     ui.add(
                         crate::parameter::Parameter::new(&mut self.bar_gap, 0.0..=90.0, 15.0)
@@ -226,10 +275,9 @@ impl Spectrum {
             super::settings_group(ui, "Texture & light", |ui| {
                 self.appearance.controls(ui, self.style == TraceStyle::Bars);
             });
-            super::settings_group(ui, "Color & level", |ui| {
+            super::settings_group(ui, "Color", |ui| {
                 self.palette.controls(ui);
                 self.palette.contrast_controls(ui, &mut self.contrast);
-                self.data.settings.level_controls(ui);
             });
             super::settings_group_with_default(ui, "Reference", false, |ui| {
                 let capture = if self.reference.is_some() {
@@ -255,11 +303,7 @@ impl Spectrum {
                     self.reference = None;
                 }
             });
-            super::settings_group_with_default(ui, "Peak markers", false, |ui| {
-                if self.peak_hold {
-                    self.appearance
-                        .peak_controls(ui, self.style == TraceStyle::Bars);
-                }
+            super::settings_group_with_default(ui, "Peak behavior", false, |ui| {
                 if ui.checkbox(&mut self.peak_hold, "Peak hold")
                 .help_text("Track recent maxima above the live trace. Starts a fresh measurement when enabled.").changed() {
                 self.reset_peaks();
@@ -277,6 +321,12 @@ impl Spectrum {
                     self.reset_peaks();
                 }
             });
+            });
+            super::settings_group_with_default(ui, "Peak marker style", false, |ui| {
+                if self.peak_hold {
+                    self.appearance
+                        .peak_controls(ui, self.style == TraceStyle::Bars);
+                }
             });
             self.data.settings.label_controls(ui);
             super::settings_group(ui, "Guides", |ui| {
@@ -303,18 +353,19 @@ impl Spectrum {
 
     fn update_peaks(&mut self, now: Instant) {
         let previous = self.last_peak_update.unwrap_or(now);
-        for i in 0..BANDS {
+        for i in 0..self.data.levels.len() {
             let level = self.data.levels[i];
             if level >= self.peaks[i] {
                 self.peaks[i] = level;
                 self.peak_times[i] = Some(now);
             } else if !self.infinite_hold {
-                let held_until =
-                    self.peak_times[i].unwrap_or(now) + Duration::from_secs_f32(self.hold_seconds);
+                let held_until = self.peak_times[i].unwrap_or(now)
+                    + Duration::from_secs_f32(self.hold_seconds.clamp(0.0, 60.0));
                 let elapsed = now
                     .saturating_duration_since(previous.max(held_until))
                     .as_secs_f32();
-                self.peaks[i] = (self.peaks[i] - elapsed * self.peak_falloff).max(level);
+                self.peaks[i] =
+                    (self.peaks[i] - elapsed * self.peak_falloff.clamp(0.0, 240.0)).max(level);
             }
         }
         self.last_peak_update = Some(now);
@@ -330,30 +381,19 @@ impl Spectrum {
         render_state: ModuleRenderState,
     ) {
         let ModuleRenderState { live, frozen } = render_state;
-        if live {
-            if self
-                .applied_settings
-                .as_ref()
-                .is_some_and(|old| !old.same_processing(&self.data.settings))
-            {
-                self.data.clear();
-                self.reset_peaks();
-                // Re-map the retained frame immediately, including while paused.
-                // Starting a fresh attack from silence would leave a frozen trace
-                // artificially attenuated until capture resumes.
-                let smoothing = self.data.settings.smoothing;
-                self.data.settings.smoothing = 0.0;
-                self.data.update(frame, now);
-                self.data.settings.smoothing = smoothing;
-            }
-            self.applied_settings = Some(self.data.settings.clone());
-            let (_, reset) = self.data.update(frame, now);
-            if reset {
-                self.reset_peaks();
-            }
-            if self.peak_hold {
-                self.update_peaks(now);
-            }
+        if self.data.update(
+            frame,
+            now,
+            self.band_count,
+            self.aggregation,
+            &self.band_response,
+            frozen,
+            live,
+        ) {
+            self.reset_peaks();
+        }
+        if live && self.peak_hold {
+            self.update_peaks(now);
         }
         self.refresh_reference(frame.sample_rate);
         let painter = ui.painter_at(rect);
@@ -411,9 +451,10 @@ impl Spectrum {
                 live,
             );
         }
-        let band_width = plot.width() / BANDS as f32;
-        let mut points = Vec::with_capacity(BANDS);
-        let mut peak_points = Vec::with_capacity(BANDS);
+        let bands = self.data.levels.len();
+        let band_width = plot.width() / bands as f32;
+        let mut points = Vec::with_capacity(bands);
+        let mut peak_points = Vec::with_capacity(bands);
         for (i, db) in self.data.levels.iter().enumerate() {
             let x = plot.left() + (i as f32 + 0.5) * band_width;
             let width = band_width * (1.0 - self.bar_gap / 100.0);
@@ -430,7 +471,7 @@ impl Spectrum {
                         color(
                             settings.intensity(self.peaks[i]),
                             settings.intensity(self.peaks[i]),
-                            (i as f32 + 0.5) / BANDS as f32,
+                            (i as f32 + 0.5) / bands as f32,
                         )
                     };
                     self.appearance.draw_peak(
@@ -447,7 +488,7 @@ impl Spectrum {
             // Per-segment color follows actual dB intensity for every palette.
             for (index, pair) in points.windows(2).enumerate() {
                 let intensity = (plot.bottom() - (pair[0].y + pair[1].y) * 0.5) / plot.height();
-                let frequency = (index as f32 + 1.0) / BANDS as f32;
+                let frequency = (index as f32 + 1.0) / bands as f32;
                 let tint = color(intensity, intensity, frequency);
                 if self.style == TraceStyle::Filled {
                     let mut fill = egui::Mesh::default();
@@ -488,7 +529,7 @@ impl Spectrum {
                     let tint = if self.appearance.white_peaks {
                         theme.foreground
                     } else {
-                        color(height, height, (index as f32 + 1.0) / BANDS as f32)
+                        color(height, height, (index as f32 + 1.0) / bands as f32)
                     };
                     painter.line_segment([pair[0], pair[1]], Stroke::new(1.0, tint));
                 }
@@ -571,7 +612,7 @@ impl Spectrum {
         }
         if let Some(pointer) = response.hover_pos() {
             let t = ((pointer.x - plot.left()) / plot.width()).clamp(0.0, 0.999);
-            let index = (t * BANDS as f32) as usize;
+            let index = ((t * bands as f32) as usize).min(bands - 1);
             let action = if frozen { " · click to pin" } else { "" };
             response.help_text(format!(
                 "{} · {:.1} dBFS{action}",
@@ -587,6 +628,37 @@ module_palette!(Spectrum, palette);
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_spectrum_defaults_and_configurable_bands_roundtrip() {
+        let mut value = serde_json::to_value(Spectrum::default().settings_snapshot()).unwrap();
+        for field in ["band_count", "aggregation", "band_response"] {
+            value.as_object_mut().unwrap().remove(field);
+        }
+        let legacy: SpectrumSettings = serde_json::from_value(value).unwrap();
+        assert_eq!(legacy, Spectrum::default().settings_snapshot());
+        let spectrum = Spectrum {
+            band_count: 192,
+            aggregation: BandAggregation::MeanPower,
+            ..Default::default()
+        };
+        let mut saved = serde_json::to_value(spectrum.settings_snapshot()).unwrap();
+        saved["band_response"]["timing"] = "Timed".into();
+        saved["band_response"]["rise_ms"] = 50.0.into();
+        saved["band_response"]["fall_ms"] = 250.0.into();
+        saved["band_response"]["interpolate"] = true.into();
+        let decoded: SpectrumSettings = serde_json::from_value(saved).unwrap();
+        let mut restored = Spectrum::default();
+        restored.apply_settings(&decoded);
+        assert_eq!(decoded, restored.settings_snapshot());
+        let mut frame = crate::analysis::test_audio_frame(&[(440.0, 0.3)]);
+        frame.sequence = 1;
+        restored.capture_reference(&frame);
+        assert_eq!(restored.reference.as_ref().unwrap().levels.len(), 192);
+        restored.band_count = 24;
+        restored.refresh_reference(frame.sample_rate);
+        assert_eq!(restored.reference.as_ref().unwrap().levels.len(), 24);
+    }
 
     #[test]
     fn frozen_spectrum_reprocesses_gain_without_waiting_for_a_new_frame() {

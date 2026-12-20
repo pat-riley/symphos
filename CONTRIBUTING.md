@@ -35,8 +35,9 @@ listed in `.github/workflows/ci.yml`. Audio capture must work independently of U
 ```
 
 The dev workspace lives in `target/dev`; its projects, theme, and logs survive
-rebuilds. Use `SYMPHOS_DEV_DIR` with a directly launched development binary for
-an independent QA workspace. Never overwrite a user's working project to test
+rebuilds. Opening the packaged **Symphos Dev.app** directly on macOS also uses
+the development workspace. Use `SYMPHOS_DEV_DIR` with a directly launched
+development binary for an independent QA workspace. Never overwrite a user's working project to test
 migration, reset, factory content, or recovery. Keep runtime data and generated
 build caches out of commits.
 

@@ -35,7 +35,6 @@ pub enum Icon {
     Restore,
     Close,
     Stereo,
-    #[cfg(feature = "development")]
     Settings,
     Surface,
     Lines,
@@ -688,12 +687,17 @@ pub fn paint(ui: &egui::Ui, rect: Rect, icon: Icon, color: Color32) {
             painter.circle_stroke(p(6.0, 10.0), 5.0, stroke);
             painter.circle_stroke(p(14.0, 10.0), 5.0, stroke);
         }
-        #[cfg(feature = "development")]
         Icon::Settings => {
-            for (y, knob) in [(4.0, 6.0), (10.0, 14.0), (16.0, 8.0)] {
-                line(&[(2.0, y), (18.0, y)]);
-                painter.circle_filled(p(knob, y), 2.3, color);
-            }
+            // Eight teeth share the same outline weight as the toolbar glyphs.
+            let points = (0..32)
+                .map(|i| {
+                    let angle = std::f32::consts::TAU * (i as f32 - 0.5) / 32.0;
+                    let radius = if matches!(i % 4, 1 | 2) { 9.0 } else { 6.7 };
+                    p(10.0, 10.0) + Vec2::angled(angle) * radius
+                })
+                .collect();
+            painter.add(egui::Shape::closed_line(points, stroke));
+            painter.circle_stroke(p(10.0, 10.0), 3.0, stroke);
         }
     }
 }

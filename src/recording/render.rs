@@ -428,6 +428,7 @@ impl Output {
         rect: egui::Rect,
         target: &str,
         interactive: bool,
+        fill: bool,
     ) -> bool {
         let render = if self.target.as_deref() == Some(target) {
             self
@@ -445,11 +446,20 @@ impl Output {
         if render.still.is_some() {
             return false;
         }
-        let dest = crate::output::fit(rect, render.size);
+        let dest = if fill {
+            crate::output::fill(rect, render.size)
+        } else {
+            crate::output::fit(rect, render.size)
+        };
         if interactive {
             render.preview_input(ui, dest);
         }
-        crate::output::paint(ui, render.id, dest);
+        ui.painter_at(rect).image(
+            render.id,
+            dest,
+            egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
+            egui::Color32::WHITE,
+        );
         true
     }
     fn new_readback(&self) -> wgpu::Buffer {

@@ -368,6 +368,9 @@ pub fn valid_settings(value: &impl Serialize) -> bool {
                         "time_pixels" | "frequency_pixels" => (1.0..=1024.0).contains(&n),
                         "seconds" => (0.1..=30.0).contains(&n),
                         "bar_bands" => (1.0..=96.0).contains(&n),
+                        "band_count" => (12.0..=256.0).contains(&n),
+                        "rise_ms" => (0.0..=2000.0).contains(&n),
+                        "fall_ms" => (0.0..=5000.0).contains(&n),
                         "cell_size" => (1.0..=32.0).contains(&n),
                         "cell_gap" => (0.0..=0.85).contains(&n),
                         "unlit" => (0.0..=0.3).contains(&n),
@@ -531,7 +534,30 @@ impl Session {
                     && (MIN_WINDOW_SIZE[1]..=8192.0).contains(&size[1])
             })
             && self.active_preset.len() <= 120
-            && valid_settings(self)
+            // Panes and scene states are already checked above. Serializing the
+            // entire book into a JSON value again materializes every preview pixel
+            // and revalidates every visualizer, even for a window-position change.
+            && valid_settings(&(
+                &self.background,
+                &self.macros,
+                &self.project_path,
+                &self.signals,
+                &self.appearance,
+                &self.output,
+                &self.layout,
+                &self.analysis,
+                &self.meter_channel,
+                &self.window_position,
+            ))
+            && self.scenes.as_ref().is_none_or(|book| {
+                // Keep the existing numeric bounds on recovery metadata. Preview
+                // dimensions and bytes, and media records, are checked by Book::valid.
+                book.next_scene_id <= 384_000
+                    && book.scenes.iter().all(|scene| {
+                        scene.id <= 384_000
+                            && scene.preset.as_ref().is_none_or(|link| link.id <= 384_000)
+                    })
+            })
     }
     pub fn decode(bytes: &[u8]) -> Option<Self> {
         let mut value: serde_json::Value = serde_json::from_slice(bytes).ok()?;
@@ -1553,6 +1579,27 @@ mod tests {
     }
 
     #[test]
+    fn recovery_checks_inactive_scene_controls_and_local_numeric_bounds() {
+        let mut saved = session();
+        let mut inactive = crate::project::SceneState::capture(saved.clone());
+        let mut settings = serde_json::to_value(&inactive.panes[0].settings).unwrap();
+        settings[0]["Waterfall"]["detail"] = 300.into();
+        inactive.panes[0].settings = serde_json::from_value(settings).unwrap();
+        let mut book = crate::scenes::Book::new(crate::project::SceneState::capture(saved.clone()));
+        book.insert("Inactive".into(), inactive).unwrap();
+        book.switch(1).unwrap();
+        saved.scenes = Some(book);
+        assert!(!saved.validate());
+
+        saved.scenes = None;
+        saved.window_position = Some([400_000.0, 0.0]);
+        assert!(!saved.validate());
+        saved.window_position = None;
+        saved.output.fade_seconds = 400_000.0;
+        assert!(!saved.validate());
+    }
+
+    #[test]
     fn macro_dock_height_is_backward_compatible_and_bounded() {
         let mut saved = serde_json::to_value(session()).unwrap();
         saved.as_object_mut().unwrap().remove("macros_height");
@@ -1712,6 +1759,14 @@ mod tests {
         );
         assert_eq!(old.appearance.theme, crate::theme::ThemeChoice::Midnight);
         assert_eq!(old.appearance.ui_scale, Some(1.3));
+        value["appearance"].as_object_mut().unwrap().remove("theme");
+        assert_eq!(
+            Session::decode(&serde_json::to_vec(&value).unwrap())
+                .unwrap()
+                .appearance
+                .theme,
+            crate::theme::ThemeChoice::Live
+        );
         value["appearance"]["theme"] = "future_skin".into();
         assert_eq!(
             Session::decode(&serde_json::to_vec(&value).unwrap())

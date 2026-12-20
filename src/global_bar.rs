@@ -352,6 +352,8 @@ pub(crate) fn channel_selector(
     channel: &mut ChannelMode,
 ) -> egui::Response {
     crate::dropdown::ComboBox::from_id_salt(id)
+        .width(ui.available_width())
+        .truncate()
         .selected_text(channel.label())
         .show_ui(ui, |ui| {
             for value in ChannelMode::ALL {

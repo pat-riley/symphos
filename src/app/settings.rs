@@ -1,7 +1,8 @@
-//! Application preferences: a draggable modal with categories and immediate changes.
+//! Application preferences: a draggable, categorized dialog with shared control styling.
 use super::*;
 use crate::analysis::{FFT_SIZES, WindowFunction};
 use crate::theme::ThemeChoice;
+use crate::workspace_ui::{preference_row as row, preference_section as section};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(super) enum Category {
@@ -50,17 +51,20 @@ impl SettingsWindow {
         mut content: impl FnMut(&mut egui::Ui, Category),
     ) -> Rect {
         let screen = ctx.content_rect();
+        let viewport = screen.shrink(10.0);
         let size = Vec2::new(
-            760.0_f32.min(screen.width() - 24.0).max(300.0),
-            660.0_f32.min(screen.height() - 24.0).max(260.0),
+            820.0_f32.min((viewport.width() - 4.0).max(1.0)),
+            660.0_f32.min((viewport.height() - 4.0).max(1.0)),
         );
         let mut position = self.position.unwrap_or(screen.center() - size * 0.5);
-        position.x = position
-            .x
-            .clamp(screen.left(), (screen.right() - size.x).max(screen.left()));
-        position.y = position
-            .y
-            .clamp(screen.top(), (screen.bottom() - size.y).max(screen.top()));
+        position.x = position.x.clamp(
+            viewport.left(),
+            (viewport.right() - size.x - 2.0).max(viewport.left()),
+        );
+        position.y = position.y.clamp(
+            viewport.top(),
+            (viewport.bottom() - size.y - 2.0).max(viewport.top()),
+        );
         let mut close = false;
         let response = egui::Modal::new(egui::Id::new("application-settings"))
             .area(
@@ -141,8 +145,9 @@ impl SettingsWindow {
                     header.left_bottom(),
                     rect.right_bottom() - Vec2::new(0.0, 28.0),
                 );
+                let nav_width = (size.x * 0.23).clamp(125.0, 184.0);
                 let nav =
-                    Rect::from_min_max(body.min, Pos2::new(body.left() + 164.0, body.bottom()));
+                    Rect::from_min_max(body.min, Pos2::new(body.left() + nav_width, body.bottom()));
                 ui.painter().rect_filled(nav, 0.0, theme.navigation);
                 ui.painter().vline(nav.right(), nav.y_range(), divider);
                 let mut nav_ui = ui.new_child(
@@ -150,55 +155,95 @@ impl SettingsWindow {
                         .id_salt("settings-categories")
                         .max_rect(nav.shrink2(Vec2::new(6.0, 12.0))),
                 );
-                nav_ui.spacing_mut().item_spacing.y = 2.0;
-                for category in Category::ALL {
-                    let (rect, response) = nav_ui.allocate_exact_size(
-                        Vec2::new(nav_ui.available_width(), 32.0),
-                        Sense::click(),
-                    );
-                    let selected = self.category == category;
-                    if selected || response.hovered() {
-                        nav_ui.painter().rect_filled(
-                            rect,
-                            1.0,
-                            nav_ui.visuals().widgets.noninteractive.bg_fill,
-                        );
-                    }
-                    if selected {
-                        nav_ui.painter().vline(
-                            rect.left(),
-                            rect.y_range().shrink(6.0),
-                            Stroke::new(2.0, theme.accent),
-                        );
-                    }
-                    nav_ui.painter().text(
-                        rect.left_center() + Vec2::new(10.0, 0.0),
-                        egui::Align2::LEFT_CENTER,
-                        category.label(),
-                        FontId::proportional(12.0),
-                        if selected || response.hovered() {
-                            theme.foreground
-                        } else {
-                            theme.muted
-                        },
-                    );
-                    response.widget_info(|| {
-                        egui::WidgetInfo::selected(
-                            egui::WidgetType::SelectableLabel,
-                            true,
-                            selected,
-                            category.label(),
-                        )
+                nav_ui.set_clip_rect(nav.intersect(ui.clip_rect()));
+                nav_ui.spacing_mut().item_spacing.y = 3.0;
+                egui::ScrollArea::vertical()
+                    .id_salt("settings-category-list")
+                    .auto_shrink([false, false])
+                    .show(&mut nav_ui, |nav_ui| {
+                        for category in Category::ALL {
+                            let (rect, response) = nav_ui.allocate_exact_size(
+                                Vec2::new(nav_ui.available_width(), 32.0),
+                                Sense::click(),
+                            );
+                            let selected = self.category == category;
+                            if selected || response.hovered() {
+                                nav_ui.painter().rect_filled(
+                                    rect,
+                                    1.0,
+                                    if selected {
+                                        theme.selection
+                                    } else {
+                                        theme.card
+                                    },
+                                );
+                            }
+                            if selected {
+                                nav_ui.painter().vline(
+                                    rect.left(),
+                                    rect.y_range().shrink(6.0),
+                                    Stroke::new(2.0, theme.accent),
+                                );
+                            }
+                            let ink = if selected || response.hovered() {
+                                theme.foreground
+                            } else {
+                                theme.muted
+                            };
+                            let mut job = egui::text::LayoutJob::simple(
+                                category.label().into(),
+                                FontId::proportional(12.0),
+                                ink,
+                                (rect.width() - 20.).max(1.),
+                            );
+                            job.wrap.max_rows = 1;
+                            let text = nav_ui.painter().layout_job(job);
+                            nav_ui.painter().galley(
+                                rect.left_center() + Vec2::new(10., -text.size().y * 0.5),
+                                text,
+                                ink,
+                            );
+                            response.widget_info(|| {
+                                egui::WidgetInfo::selected(
+                                    egui::WidgetType::SelectableLabel,
+                                    true,
+                                    selected,
+                                    category.label(),
+                                )
+                            });
+                            if response
+                                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                .clicked()
+                            {
+                                self.category = category;
+                            }
+                        }
                     });
-                    if response
-                        .on_hover_cursor(egui::CursorIcon::PointingHand)
-                        .clicked()
-                    {
-                        self.category = category;
-                    }
-                }
+                // Leave the one-pixel rail divider visible between both surfaces.
+                let content_surface =
+                    Rect::from_min_max(nav.right_top() + Vec2::X, body.right_bottom());
+                ui.painter().rect_filled(content_surface, 0.0, theme.panel);
+                let title_rect = Rect::from_min_size(
+                    content_surface.min,
+                    Vec2::new(content_surface.width(), 44.0),
+                );
+                let mut title_job = egui::text::LayoutJob::simple(
+                    self.category.label().into(),
+                    FontId::proportional(16.0),
+                    theme.foreground,
+                    (title_rect.width() - 40.0).max(1.0),
+                );
+                title_job.wrap.max_rows = 1;
+                let title = ui.painter().layout_job(title_job);
+                ui.painter().galley(
+                    title_rect.left_center() + Vec2::new(20.0, -title.size().y * 0.5),
+                    title,
+                    theme.foreground,
+                );
+                ui.painter()
+                    .hline(title_rect.x_range(), title_rect.bottom(), divider);
                 let panel = Rect::from_min_max(
-                    Pos2::new(nav.right() + 20.0, body.top() + 16.0),
+                    Pos2::new(content_surface.left() + 20.0, title_rect.bottom() + 12.0),
                     body.max - Vec2::new(20.0, 12.0),
                 );
                 let mut panel_ui = ui.new_child(
@@ -207,6 +252,10 @@ impl SettingsWindow {
                         .max_rect(panel),
                 );
                 panel_ui.set_clip_rect(panel.intersect(ui.clip_rect()));
+                panel_ui.visuals_mut().panel_fill = theme.panel;
+                panel_ui.spacing_mut().interact_size.y = 24.0;
+                panel_ui.spacing_mut().slider_width = 110.0_f32.min(panel.width() * 0.26);
+                panel_ui.spacing_mut().item_spacing = Vec2::new(10.0, 4.0);
                 egui::ScrollArea::vertical()
                     .id_salt(("settings-category-scroll", self.category))
                     .auto_shrink([false, false])
@@ -231,33 +280,6 @@ impl SettingsWindow {
         self.position = Some(position);
         response.response.rect
     }
-}
-fn section(ui: &mut egui::Ui, label: &str) {
-    if ui.cursor().min.y > ui.min_rect().top() + 10.0 {
-        ui.add_space(12.0);
-    }
-    ui.strong(label);
-    ui.separator();
-    ui.add_space(3.0);
-}
-fn row(ui: &mut egui::Ui, label: &str, control: impl FnOnce(&mut egui::Ui)) {
-    let width = ui.available_width();
-    ui.horizontal_top(|ui| {
-        ui.allocate_ui_with_layout(
-            Vec2::new(width * 0.43, 22.0),
-            Layout::left_to_right(Align::Center),
-            |ui| {
-                ui.label(label);
-            },
-        );
-        ui.allocate_ui_with_layout(
-            Vec2::new(width * 0.57 - ui.spacing().item_spacing.x, 22.0),
-            Layout::left_to_right(Align::Center),
-            control,
-        );
-    })
-    .response
-    .help_fallback(|| format!("{label}\n{}", help::control_description(label)));
 }
 impl SymphosApp {
     pub(super) fn show_settings(&mut self, ctx: &egui::Context, frame: &AnalysisFrame) {
@@ -285,128 +307,94 @@ impl SymphosApp {
         let mut dismiss = false;
         match category {
             Category::Theme => {
+                section(ui, "Interface appearance");
+                row(ui, "Theme", |ui| {
+                    crate::dropdown::ComboBox::from_id_salt("settings-theme")
+                        .width(ui.available_width())
+                        .truncate()
+                        .selected_text(self.appearance.theme.label())
+                        .show_ui(ui, |ui| {
+                            for choice in ThemeChoice::ALL {
+                                ui.selectable_value(
+                                    &mut self.appearance.theme,
+                                    choice,
+                                    choice.label(),
+                                )
+                                .on_hover_text(choice.description());
+                            }
+                        });
+                });
+                row(ui, "Theme preview", |ui| {
+                    let preview = self.appearance.theme.resolve(&self.automatic_theme);
+                    let (rect, _) = ui
+                        .allocate_exact_size(Vec2::new(ui.available_width(), 22.0), Sense::hover());
+                    let colors = [
+                        preview.background,
+                        preview.panel,
+                        preview.navigation,
+                        preview.foreground,
+                        preview.accent,
+                        preview.accent_alt,
+                    ];
+                    let width = rect.width() / colors.len() as f32;
+                    for (i, color) in colors.into_iter().enumerate() {
+                        let swatch = Rect::from_min_size(
+                            rect.min + Vec2::X * (i as f32 * width),
+                            Vec2::new(width, rect.height()),
+                        );
+                        ui.painter().rect_filled(swatch, 0., color);
+                    }
+                    ui.painter().rect_stroke(
+                        rect,
+                        1.,
+                        ui.visuals().widgets.inactive.bg_stroke,
+                        egui::StrokeKind::Inside,
+                    );
+                });
+                ui.weak("The interface theme is independent of your visualizers’ colors.");
                 section(ui, "Default visualizer colors");
-                ui.label("Use each sketch’s own palette or choose one for all new sketches. Saved scenes keep their colors.");
-                if ui
-                    .selectable_label(
-                        self.appearance.default_palette == crate::colors::Palette::Theme,
-                        "Use each sketch’s palette",
-                    )
-                    .clicked()
-                {
-                    self.appearance.default_palette = crate::colors::Palette::Theme;
-                }
+                ui.weak("Default colors uses each sketch’s own palette. Choose another starting palette for new visualizers.");
                 ui.push_id("default-visualizer-palette", |ui| {
                     self.appearance.default_palette.controls(ui);
                 });
-                section(ui, "GUI theme");
-                ui.label("Style the app's navigation, panels and controls independently of visualizer colors.");
-                let width = (ui.available_width() - ui.spacing().item_spacing.x) * 0.5;
-                for choices in ThemeChoice::ALL.chunks(2) {
-                    ui.horizontal(|ui| {
-                        for &choice in choices {
-                            let preview = choice.resolve(&self.automatic_theme);
-                            let (rect, response) =
-                                ui.allocate_exact_size(Vec2::new(width, 62.0), Sense::click());
-                            let painter = ui.painter();
-                            painter.rect_filled(rect, 2.0, preview.navigation);
-                            painter.rect_stroke(
-                                rect,
-                                2.0,
-                                Stroke::new(
-                                    1.0,
-                                    if self.appearance.theme == choice {
-                                        self.theme.accent
-                                    } else {
-                                        ui.visuals().widgets.noninteractive.bg_stroke.color
-                                    },
-                                ),
-                                egui::StrokeKind::Inside,
-                            );
-                            painter.text(
-                                rect.left_top() + Vec2::new(12.0, 7.0),
-                                egui::Align2::LEFT_TOP,
-                                choice.label(),
-                                FontId::proportional(12.0),
-                                preview.foreground,
-                            );
-                            painter.text(
-                                rect.left_top() + Vec2::new(12.0, 23.0),
-                                egui::Align2::LEFT_TOP,
-                                choice.description(),
-                                FontId::proportional(11.0),
-                                preview.muted,
-                            );
-                            for (i, color) in [
-                                preview.background,
-                                preview.panel,
-                                preview.accent,
-                                preview.accent_alt,
-                            ]
-                            .into_iter()
-                            .enumerate()
-                            {
-                                painter.circle_filled(
-                                    rect.left_bottom() + Vec2::new(17.0 + i as f32 * 18.0, -12.0),
-                                    4.5,
-                                    color,
-                                );
-                            }
-                            response.widget_info(|| {
-                                egui::WidgetInfo::labeled(
-                                    egui::WidgetType::RadioButton,
-                                    true,
-                                    format!("{} theme", choice.label()),
-                                )
-                            });
-                            if response.clicked() {
-                                self.appearance.theme = choice;
-                            }
-                        }
-                    });
-                }
-                ui.small(if cfg!(target_os = "linux") {
-                    "Automatic follows your current Omarchy palette."
-                } else {
-                    "Automatic uses the default Symphos palette."
+                row(ui, "Selected visualizer", |ui| {
+                    if ui
+                        .add_enabled(self.tiles.is_some(), egui::Button::new("Edit colors"))
+                        .clicked()
+                    {
+                        self.inspect_panel(self.selected_pane);
+                        self.panes[self.selected_pane]
+                            .select_inspector_section(crate::modules::SettingsSection::Appearance);
+                        dismiss = true;
+                    }
                 });
-                if ui
-                    .add_enabled(
-                        self.tiles.is_some(),
-                        egui::Button::new("Edit selected component colors"),
-                    )
-                    .clicked()
-                {
-                    self.inspect_panel(self.selected_pane);
-                    self.panes[self.selected_pane]
-                        .select_inspector_section(crate::modules::SettingsSection::Appearance);
-                    dismiss = true;
-                }
             }
             Category::Display => {
-                section(ui, "Display performance");
+                section(ui, "Display");
                 row(ui, "Target frame rate", |ui| {
-                    crate::dropdown::ComboBox::from_id_salt("display-fps").selected_text(format!("{} FPS", self.render_fps)).show_ui(ui, |ui| {
+                    crate::dropdown::ComboBox::from_id_salt("display-fps").width(ui.available_width()).truncate().selected_text(format!("{} FPS", self.render_fps)).show_ui(ui, |ui| {
                         for rate in [30, 60, 90, 120] { ui.selectable_value(&mut self.render_fps, rate, format!("{rate} FPS")); }
                     }).response.help_text("Global display target, saved on this computer. Does not change audio analysis or project settings. Actual FPS depends on GPU load and display refresh rate.");
                 });
 
-                section(ui, "Unattended playback");
-                ui.add_enabled_ui(crate::power::KeepAwake::supported(), |ui| {
-                    ui.checkbox(&mut self.appearance.keep_awake,"Keep display and computer awake during playback")
+                row(ui, "Keep awake during playback", |ui| {
+                    ui.add_enabled_ui(crate::power::KeepAwake::supported(), |ui| {
+                    ui.checkbox(&mut self.appearance.keep_awake,"Enabled")
                         .help_text("Prevent automatic idle sleep while any pane is playing or recording. Releases when all panes are paused, when disabled, or on quit. Saved on this computer. Closing the laptop lid and choosing Sleep still follow macOS rules.");
+                    });
                 });
-                ui.small(if crate::power::KeepAwake::supported() {
-                    self.power.status()
-                } else {
-                    "Keep awake is currently available on macOS."
+                row(ui, "Sleep prevention", |ui| {
+                    ui.add(
+                        egui::Label::new(if crate::power::KeepAwake::supported() {
+                            self.power.status()
+                        } else {
+                            "macOS only"
+                        })
+                        .truncate(),
+                    )
+                    .on_hover_text(self.power.status());
                 });
-                if ui.button("Open performance diagnostics").clicked() {
-                    self.performance.open = true;
-                    dismiss = true;
-                }
-
-                section(ui, "Display");
+                section(ui, "Interface");
                 let mut zoom = self
                     .pending_zoom
                     .unwrap_or_else(|| self.appearance.ui_scale.unwrap_or(self.automatic_scale))
@@ -426,10 +414,12 @@ impl SymphosApp {
                 if commit {
                     self.appearance.ui_scale = self.pending_zoom.take();
                 }
-                if ui.small_button("Use default zoom").clicked() {
-                    self.appearance.ui_scale = None;
-                    self.pending_zoom = None;
-                }
+                row(ui, "Zoom default", |ui| {
+                    if ui.button("Reset zoom").clicked() {
+                        self.appearance.ui_scale = None;
+                        self.pending_zoom = None;
+                    }
+                });
                 row(ui, "Application fullscreen", |ui| {
                     if ui
                         .button(if self.fullscreen {
@@ -443,6 +433,9 @@ impl SymphosApp {
                     }
                 });
                 section(ui, "Workspace");
+                row(ui, "Panel gaps", |ui| {
+                    ui.checkbox(&mut self.appearance.show_panel_gaps, "Show gaps");
+                });
                 row(ui, "Pane titles and controls", |ui| {
                     ui.checkbox(&mut self.appearance.pane_headers_on_hover, "Show only on hover")
                         .help_text("Reveal each pane's title, drag handle and actions while the pointer is over it. Turn off to keep them visible. Saved on this computer.");
@@ -453,12 +446,22 @@ impl SymphosApp {
                 row(ui, "Info View / hover help", |ui| {
                     ui.checkbox(&mut self.help_open, "Show");
                 });
-                if ui.button("Balance pane sizes").clicked()
-                    && let Some(tree) = &mut self.tiles
-                {
-                    equalize_splits(tree);
-                }
-                ui.small("Use the top scene menu to recall complete setups or open the visual preset library. File → Save Project saves all scenes.");
+                row(ui, "Pane sizes", |ui| {
+                    if ui
+                        .add_enabled(self.tiles.is_some(), egui::Button::new("Balance panes"))
+                        .clicked()
+                        && let Some(tree) = &mut self.tiles
+                    {
+                        equalize_splits(tree);
+                    }
+                });
+                section(ui, "Diagnostics");
+                row(ui, "Performance", |ui| {
+                    if ui.button("Open diagnostics").clicked() {
+                        self.performance.open = true;
+                        dismiss = true;
+                    }
+                });
             }
             Category::Audio => {
                 section(ui, "Audio source");
@@ -470,10 +473,13 @@ impl SymphosApp {
                     } else {
                         "Use demo audio"
                     };
-                    if ui
-                        .add_enabled(!self.recording.active(), egui::Button::new(action))
-                        .clicked()
-                    {
+                    let mut switch = false;
+                    row(ui, "Development audio", |ui| {
+                        switch = ui
+                            .add_enabled(!self.recording.active(), egui::Button::new(action))
+                            .clicked();
+                    });
+                    if switch {
                         let analysis = self
                             .engine
                             .analysis()
@@ -502,10 +508,9 @@ impl SymphosApp {
                 row(ui, "Capture source", |ui| {
                     self.source_selector(ui);
                 });
-                #[cfg(target_os = "macos")]
-                ui.small("For simultaneous hardware inputs, create an audio source in Signals and select an interface and its channels. macOS may ask for microphone access when you select a hardware input.");
                 row(ui, "Capture status", |ui| {
-                    ui.label(self.status.label());
+                    ui.add(egui::Label::new(self.status.label()).truncate())
+                        .on_hover_text(self.status.label());
                 });
                 row(ui, "Format", |ui| {
                     ui.label(format!(
@@ -520,12 +525,16 @@ impl SymphosApp {
                         20.0 * frame.mix_rms.max(1e-9).log10()
                     ));
                 });
-                if ui
-                    .add_enabled(
-                        self.selected_node.is_some(),
-                        egui::Button::new("Retry audio capture"),
-                    )
-                    .clicked()
+                let mut retry = false;
+                row(ui, "Connection", |ui| {
+                    retry = ui
+                        .add_enabled(
+                            self.selected_node.is_some(),
+                            egui::Button::new("Retry capture"),
+                        )
+                        .clicked();
+                });
+                if retry
                     && let Some(source) = self
                         .sources
                         .iter()
@@ -538,13 +547,15 @@ impl SymphosApp {
                 }
                 #[cfg(target_os = "macos")]
                 {
+                    section(ui, "Audio interfaces");
+                    ui.weak("For simultaneous hardware inputs, create an audio source in Signals and select an interface and its channels. macOS may request microphone access.");
                     section(ui, "macOS permissions");
-                    ui.label("Allow Symphos in System Settings → Privacy & Security → Screen & System Audio Recording. After enabling permission, retry capture.");
+                    ui.weak("In System Settings, open Privacy & Security, then Screen & System Audio Recording. Allow Symphos and retry capture.");
                 }
                 #[cfg(target_os = "linux")]
                 {
                     section(ui, "Linux capture");
-                    ui.label("System output and microphone sources are provided by PipeWire. Choose the output monitor for computer playback.");
+                    ui.weak("PipeWire provides system output and microphone sources. Choose the output monitor for computer playback.");
                 }
             }
             Category::Controller => {
@@ -562,9 +573,12 @@ impl SymphosApp {
             Category::Midi => {
                 if let Some(midi) = &mut self.midi_runtime {
                     midi.settings(ui);
+                } else {
+                    section(ui, "MIDI inputs");
+                    ui.weak("MIDI input is unavailable.");
                 }
                 section(ui, "Controller mappings · current scene");
-                ui.label("Right-click a parameter or assigned macro and choose Learn MIDI controller. Move an absolute knob, fader, or pad to assign it.");
+                ui.weak("Right-click a parameter or assigned macro and choose Learn MIDI controller, then move a hardware control.");
                 if self.scene_macros.midi.is_empty() {
                     ui.weak("No direct controller mappings in this scene.");
                 }
@@ -640,6 +654,8 @@ impl SymphosApp {
                 section(ui, "Frequency analysis");
                 row(ui, "FFT size", |ui| {
                     crate::dropdown::ComboBox::from_id_salt("settings-fft")
+                        .width(ui.available_width())
+                        .truncate()
                         .selected_text(settings.fft_size.to_string())
                         .show_ui(ui, |ui| {
                             for size in FFT_SIZES {
@@ -649,6 +665,8 @@ impl SymphosApp {
                 });
                 row(ui, "FFT window", |ui| {
                     crate::dropdown::ComboBox::from_id_salt("settings-window")
+                        .width(ui.available_width())
+                        .truncate()
                         .selected_text(settings.window.label())
                         .show_ui(ui, |ui| {
                             for w in WindowFunction::ALL {
@@ -665,6 +683,8 @@ impl SymphosApp {
                 });
                 row(ui, "Analysis rate", |ui| {
                     crate::dropdown::ComboBox::from_id_salt("settings-rate")
+                        .width(ui.available_width())
+                        .truncate()
                         .selected_text(format!("{} Hz", settings.analysis_fps))
                         .show_ui(ui, |ui| {
                             for rate in [30, 60, 90, 120] {
@@ -676,7 +696,7 @@ impl SymphosApp {
                             }
                         });
                 });
-                ui.small("FFT size trades time resolution for frequency detail. Changing size, window, or analysis channel clears captured histories.");
+                ui.weak("FFT size trades time resolution for frequency detail. Changing size, window, or channel clears captured histories.");
                 *self
                     .engine
                     .analysis()
@@ -697,44 +717,56 @@ impl SymphosApp {
                         &mut self.global_bar.channel,
                     );
                 });
-                if ui.button("Reset peak / clip hold").clicked() {
-                    self.global_bar.reset_meter_hold();
-                }
+                row(ui, "Peak / clip hold", |ui| {
+                    if ui.button("Reset meters").clicked() {
+                        self.global_bar.reset_meter_hold();
+                    }
+                });
                 row(ui, "Dropped samples", |ui| {
                     ui.label(frame.dropped_samples.to_string());
                 });
-                if ui
-                    .button(if self.show_inspector {
-                        "Close FFT diagnostics"
-                    } else {
-                        "Open FFT diagnostics"
-                    })
-                    .clicked()
-                {
-                    self.show_inspector = !self.show_inspector;
-                    dismiss = self.show_inspector;
-                }
+                row(ui, "FFT diagnostics", |ui| {
+                    if ui
+                        .button(if self.show_inspector {
+                            "Close FFT diagnostics"
+                        } else {
+                            "Open FFT diagnostics"
+                        })
+                        .clicked()
+                    {
+                        self.show_inspector = !self.show_inspector;
+                        dismiss = self.show_inspector;
+                    }
+                });
             }
             Category::Help => {
                 section(ui, "Help");
-                if ui
-                    .button(crate::shortcuts::platform_label(
-                        "Keyboard shortcuts · Ctrl+K",
-                    ))
-                    .clicked()
-                {
-                    self.show_shortcuts = true;
-                    dismiss = true;
-                }
-                if ui
-                    .button(format!("Issue log ({})", crate::issues::count()))
-                    .clicked()
-                {
-                    self.show_issues = true;
-                    dismiss = true;
-                }
+                row(ui, "Keyboard shortcuts", |ui| {
+                    if ui
+                        .button(crate::shortcuts::platform_label("View · Ctrl+K"))
+                        .clicked()
+                    {
+                        self.show_shortcuts = true;
+                        dismiss = true;
+                    }
+                });
+                row(ui, "Issue log", |ui| {
+                    if ui
+                        .button(format!("View issues ({})", crate::issues::count()))
+                        .clicked()
+                    {
+                        self.show_issues = true;
+                        dismiss = true;
+                    }
+                });
                 section(ui, "About Symphos");
-                build_details(ui);
+                row(ui, "Version", |ui| {
+                    ui.label(env!("CARGO_PKG_VERSION"));
+                });
+                row(ui, "Build", |ui| {
+                    ui.add(egui::Label::new(env!("SYMPHOS_BUILD_ID")).truncate())
+                        .on_hover_text(env!("SYMPHOS_BUILD_ID"));
+                });
                 row(ui, "Platform", |ui| {
                     ui.label(format!(
                         "{} / {}",
@@ -744,6 +776,17 @@ impl SymphosApp {
                 });
                 row(ui, "Current theme", |ui| {
                     ui.label(&self.theme.name);
+                });
+                row(ui, "Build information", |ui| {
+                    if ui.button("Copy build info").clicked() {
+                        ui.ctx().copy_text(format!(
+                            "Symphos {} · build {} · {}/{}",
+                            env!("CARGO_PKG_VERSION"),
+                            env!("SYMPHOS_BUILD_ID"),
+                            std::env::consts::OS,
+                            std::env::consts::ARCH
+                        ));
+                    }
                 });
             }
         }
@@ -822,11 +865,11 @@ mod tests {
             &ctx,
             vec![egui::Event::PointerMoved(start), pointer(start, true)],
         );
-        let end = start + Vec2::new(85.0, 60.0);
+        let end = start + Vec2::new(85.0, 45.0);
         render(&mut dialog, &ctx, vec![egui::Event::PointerMoved(end)]);
         let moved = render(&mut dialog, &ctx, vec![pointer(end, false)]);
         assert!(
-            (moved.min - rect.min - Vec2::new(85.0, 60.0)).length() < 2.0,
+            (moved.min - rect.min - Vec2::new(85.0, 45.0)).length() < 2.0,
             "{rect:?} -> {moved:?}"
         );
         let body = moved.min + Vec2::new(230.0, 330.0);
@@ -862,7 +905,7 @@ mod tests {
         };
         render(&mut dialog, &ctx, vec![]);
         let rect = render(&mut dialog, &ctx, vec![]);
-        let audio = rect.min + Vec2::new(80.0, 40.0 + 12.0 + 39.0 * 2.0 + 18.0);
+        let audio = rect.min + Vec2::new(80.0, 40.0 + 12.0 + 35.0 * 2.0 + 16.0);
         render(
             &mut dialog,
             &ctx,

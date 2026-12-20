@@ -373,9 +373,10 @@ impl Recorder {
         rect: egui::Rect,
         target: &str,
         interactive: bool,
+        fill: bool,
     ) -> bool {
         self.session.as_mut().is_some_and(|s| {
-            s.armed && !s.stopping && s.output.preview_pane(ui, rect, target, interactive)
+            s.armed && !s.stopping && s.output.preview_pane(ui, rect, target, interactive, fill)
         })
     }
     #[allow(clippy::too_many_arguments)]

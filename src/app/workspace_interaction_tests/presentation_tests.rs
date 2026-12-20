@@ -129,6 +129,24 @@ fn render_pane_source_views() {
 }
 
 #[test]
+#[ignore = "requires Metal or Vulkan to inspect settings and pane edges"]
+fn render_settings_and_edge_to_edge_panes() {
+    for name in [
+        "settings-theme",
+        "settings-display",
+        "settings-audio",
+        "settings-midi",
+        "settings-controller",
+        "settings-analysis",
+        "settings-help",
+        "pane-gaps",
+        "pane-flat",
+    ] {
+        render_studio(name, workspace_ui::BrowserTab::Visualizers);
+    }
+}
+
+#[test]
 #[ignore = "sustained GPU and editor performance test"]
 fn benchmark_master_editor() {
     use crate::recording::render::tests::block_on;
@@ -278,7 +296,23 @@ fn render_studio(name: &str, tab: workspace_ui::BrowserTab) {
     app.output = crate::output::Window::new(Some(state.clone()));
     app.manager.library_open = true;
     app.manager.browser_tab = tab;
-    if name == "pane-source-views" {
+    if name.starts_with("settings-") || matches!(name, "pane-gaps" | "pane-flat") {
+        app.appearance.theme = crate::theme::ThemeChoice::Live;
+        app.theme = app.appearance.theme.resolve(&app.automatic_theme);
+        app.manager.library_open = false;
+        app.scene_macros.open = false;
+        app.appearance.show_panel_gaps = name != "pane-flat";
+        app.settings_window.open = name.starts_with("settings-");
+        app.settings_window.category = match name {
+            "settings-display" => settings::Category::Display,
+            "settings-audio" => settings::Category::Audio,
+            "settings-midi" => settings::Category::Midi,
+            "settings-controller" => settings::Category::Controller,
+            "settings-analysis" => settings::Category::Analysis,
+            "settings-help" => settings::Category::Help,
+            _ => settings::Category::Theme,
+        };
+    } else if name == "pane-source-views" {
         app.manager.library_open = false;
         app.scene_macros.open = false;
     } else if matches!(
@@ -377,6 +411,7 @@ fn render_studio(name: &str, tab: workspace_ui::BrowserTab) {
     for size in [[1440, 900], [900, 680], [640, 510]] {
         let ctx = egui::Context::default();
         apply_style(&ctx, &app.theme);
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new("visual-output-format"), state.target_format));
         app.sidebar_open = size[0] >= 1200;
         let screen = egui_wgpu::ScreenDescriptor {
             size_in_pixels: size,
@@ -430,9 +465,14 @@ fn render_studio(name: &str, tab: workspace_ui::BrowserTab) {
                     ..Default::default()
                 },
                 |ui| {
+                    ui.painter()
+                        .rect_filled(ui.max_rect(), 0., app.theme.background);
                     app.render_outputs(ui.ctx(), &frame);
                     let rect = ui.available_rect_before_wrap();
                     app.workspace_view(ui, rect, &frame, Instant::now());
+                    if app.settings_window.open {
+                        app.show_settings(ui.ctx(), &frame);
+                    }
                 },
             );
             paint_editor(&state, &ctx, &screen, &view, out);

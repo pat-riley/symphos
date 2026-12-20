@@ -845,8 +845,12 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
     }
 
     fn source_selector(&mut self, ui: &mut egui::Ui) -> egui::Response {
-        let (response, choice) =
-            audio_source_picker(ui, &self.sources, self.selected_node.as_deref());
+        let (response, choice) = audio_source_picker(
+            ui,
+            &self.sources,
+            self.selected_node.as_deref(),
+            ui.available_width(),
+        );
         if let Some(source) = choice {
             self.source_manually_selected = true;
             if self.selected_node.as_deref() != Some(source.node_name.as_str()) {
@@ -1250,8 +1254,8 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
             && frame.sequence > 0
             && self.engine.analysis().is_current(frame);
         let painter = ui.painter_at(rect);
-        // A single background spans the header, content padding and rounded edges.
-        // Keep foreground layout inset without restarting gradients at the canvas.
+        // One background spans the entire pane. Header and chart annotations have
+        // their own layout; full-canvas visualizers render right up to the edge.
         if presentation {
             self.background.paint(ui, rect);
         } else {
@@ -1287,11 +1291,9 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
         let mut child = ui.new_child(
             egui::UiBuilder::new()
                 .id_salt(("pane", index))
-                .max_rect(if presentation { rect } else { rect.shrink(8.0) }),
+                .max_rect(rect),
         );
-        child.set_clip_rect(
-            (if presentation { rect } else { rect.shrink(1.0) }).intersect(ui.clip_rect()),
-        );
+        child.set_clip_rect(rect.intersect(ui.clip_rect()));
         child.spacing_mut().interact_size.y = 24.0;
         child.spacing_mut().item_spacing.x = 6.0;
         child.spacing_mut().button_padding = Vec2::new(6.0, 3.0);
@@ -1302,18 +1304,16 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
         ));
         // Full-canvas visualizers continue beneath the transparent header. Leave
         // chart annotations below it so axes and instrument labels stay readable.
-        let mut canvas = if presentation { rect } else { rect.shrink(8.0) };
-        if !presentation
-            && content != pane_menu::PaneContent::Master
-            && matches!(
-                self.panes[source].kind,
-                ModuleKind::Spectrum
-                    | ModuleKind::Waveform
-                    | ModuleKind::Spectrogram
-                    | ModuleKind::Stereometer
-                    | ModuleKind::Oscilloscope
-            )
-        {
+        let mut canvas = rect;
+        let instrument = matches!(
+            self.panes[source].kind,
+            ModuleKind::Spectrum
+                | ModuleKind::Waveform
+                | ModuleKind::Spectrogram
+                | ModuleKind::Stereometer
+                | ModuleKind::Oscilloscope
+        );
+        if !presentation && content != pane_menu::PaneContent::Master && instrument {
             canvas.min.y += 24.0 + child.spacing().item_spacing.y + 3.0;
         }
         let background_id = egui::Id::new(crate::background::PANE_PAINTED);
@@ -1343,16 +1343,19 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
         } else if canvas.width() >= 24.0 && canvas.height() >= 24.0 {
             let id = self.panes[source].instance_id();
             let interactive = index == source || child.rect_contains_pointer(canvas);
+            let fill = !instrument && !self.panes[source].is_media();
             let mut rendered = false;
             // A shared layer is rendered at the largest displayed size, even
             // if its Master thumbnail is currently small.
             if self.recording.has_pane(id) {
                 rendered = self
                     .recording
-                    .preview_pane(&mut child, canvas, id, interactive);
+                    .preview_pane(&mut child, canvas, id, interactive, fill);
             } else if self.output.has_pane(id) {
                 self.output.note_preview(canvas, pixels_per_point, aspect);
-                rendered = self.output.preview(&mut child, canvas, id, interactive);
+                rendered = self
+                    .output
+                    .preview(&mut child, canvas, id, interactive, fill);
             } else if let Some(master) = self
                 .studio
                 .master_preview
@@ -1360,10 +1363,10 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
                 .filter(|p| p.has_pane(id))
             {
                 master.note_preview(canvas, pixels_per_point, aspect);
-                rendered = master.preview(&mut child, canvas, id, interactive);
+                rendered = master.preview(&mut child, canvas, id, interactive, fill);
             } else if let Some(preview) = self.studio.pane_previews.get_mut(&source) {
                 preview.note_preview(canvas, pixels_per_point, aspect);
-                rendered = preview.preview(&mut child, canvas, id, interactive);
+                rendered = preview.preview(&mut child, canvas, id, interactive, fill);
             }
             if !rendered {
                 self.panes[source].draw(&mut child, canvas, frame, &self.automatic_theme, live);
@@ -1439,6 +1442,7 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
             self.pane_highlighted = true;
         }
         if !presentation && self.appearance.show_panel_gaps {
+            workspace_ui::rounded_content_corners(ui, rect, 7.0, self.theme.background);
             painter.rect_stroke(
                 rect,
                 7.0,
@@ -2132,7 +2136,7 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
             header.min,
             Pos2::new(header.left() + left_width, header.bottom()),
         );
-        let right_width = if rect.width() >= 860. { 152. } else { 72. };
+        let right_width = if rect.width() >= 860. { 184. } else { 92. };
         let right = Rect::from_min_max(
             Pos2::new(header.right() - right_width, header.top()),
             header.max,
@@ -2255,6 +2259,23 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
                         }
                     },
                 );
+                let gear = icons::toolbar_toggle(
+                    ui,
+                    Icon::Settings,
+                    self.settings_window.open,
+                    workspace_ui::NAV_CONTROL_HEIGHT,
+                    &crate::shortcuts::platform_label("Settings · Ctrl+,"),
+                );
+                gear.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Settings")
+                });
+                #[cfg(test)]
+                ui.data_mut(|data| {
+                    data.insert_temp(egui::Id::new("test-settings-gear"), gear.rect)
+                });
+                if gear.clicked() {
+                    self.settings_window.open = true;
+                }
                 self.output_window_toggle(ui);
             });
         });
@@ -3179,7 +3200,7 @@ mod workspace_interaction_tests {
         let canvas = ctx
             .data(|d| d.get_temp::<Rect>(egui::Id::new(("test-pane-canvas", 0))))
             .unwrap();
-        assert_eq!(canvas, rect.shrink(8.0));
+        assert_eq!(canvas, rect);
         let title = output
             .shapes
             .iter()
@@ -3198,6 +3219,37 @@ mod workspace_interaction_tests {
         assert!(output.shapes[sculpture].clip_rect.contains_rect(canvas));
         if let egui::Shape::Text(t) = &output.shapes[title].shape {
             assert!(canvas.contains(t.pos), "the header must overlap the canvas");
+        }
+    }
+
+    #[test]
+    fn full_canvas_shaders_reach_pane_edges_in_both_gap_modes() {
+        let ctx = egui::Context::default();
+        ctx.data_mut(|d| {
+            d.insert_temp(
+                egui::Id::new("visual-output-format"),
+                eframe::egui_wgpu::wgpu::TextureFormat::Rgba8Unorm,
+            )
+        });
+        let mut app = app();
+        app.panes[0].kind = ModuleKind::Tunnel;
+        let rect = Rect::from_min_size(Pos2::new(20., 40.), Vec2::new(620., 440.));
+        for gaps in [true, false] {
+            app.appearance.show_panel_gaps = gaps;
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800., 600.))),
+                    ..Default::default()
+                },
+                |ui| app.pane(ui, 0, rect, &AnalysisFrame::default()),
+            );
+            assert_eq!(
+                ctx.data(|d| d.get_temp::<Rect>(egui::Id::new(("test-pane-canvas", 0)))),
+                Some(rect)
+            );
+            assert!(out.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Callback(callback) if callback.rect == rect) && shape.clip_rect.contains_rect(rect)));
+            assert_eq!(out.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Rect(r) if r.rect == rect && r.corner_radius == egui::CornerRadius::same(7) && r.stroke.width > 0.0)), gaps);
+            out.textures_delta.clear();
         }
     }
 
@@ -3283,7 +3335,7 @@ mod workspace_interaction_tests {
             output.textures_delta.clear();
             assert_eq!(
                 ctx.data(|d| d.get_temp::<Rect>(egui::Id::new(("test-pane-canvas", 0)))),
-                Some(left.shrink(8.0)),
+                Some(left),
                 "hovering must not resize the visualizer"
             );
             output
@@ -5463,6 +5515,9 @@ mod workspace_interaction_tests {
         assert_eq!(app.panes[0].last_capture, 42);
         app.appearance = AppearancePreferences::default();
         app.apply_appearance(&ctx);
+        assert_eq!(app.theme.name, "Live dark");
+        app.appearance.theme = crate::theme::ThemeChoice::Automatic;
+        app.apply_appearance(&ctx);
         let mut output = ctx.run_ui(Default::default(), |_| {});
         output.textures_delta.clear();
         assert_eq!(app.theme.name, "Ember");
@@ -5559,6 +5614,47 @@ mod workspace_interaction_tests {
         output.textures_delta.clear();
         assert!(!app.settings_window.open);
         assert_eq!(app.panel_fullscreen, Some(0));
+    }
+
+    #[test]
+    fn navigation_gear_opens_settings_at_supported_sizes() {
+        for width in [768.0, 1024.0, 1440.0] {
+            let mut app = app();
+            let ctx = egui::Context::default();
+            let render = |app: &mut SymphosApp, events| {
+                let mut out = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(width, 800.))),
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| {
+                        app.workspace_view(
+                            ui,
+                            ui.available_rect_before_wrap(),
+                            &AnalysisFrame::default(),
+                            Instant::now(),
+                        );
+                    },
+                );
+                out.textures_delta.clear();
+            };
+            render(&mut app, vec![]);
+            render(&mut app, vec![]);
+            let gear = ctx
+                .data(|d| d.get_temp::<Rect>(egui::Id::new("test-settings-gear")))
+                .unwrap();
+            assert!(ctx.content_rect().contains_rect(gear));
+            render(
+                &mut app,
+                vec![
+                    egui::Event::PointerMoved(gear.center()),
+                    button(gear.center(), true),
+                ],
+            );
+            render(&mut app, vec![button(gear.center(), false)]);
+            assert!(app.settings_window.open);
+        }
     }
 
     #[test]
@@ -6908,16 +7004,6 @@ fn settings_scroll_area(pane_index: usize, pane: &ModulePane) -> egui::ScrollAre
         .auto_shrink([false, false])
 }
 
-fn build_details(ui: &mut egui::Ui) {
-    ui.small(format!("Symphos {}", env!("CARGO_PKG_VERSION")));
-    ui.small(format!("Build {}", env!("SYMPHOS_BUILD_ID")));
-    if ui.small_button("Copy build info")
-        .help_text("Copy the version and source build identifier for issue reports or checking the installed app.")
-        .clicked() {
-        ui.ctx().copy_text(format!("Symphos {} · build {} · {}/{}", env!("CARGO_PKG_VERSION"), env!("SYMPHOS_BUILD_ID"), std::env::consts::OS, std::env::consts::ARCH));
-    }
-}
-
 struct WorkspaceLayout {
     dashboard: Rect,
     sidebar: Option<Rect>,
@@ -7006,6 +7092,7 @@ fn audio_source_picker(
     ui: &mut egui::Ui,
     sources: &[AudioSource],
     selected_node: Option<&str>,
+    width: f32,
 ) -> (egui::Response, Option<AudioSource>) {
     let selected = sources
         .iter()
@@ -7026,9 +7113,10 @@ fn audio_source_picker(
     let response = ui.scope(|ui| {
         // ComboBox::width is a minimum, not a maximum. Constrain the child UI
         // so long selected names truncate instead of moving the settings button.
-        ui.set_width(180.0);
+        let width = width.min(ui.available_width()).max(1.0);
+        ui.set_width(width);
         crate::dropdown::ComboBox::from_id_salt("audio-source")
-            .width(180.0).height(300.0).truncate().selected_text(label)
+            .width(width).height(300.0).truncate().selected_text(label)
             .show_ui(ui, |ui| {
                 ui.set_width(360.0);
                 ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
@@ -7679,7 +7767,8 @@ mod layout_tests {
                             ui.spacing_mut().interact_size.y = 26.0;
                             ui.spacing_mut().button_padding = Vec2::new(6.0, 4.0);
                             ui.style_mut().override_font_id = Some(FontId::proportional(13.0));
-                            let (response, result) = audio_source_picker(ui, &sources, selected);
+                            let (response, result) =
+                                audio_source_picker(ui, &sources, selected, 180.0);
                             picker_rect = response.rect;
                             choice = result;
                         });
