@@ -10,12 +10,18 @@ pub enum Icon {
     Sphere,
     Cylinder,
     Rings,
+    Rings2,
     Resonance,
     Cathedral,
     Asterion,
     Undertow,
     Tunnel,
     Hologram,
+    Aurelia,
+    Floraison,
+    Plume,
+    Caldera,
+    Cymatics2,
     Spectrogram,
     Oscilloscope,
     Veroni,
@@ -23,6 +29,7 @@ pub enum Icon {
     Flux,
     Inspector,
     Browser,
+    Folder,
     Media,
     Plus,
     LayerUp,
@@ -190,6 +197,17 @@ pub fn paint(ui: &egui::Ui, rect: Rect, icon: Icon, color: Color32) {
         ));
     };
     match icon {
+        Icon::Folder => {
+            line(&[
+                (2., 17.),
+                (2., 4.),
+                (8., 4.),
+                (10., 7.),
+                (18., 7.),
+                (18., 17.),
+                (2., 17.),
+            ]);
+        }
         Icon::GridView => {
             for (x, y) in [(3.0, 3.0), (11.0, 3.0), (3.0, 11.0), (11.0, 11.0)] {
                 painter.rect_stroke(
@@ -424,6 +442,73 @@ pub fn paint(ui: &egui::Ui, rect: Rect, icon: Icon, color: Color32) {
                 line(&[(10. + 3. * x, 10. + 3. * y), (10. + 9. * x, 10. + 9. * y)]);
             }
         }
+        Icon::Cymatics2 => {
+            for angle in [0., std::f32::consts::FRAC_PI_2] {
+                let points = (0..=64)
+                    .map(|i| {
+                        let a = i as f32 * std::f32::consts::TAU / 64.;
+                        p(10., 10.) + Vec2::angled(a) * (4.8 + 3.4 * (3. * a + angle * 2.).cos())
+                    })
+                    .collect();
+                painter.add(egui::Shape::line(points, stroke));
+            }
+        }
+        Icon::Caldera => {
+            for (y, r) in [(5., 9.), (10., 6.), (14., 3.5), (17., 1.5)] {
+                painter.add(egui::Shape::ellipse_stroke(
+                    p(10., y),
+                    Vec2::new(r, r * 0.34),
+                    stroke,
+                ));
+            }
+        }
+        Icon::Plume => {
+            for i in 0..3 {
+                let wave = (0..=24)
+                    .map(|j| {
+                        let t = j as f32 / 24.;
+                        p(
+                            5. + 5. * i as f32
+                                + 2.6 * (t * std::f32::consts::TAU + 0.3 * i as f32).sin(),
+                            18. - t * 16.,
+                        )
+                    })
+                    .collect();
+                painter.add(egui::Shape::line(wave, stroke));
+            }
+        }
+        Icon::Floraison => {
+            line(&[(10., 19.), (10., 4.)]);
+            for y in [6., 12.] {
+                for sign in [-1., 1.] {
+                    line(&[
+                        (10., y + 5.),
+                        (10. + sign * 5., y + 4.),
+                        (10. + sign * 8., y),
+                        (10. + sign * 3., y + 1.),
+                        (10., y + 5.),
+                    ]);
+                }
+            }
+            line(&[(7.5, 6.), (10., 1.), (12.5, 6.)]);
+        }
+        Icon::Aurelia => {
+            let dome = (0..=32)
+                .map(|i| {
+                    let (y, x) = (i as f32 * std::f32::consts::PI / 32.).sin_cos();
+                    p(10. + 8. * x, 11. - 8. * y)
+                })
+                .collect();
+            painter.add(egui::Shape::line(dome, stroke));
+            painter.add(egui::Shape::ellipse_stroke(
+                p(10., 11.),
+                Vec2::new(8., 2.),
+                stroke,
+            ));
+            line(&[(7., 13.), (6., 16.)]);
+            line(&[(10., 13.), (10., 18.)]);
+            line(&[(13., 13.), (14., 16.)]);
+        }
         Icon::Hologram => {
             let points = (0..120)
                 .map(|i| {
@@ -452,6 +537,18 @@ pub fn paint(ui: &egui::Ui, rect: Rect, icon: Icon, color: Color32) {
                         let t = i as f32 * std::f32::consts::TAU / 64.0;
                         let r = radius * (0.3 + 0.7 * t.cos().abs());
                         p(10.0 + r * t.cos(), 10.0 + r * t.sin())
+                    })
+                    .collect();
+                painter.add(egui::Shape::line(points, stroke));
+            }
+        }
+        Icon::Rings2 => {
+            for phase in [0., 2.094, 4.189] {
+                let points = (0..=48)
+                    .map(|i| {
+                        let t = i as f32 * std::f32::consts::TAU / 48.;
+                        let radius = 7. + 2. * (3. * t + phase).sin();
+                        p(10. + radius * t.cos(), 10. + radius * t.sin())
                     })
                     .collect();
                 painter.add(egui::Shape::line(points, stroke));

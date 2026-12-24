@@ -1321,6 +1321,474 @@ pub(crate) mod tests {
         assert!(block_on(scope.pop()).is_none());
     }
     #[test]
+    #[ignore = "requires GPU readback"]
+    fn aurelia_surface_readback() {
+        surface_readback(
+            crate::modules::ModuleKind::Aurelia,
+            [(7, 960, 720), (1, 720, 920), (12, 1280, 720)],
+        );
+    }
+    #[test]
+    #[ignore = "requires GPU readback"]
+    fn floraison_surface_readback() {
+        surface_readback(
+            crate::modules::ModuleKind::Floraison,
+            [(5, 960, 1080), (1, 720, 920), (8, 1280, 720)],
+        );
+    }
+    #[test]
+    #[ignore = "requires GPU readback"]
+    fn plume_surface_readback() {
+        surface_readback(
+            crate::modules::ModuleKind::Plume,
+            [(64, 960, 1200), (32, 720, 920), (96, 1280, 720)],
+        );
+    }
+    #[test]
+    #[ignore = "requires GPU readback"]
+    fn caldera_surface_readback() {
+        surface_readback(
+            crate::modules::ModuleKind::Caldera,
+            [(7, 820, 1260), (3, 720, 720), (12, 1280, 720)],
+        );
+    }
+    #[test]
+    #[ignore = "requires GPU readback"]
+    fn cymatics2_surface_readback() {
+        surface_readback(
+            crate::modules::ModuleKind::Cymatics2,
+            [
+                (0, 960, 960),
+                (1, 740, 900),
+                (2, 1024, 720),
+                (3, 960, 960),
+                (4, 3840, 2160),
+                (5, 960, 960),
+            ],
+        );
+    }
+    #[test]
+    #[ignore = "requires GPU readback"]
+    fn strata_surface_readback() {
+        surface_readback(
+            crate::modules::ModuleKind::Strata,
+            [(1, 960, 960), (0, 1280, 720), (2, 820, 1060), (3, 960, 960)],
+        );
+    }
+    #[test]
+    #[ignore = "requires GPU readback"]
+    fn veroni_surface_readback() {
+        surface_readback(
+            crate::modules::ModuleKind::Veroni,
+            [(106, 960, 960), (48, 820, 1060), (240, 1280, 720)],
+        );
+    }
+    #[test]
+    #[ignore = "requires GPU readback"]
+    fn classic_rings_surface_readback() {
+        surface_readback(crate::modules::ModuleKind::Rings, [(6, 960, 960)]);
+    }
+    #[test]
+    #[ignore = "requires GPU readback"]
+    fn rings2_surface_readback() {
+        surface_readback(
+            crate::modules::ModuleKind::Rings2,
+            [(9, 960, 960), (4, 720, 960), (12, 1280, 720)],
+        );
+    }
+    #[test]
+    #[ignore = "requires GPU readback"]
+    fn tunnel_surface_readback() {
+        surface_readback(
+            crate::modules::ModuleKind::Tunnel,
+            [(0, 960, 960), (1, 1280, 720), (2, 720, 960), (3, 960, 960)],
+        );
+    }
+    #[test]
+    #[ignore = "requires GPU readback"]
+    fn hologram_surface_readback() {
+        surface_readback(
+            crate::modules::ModuleKind::Hologram,
+            [(9, 960, 960), (10, 960, 960), (0, 1280, 720), (5, 720, 960)],
+        );
+    }
+    fn surface_readback<const N: usize>(
+        kind: crate::modules::ModuleKind,
+        cases: [(usize, u32, u32); N],
+    ) {
+        use crate::modules::{ModulePane, ModuleSettings};
+        let instance = wgpu::Instance::default();
+        let state = block_on(egui_wgpu::RenderState::create(
+            &Default::default(),
+            &instance,
+            None,
+            Default::default(),
+        ))
+        .unwrap();
+        let scope = state.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let theme = crate::theme::AppTheme::default();
+        let stats = Arc::new(Stats::default());
+        let (send, receive) = std::sync::mpsc::sync_channel(3);
+        let name = kind.label().to_lowercase().replace(' ', "");
+        let env = format!("SYMPHOS_{}", name.to_uppercase());
+        let dir = std::env::var_os(format!("{env}_PREVIEWS"));
+        let quiet = crate::analysis::test_audio_frame(&[]);
+        for (count, width, height) in cases {
+            let mut output = Output::new(state.clone(), [width, height], 60);
+            let mut pane = ModulePane::new_with_palette(kind, crate::colors::Palette::Theme);
+            let mut settings = pane.copy_settings();
+            match &mut settings {
+                ModuleSettings::Aurelia(s) => s.count = count,
+                ModuleSettings::Floraison(s) => s.stems = count,
+                ModuleSettings::Cymatics2(s) => s.apply_look(count),
+                ModuleSettings::Strata(s) => s.form = count,
+                ModuleSettings::Rings(s) | ModuleSettings::Rings2(s) => s.rings = count,
+                ModuleSettings::Tunnel(s) => {
+                    s.form = count;
+                    s.tunnel_motion.axial = count > 1;
+                }
+                ModuleSettings::Hologram(s) => {
+                    s.form = count;
+                    if count < 9 {
+                        s.sections.view = 3;
+                    }
+                }
+                ModuleSettings::Veroni(s) => s.cells = count as u32,
+                ModuleSettings::Caldera(s) => s.facets = count,
+                ModuleSettings::Plume(s) => s.lanes = count,
+                _ => unreachable!(),
+            }
+            pane.apply_macro_settings(&settings);
+            let mut before = None;
+            // Optional silent render for visual review. Animate the synthetic
+            // analyzer input, keeping both projections on the same time base.
+            let mut movie = std::env::var_os(format!("{env}_RAW"))
+                .filter(|_| count == cases[0].0)
+                .map(|path| std::fs::File::create(path).unwrap());
+            let end = if movie.is_some() { 600 } else { 63 };
+            let start = std::time::Instant::now();
+            for tick in 0..=end {
+                let t = tick as f32 / 60.;
+                let pulse = (-6. * (t * 1.7).fract()).exp();
+                let mut audio = if tick == 0 {
+                    quiet.clone()
+                } else {
+                    crate::analysis::test_audio_frame(&[
+                        (75., 0.25 * pulse),
+                        (220. * (1. + t.sin() * 0.5), 0.056),
+                        (510. * (2. - (t * 3.).sin()), 0.078),
+                        (2300. * (1. + 0.8 * (t * 1.8).sin()), 0.04),
+                        (8900., 0.05 * pulse),
+                    ])
+                };
+                audio.sequence = tick + 1;
+                if tick == end - 1 {
+                    pane.toggle_freeze(&audio, std::time::Instant::now());
+                }
+                match &mut settings {
+                    ModuleSettings::Aurelia(s)
+                        if tick == end || (movie.is_some() && tick == 300) =>
+                    {
+                        s.spectrogram = !s.spectrogram;
+                        pane.apply_macro_settings(&settings);
+                    }
+                    ModuleSettings::Rings(_) if tick == end => {
+                        pane.apply_palette(crate::colors::Palette::TidalGlass);
+                    }
+                    ModuleSettings::Rings2(s) if tick == end => {
+                        s.band_focus = 0.;
+                        s.ribbon = 0.;
+                        pane.apply_macro_settings(&settings);
+                    }
+                    ModuleSettings::Tunnel(s) if tick == end || movie.is_some() && tick == 300 => {
+                        s.form = (s.form + 3) % 4;
+                        // A frozen placement edit should reuse the captured wave history.
+                        if tick != end {
+                            s.tunnel_motion.axial = !s.tunnel_motion.axial;
+                        }
+                        pane.apply_macro_settings(&settings);
+                    }
+                    ModuleSettings::Hologram(s)
+                        if tick == end || movie.is_some() && tick == 300 =>
+                    {
+                        s.form = if s.form == 9 { 10 } else { 9 };
+                        pane.apply_macro_settings(&settings);
+                    }
+                    ModuleSettings::Cymatics2(s)
+                        if tick == end || (movie.is_some() && tick > 0 && tick % 200 == 0) =>
+                    {
+                        s.apply_look(if tick == end {
+                            (count + 1) % 6
+                        } else if tick == 200 {
+                            3
+                        } else {
+                            5
+                        });
+                        pane.apply_macro_settings(&settings);
+                    }
+                    ModuleSettings::Strata(s)
+                        if tick == end || (movie.is_some() && tick > 0 && tick % 200 == 0) =>
+                    {
+                        s.form = (s.form + 1) % 4;
+                        pane.apply_macro_settings(&settings);
+                    }
+                    ModuleSettings::Veroni(_) if tick == end => {
+                        pane.apply_palette(crate::colors::Palette::CoralReef);
+                    }
+                    ModuleSettings::Caldera(s) if tick == end => {
+                        s.spectrogram = false;
+                        s.throat = 0.48;
+                        s.elevation = 0.91;
+                        pane.apply_macro_settings(&settings);
+                    }
+                    ModuleSettings::Plume(s) if tick == end => {
+                        s.width = 0.48;
+                        s.aperture = 0.;
+                        pane.apply_macro_settings(&settings);
+                    }
+                    ModuleSettings::Floraison(s) if tick == end || movie.is_some() => {
+                        s.bloom = if tick == end {
+                            0.
+                        } else {
+                            0.8 - 0.72 * (-(t - 4.).powi(2) * 1.1).exp()
+                        };
+                        s.yaw = t * 0.24;
+                        pane.apply_macro_settings(&settings);
+                    }
+                    _ => {}
+                }
+                let save = tick == 0 || tick >= end - 1;
+                output.draw(
+                    &mut pane,
+                    &audio,
+                    &theme,
+                    true,
+                    t as f64,
+                    (save || movie.is_some()).then_some(&send),
+                    &stats,
+                );
+                state
+                    .device
+                    .poll(wgpu::PollType::wait_indefinitely())
+                    .unwrap();
+                if save || movie.is_some() {
+                    let video = receive
+                        .recv_timeout(std::time::Duration::from_secs(5))
+                        .unwrap();
+                    let mut bytes = video.pixels.packed(width as usize);
+                    if let Some(file) = &mut movie
+                        && tick < end
+                    {
+                        use std::io::Write;
+                        file.write_all(&bytes).unwrap();
+                    }
+                    if save {
+                        // Wire layers and individual sites cover little of a silent frame.
+                        // Check for both bright details and broad coverage of dimmer lines.
+                        let sparse = matches!(
+                            kind,
+                            crate::modules::ModuleKind::Veroni
+                                | crate::modules::ModuleKind::Strata
+                                | crate::modules::ModuleKind::Rings
+                                | crate::modules::ModuleKind::Rings2
+                        );
+                        let mut lit = 0;
+                        let mut highlights = 0;
+                        for pixel in bytes.as_chunks_mut::<4>().0 {
+                            pixel.swap(0, 2);
+                            let peak = pixel[0].max(pixel[1]).max(pixel[2]);
+                            lit += u32::from(peak > if sparse { 32 } else { 100 });
+                            highlights += u32::from(peak > 100);
+                        }
+                        // Classic Rings dims its thin traces in silence. Check
+                        // for the resting outline, then for live highlights.
+                        let visible = if kind == crate::modules::ModuleKind::Rings {
+                            lit > width * height / 250
+                                && if tick == 0 {
+                                    highlights == 0
+                                } else {
+                                    highlights > 100
+                                }
+                        } else {
+                            lit > width * height / 100 && highlights > 100
+                        };
+                        assert!(
+                            visible,
+                            "{name} {count} frame {tick}: {lit} lit pixels, {highlights} highlights"
+                        );
+                        if let Some(dir) = &dir {
+                            std::fs::create_dir_all(dir).unwrap();
+                            image::save_buffer(
+                                std::path::Path::new(dir)
+                                    .join(format!("{name}-{count}-{tick}.png")),
+                                &bytes,
+                                width,
+                                height,
+                                image::ColorType::Rgba8,
+                            )
+                            .unwrap();
+                        }
+                        if tick == end - 1 {
+                            before = Some(bytes);
+                        } else if tick == end {
+                            let changed = bytes
+                                .iter()
+                                .zip(before.as_ref().unwrap())
+                                .filter(|(x, y)| x.abs_diff(**y) > 8)
+                                .count();
+                            assert!(
+                                changed > (width * height) as usize / 100,
+                                "surface didn't change"
+                            );
+                        }
+                    }
+                }
+                if tick < end - 1 {
+                    let deadline =
+                        start + std::time::Duration::from_secs_f64((tick + 1) as f64 / 60.);
+                    std::thread::sleep(
+                        deadline.saturating_duration_since(std::time::Instant::now()),
+                    );
+                }
+            }
+        }
+        assert_eq!(block_on(scope.pop()).map(|e| e.to_string()), None);
+    }
+    #[test]
+    #[ignore = "requires a compute GPU and synchronous readback"]
+    fn magno_render_and_quality() {
+        use crate::modules::{ModuleKind, ModulePane, ModuleSettings};
+        let instance = wgpu::Instance::default();
+        let state = block_on(egui_wgpu::RenderState::create(
+            &Default::default(),
+            &instance,
+            None,
+            Default::default(),
+        ))
+        .unwrap();
+        let scope = state.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let theme = crate::theme::AppTheme::default();
+        let mut audio = crate::analysis::test_audio_frame(&[
+            (72., 0.22),
+            (220., 0.09),
+            (850., 0.08),
+            (2800., 0.04),
+            (6800., 0.018),
+        ]);
+        let quiet = crate::analysis::AnalysisFrame::default();
+        let dir = std::env::var_os("SYMPHOS_MAGNO_PREVIEWS");
+        let [width, height] = [1280, 720];
+        let mut output = Output::new(state.clone(), [width, height], 60);
+        let stats = Arc::new(Stats::default());
+        let (send, receive) = std::sync::mpsc::sync_channel(3);
+        for (form, quality) in [(0, 1), (1, 0), (2, 2), (0, 3)] {
+            let mut pane = ModulePane::new(ModuleKind::Magno2);
+            let mut settings = pane.copy_settings();
+            let ModuleSettings::Magno2(s) = &mut settings else {
+                unreachable!()
+            };
+            s.form = form;
+            s.quality = quality;
+            pane.apply_macro_settings(&settings);
+            let mut times = Vec::new();
+            let mut quiet_sum = 0;
+            let mut preview = std::env::var_os("SYMPHOS_MAGNO_RAW")
+                .filter(|_| quality == 1)
+                .map(|path| std::fs::File::create(path).unwrap());
+            let mut signal = audio.clone();
+            for tick in 0..if preview.is_some() { 420 } else { 90 } {
+                let start = std::time::Instant::now();
+                audio.sequence = tick + 1;
+                if tick >= 90 {
+                    // A silent frequency sweep through the five detectors.
+                    signal.sequence = tick + 1;
+                    let n = (tick - 90) / 22;
+                    let age = ((tick - 90) % 22) as f32;
+                    let hz = [72., 850., 220., 2800., 6800.][n as usize % 5];
+                    for (bin, base) in Arc::make_mut(&mut signal.bins)
+                        .iter_mut()
+                        .zip(audio.bins.iter())
+                    {
+                        let gain = if (bin.frequency_hz - hz).abs() < 25. {
+                            1.5 * (-age / 8.).exp()
+                        } else {
+                            0.21
+                        };
+                        bin.magnitude = base.magnitude * gain;
+                        bin.dbfs = base.dbfs + 20. * gain.log10();
+                    }
+                }
+                output.draw(
+                    &mut pane,
+                    if tick < 32 {
+                        &quiet
+                    } else if tick < 90 {
+                        &audio
+                    } else {
+                        &signal
+                    },
+                    &theme,
+                    true,
+                    tick as f64 / 60.,
+                    Some(&send),
+                    &stats,
+                );
+                state
+                    .device
+                    .poll(wgpu::PollType::wait_indefinitely())
+                    .unwrap();
+                let video = receive
+                    .recv_timeout(std::time::Duration::from_secs(5))
+                    .unwrap();
+                if tick > 8 {
+                    times.push(start.elapsed().as_secs_f64() * 1000.);
+                }
+                if let Some(file) = &mut preview {
+                    use std::io::Write;
+                    file.write_all(&video.pixels.packed(width as usize))
+                        .unwrap();
+                }
+                if matches!(tick, 31 | 35 | 54 | 89 | 175 | 302 | 415) {
+                    let mut bytes = video.pixels.packed(width as usize);
+                    let mut sum = 0u64;
+                    for pixel in bytes.as_chunks_mut::<4>().0 {
+                        pixel.swap(0, 2);
+                        sum += pixel[..3].iter().map(|&v| u64::from(v)).sum::<u64>();
+                    }
+                    if tick == 31 {
+                        quiet_sum = sum;
+                    }
+                    if tick == 35 {
+                        assert!(sum > quiet_sum, "no response to an onset");
+                    }
+                    if let Some(dir) = &dir {
+                        std::fs::create_dir_all(dir).unwrap();
+                        image::save_buffer(
+                            std::path::Path::new(dir).join(format!("magno-{quality}-{tick}.png")),
+                            &bytes,
+                            width,
+                            height,
+                            image::ColorType::Rgba8,
+                        )
+                        .unwrap();
+                    }
+                }
+                if let Some(wait) =
+                    std::time::Duration::from_secs_f64(1. / 60.).checked_sub(start.elapsed())
+                {
+                    std::thread::sleep(wait);
+                }
+            }
+            times.sort_by(f64::total_cmp);
+            eprintln!(
+                "Magno 2 tier {quality} with readback median {:.2} ms, p95 {:.2} ms",
+                times[times.len() / 2],
+                times[times.len() * 95 / 100]
+            );
+        }
+        assert_eq!(block_on(scope.pop()).map(|e| e.to_string()), None);
+    }
+    #[test]
     #[ignore = "native GPU art/response/quality verification"]
     fn imagined_worlds_and_cymatics_contact_sheets() {
         use crate::modules::{ModuleKind, ModulePane, ModuleSettings};

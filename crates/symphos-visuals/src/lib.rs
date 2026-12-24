@@ -8,12 +8,13 @@ pub mod cymatics_gpu;
 pub mod dream;
 mod gpu;
 pub mod particle_waves;
+pub mod plume;
 pub use gpu::{Library, OrbitalGpu};
 
 /// Aligned shader ABI; each row is a WGSL vec4. Explicit rows avoid Rust/WGSL
 /// padding ambiguity. CPU settings and GPU runtime state are deliberately separate.
 #[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Frame {
     pub clock: [f32; 4],  // dt, time, count, reset
     pub flock: [f32; 4],  // cohesion, alignment, separation, speed
@@ -100,6 +101,10 @@ mod tests {
             ),
             dream::BUNDLED_SHADER,
             dream::STUDIO_SHADER,
+            dream::AURELIA_SHADER,
+            dream::CALDERA_SHADER,
+            dream::FLORAISON_SHADER,
+            plume::SHADER,
             concat!(
                 include_str!("gradient.wgsl"),
                 "\n",
@@ -108,27 +113,11 @@ mod tests {
             include_str!("spectral_bloom_feedback.wgsl"),
             include_str!("particle_waves_blit.wgsl"),
             include_str!("cymatics_blit.wgsl"),
-            concat!(
-                include_str!("orbital.wgsl"),
-                "\n",
-                include_str!("optics.wgsl"),
-                "\n",
-                include_str!("gradient.wgsl")
-            ),
-            concat!(
-                include_str!("post.wgsl"),
-                "\n",
-                include_str!("optics.wgsl"),
-                "\n",
-                include_str!("gradient.wgsl")
-            ),
-            concat!(
-                include_str!("paths.wgsl"),
-                "\n",
-                include_str!("optics.wgsl"),
-                "\n",
-                include_str!("gradient.wgsl")
-            ),
+            gpu::ORBITAL,
+            gpu::POST,
+            gpu::PATHS,
+            gpu::MAGNO,
+            gpu::MAGNO_POST,
         ] {
             let module = naga::front::wgsl::parse_str(code).unwrap();
             naga::valid::Validator::new(

@@ -51,6 +51,14 @@
       "entrypoint": "Rings"
     },
     {
+      "id": "io.symphos.studio.rings2",
+      "name": "3D Rings 2",
+      "summary": "Braided ribbons driven by separate frequency bands",
+      "category": "three_dimensional",
+      "settings_version": 1,
+      "entrypoint": "Rings2"
+    },
+    {
       "id": "io.symphos.studio.lotus-flower",
       "name": "Lotus Flower",
       "summary": "Spectrum-driven petal layers",
@@ -65,6 +73,14 @@
       "category": "three_dimensional",
       "settings_version": 1,
       "entrypoint": "Filament"
+    },
+    {
+      "id": "io.symphos.studio.floraison",
+      "name": "Floraison",
+      "summary": "A climbing spiral of spectral petals",
+      "category": "three_dimensional",
+      "settings_version": 1,
+      "entrypoint": "Floraison"
     },
     {
       "id": "io.symphos.studio.strata",
@@ -89,6 +105,22 @@
       "category": "particles",
       "settings_version": 1,
       "entrypoint": "Orbital"
+    },
+    {
+      "id": "io.symphos.studio.magno-2",
+      "name": "Magno 2",
+      "summary": "Luminous flocks, magnetic vortices and stellar flares",
+      "category": "particles",
+      "settings_version": 1,
+      "entrypoint": "Magno2"
+    },
+    {
+      "id": "io.symphos.studio.plume",
+      "name": "Plume",
+      "summary": "Feathered currents with floating spectral strokes",
+      "category": "particles",
+      "settings_version": 1,
+      "entrypoint": "Plume"
     },
     {
       "id": "io.symphos.studio.particle-waves",
@@ -121,6 +153,30 @@
       "category": "surfaces",
       "settings_version": 1,
       "entrypoint": "Cymatics"
+    },
+    {
+      "id": "io.symphos.studio.aurelia",
+      "name": "Aurelia",
+      "summary": "Swimming glass bells with spectral membranes",
+      "category": "surfaces",
+      "settings_version": 1,
+      "entrypoint": "Aurelia"
+    },
+    {
+      "id": "io.symphos.studio.caldera",
+      "name": "Caldera",
+      "summary": "A collapsing fractal of refracted spectral history",
+      "category": "surfaces",
+      "settings_version": 1,
+      "entrypoint": "Caldera"
+    },
+    {
+      "id": "io.symphos.studio.cymatics2",
+      "name": "Cymatics 2",
+      "summary": "Standing waves sculpt a bed of fine, sound-driven sand",
+      "category": "surfaces",
+      "settings_version": 1,
+      "entrypoint": "Cymatics2"
     },
     {
       "id": "io.symphos.studio.hologram",

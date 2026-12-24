@@ -10,8 +10,8 @@ impl SymphosApp {
             || self.studio.rename_channel.is_some()
             || crate::color_picker::is_open(ctx)
             || self.project_dialog.open
-            || self.project_dialog.pending_new
-            || self.project_dialog.pending_open.is_some()
+            || self.project_dialog.pending.is_some()
+            || self.project_browser.open
             || self.show_shortcuts
             || self.show_issues
             || self.show_inspector
@@ -24,6 +24,44 @@ impl SymphosApp {
         use Action::*;
         let editing = crate::shortcuts::editing_text(ctx);
         let blocked = self.workspace_menu_blocked(ctx);
+        let recent_available = match action {
+            OpenRecent(index) => self
+                .project_browser
+                .recent_menu()
+                .get(index)
+                .is_some_and(|project| project.available),
+            RecoverRecent(index) => self
+                .project_browser
+                .recent_menu()
+                .get(index)
+                .is_some_and(|project| project.recoverable),
+            ClearRecent => !self.project_browser.recent_menu().is_empty(),
+            NoRecent | NoRecovery => false,
+            _ => true,
+        };
+        if !recent_available {
+            return ItemState::enabled(false);
+        }
+        if matches!(
+            action,
+            Projects
+                | New
+                | NewFromTemplate
+                | Open
+                | OpenRecent(_)
+                | RecoverRecent(_)
+                | ClearRecent
+        ) {
+            let available = if self.project_browser.open {
+                self.project_dialog.pending.is_none()
+                    && !self.project_dialog.open
+                    && !self.settings_window.open
+                    && ctx.memory(|m| m.top_modal_layer().is_none())
+            } else {
+                !blocked
+            };
+            return ItemState::enabled(available && !editing);
+        }
         if matches!(action, Undo | Redo) {
             return ItemState::enabled(
                 editing
@@ -264,6 +302,22 @@ impl SymphosApp {
                     }
                 }
             }
+            Projects => {
+                self.open_project_browser(false);
+            }
+            NewFromTemplate => self.open_project_browser(true),
+            OpenRecent(index) | RecoverRecent(index) => {
+                if let Some(path) = self.project_browser.recent_path(index) {
+                    let replacement = if matches!(action, RecoverRecent(_)) {
+                        crate::project::Replacement::Previous(path)
+                    } else {
+                        crate::project::Replacement::Open(path)
+                    };
+                    self.request_project_replacement(ctx, replacement);
+                }
+            }
+            ClearRecent => self.project_browser.clear_recent(&self.storage.dir),
+            NoRecent | NoRecovery => {}
             New | Open | Save | SaveAs | Settings => self.project_action(ctx, action),
             Cut => ctx.send_viewport_cmd(egui::ViewportCommand::RequestCut),
             Copy => ctx.send_viewport_cmd(egui::ViewportCommand::RequestCopy),

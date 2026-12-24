@@ -90,10 +90,10 @@ is organized into one of these groups:
 
 - **Primitives:** Frequency spectrum, Waveform, Spectrogram, Stereometer and
   Oscilloscope.
-- **3D Visualizations:** 3D Waterfall, 3D Sphere, 3D Cylinder, 3D Rings, Lotus Flower
+- **3D Visualizations:** 3D Waterfall, 3D Sphere, 3D Cylinder, 3D Rings, 3D Rings 2, Lotus Flower
   and Strata.
 - **Particles & Flow:** Flux, Orbital, Particle Waves and Spectral Bloom.
-- **Surfaces & Patterns:** Veroni and Cymatics.
+- **Surfaces & Patterns:** Veroni, Cymatics and Cymatics 2.
 - **Shader Visuals:** MilkDrop.
 
 Each category header can be collapsed or expanded and remembers its state while
@@ -154,9 +154,14 @@ The right inspector has four sections, including editable audio mappings:
 | Section | Controls |
 | --- | --- |
 | Geometry | 12–240 cells, repeatable pattern seed, clustering, corner softness |
-| Flow & Motion | Speed, drift, turbulence, swirl, breathing |
+| Flow & Motion | Dance, inertia, speed, drift, turbulence, swirl, breathing |
 | Audio mappings | Frequency bands, movement/appearance destinations, level/gated/transient response, graphical ADSR |
-| Appearance | Shared gradients and custom swatches, cell outlines/tint, edge width/opacity/response, point size/response, glow, connections and reach |
+| Appearance | Shared gradients and custom swatches, cell outlines/tint, edge width/opacity/response, point size/response, glow, light trails, connections and reach |
+
+Each point has momentum. **Dance** controls the effect of audio on its
+velocity. **Inertia** lets it glide through brief changes in direction.
+**Light trails** show the path of each site. Turn off Cell outlines and
+lower the cell fill to isolate the moving points.
 
 Default mappings use bass for cell expansion, mids for swirling flow, and highs
 for fine turbulence. Brightness and point size have independent mappings. Open
@@ -164,8 +169,7 @@ for fine turbulence. Brightness and point size have independent mappings. Open
 For a calmer result, reduce Ambient motion and Flow speed, then increase the
 selected route's Release. Audio amount zero leaves only ambient flow.
 **Flow speed = 0** stops the flow clock while audio can still deform the cells;
-use the pane's **Pause** button to hold the entire visual still. Colors include
-Electric lime (default), Glacial blue, Ember, and the current theme accent.
+use the pane's **Pause** button to hold the entire visual still. New panes use the Aurora gradient by default.
 
 Settings save in component presets, full-view presets, and the last workspace.
 Animation time, current energy envelopes, and point positions are transient.
@@ -175,10 +179,11 @@ settings without changing their existing layout or component settings.
 ## Strata visualizer
 
 **Strata** is under **New component**, or choose **Strata chamber** in the
-preset browser. It turns audio into a suspended sculpture: ivory-to-coral wire
-membranes, drifting luminous dust, and slowly tumbling faceted grains inside a
-faint volume frame. The reference's layered mesh and granular structure inspire
-the design; it is an artistic energy-driven field, not a physical filter model.
+preset browser. Each layer responds to its own frequency range. Choose
+**Iris** for fluted discs, **Atoll** for rings with an open center,
+**Membrane** for rectangular sheets, or **Folded silk** for ridges.
+Turn up **Echo wave** to see each attack travel to the edge of its layer.
+**Surface sparks** follow the moving sheets.
 
 Its inspector controls are organized into six sections:
 
@@ -187,8 +192,8 @@ Its inspector controls are organized into six sections:
 | Geometry | 2–12 layers, mesh detail, width, depth, stack height, sag, edge tension |
 | Flow & Motion | Motion speed, ripple frequency, turbulence, layer twist |
 | Audio mappings | Automatic frequency bands or individual layer targets, bend/ripple/shimmer, brightness, graphical ADSR |
-| Particles | Dust count, wire grains, repeatable seed, lift, spread, grain radius, dust size, trails |
-| Appearance | Shared gradients and custom swatches (legacy Kiln/Glacier/Pearl/theme presets retained), wire width, mesh/particle opacity, glow, membrane/frame/hint toggles |
+| Particles | Dust count, surface sparks, repeatable seed, lift, spread, spark radius, dust size, trails |
+| Appearance | Shared gradients and custom swatches (legacy Kiln/Glacier/Pearl/theme presets retained), cross threads, layer color, rim light, wire width, mesh/particle opacity, glow, membrane/frame/hint toggles |
 | Camera | Rotation, elevation, zoom, auto orbit, orbit speed |
 
 The default layer mappings distribute 20 Hz–20 kHz logarithmically from bass at
@@ -211,10 +216,9 @@ available while paused. Auto orbit runs independently of **Motion speed**; set
 **Audio amount** to zero for ambient motion alone. Presets contain settings only;
 animation clocks and captured audio are never serialized.
 
-For a quieter composition, reduce Dust count and Wire grains, lower Mesh opacity,
+For a quieter composition, reduce Dust count and Surface sparks, lower Mesh opacity,
 and use a long Release. For a dense architectural look, increase Mesh detail;
-more layers and finer grids cost more to render. The default seven layers and
-24 grid divisions keep the structure readable without filling every gap.
+more layers and finer grids cost more to render. Use **Cross threads** to switch between delicate parallel lines and a woven grid.
 
 Strata uses the existing analysis stream and native renderer on Mac and Linux.
 It adds no audio devices or platform dependencies. Existing six- and seven-module

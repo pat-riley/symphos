@@ -33,18 +33,23 @@ macro_rules! module_settings {
     };
 }
 
+mod aurelia;
+mod caldera;
 mod camera;
 mod camera_gizmo;
 mod camera_motion;
 mod creative;
 mod cymatics;
+mod cymatics2;
 mod dream;
 pub(crate) mod external;
 mod filament;
+mod floraison;
 mod flux;
 mod frequency;
 #[cfg(test)]
 mod inspector_tests;
+mod magno;
 mod media_component;
 mod milkdrop;
 mod orbital;
@@ -52,6 +57,7 @@ mod oscilloscope;
 mod particle_waves;
 pub(crate) mod performance;
 mod plot_grid;
+mod plume;
 pub(crate) mod registered;
 mod resonance;
 mod retro;
@@ -143,11 +149,18 @@ pub enum ModuleKind {
     Hologram,
     Image,
     Video,
+    Magno2,
+    Aurelia,
+    Floraison,
+    Plume,
+    Caldera,
+    Cymatics2,
+    Rings2,
     External,
 }
 
 impl ModuleKind {
-    pub const ALL: [Self; 26] = [
+    pub const ALL: [Self; 33] = [
         Self::Waterfall,
         Self::Spectrum,
         Self::Waveform,
@@ -174,6 +187,13 @@ impl ModuleKind {
         Self::Hologram,
         Self::Image,
         Self::Video,
+        Self::Magno2,
+        Self::Aurelia,
+        Self::Floraison,
+        Self::Plume,
+        Self::Caldera,
+        Self::Cymatics2,
+        Self::Rings2,
     ];
 
     pub fn label(self) -> &'static str {
@@ -198,8 +218,15 @@ impl ModuleKind {
             Self::Cymatics => Icon::Resonance,
             Self::Milkdrop => Icon::Flux,
             Self::Orbital => Icon::Flux,
+            Self::Magno2 => Icon::Rings,
+            Self::Aurelia => Icon::Aurelia,
+            Self::Floraison => Icon::Floraison,
+            Self::Plume => Icon::Plume,
+            Self::Caldera => Icon::Caldera,
+            Self::Cymatics2 => Icon::Cymatics2,
             Self::Resonance => Icon::Resonance,
             Self::Rings => Icon::Rings,
+            Self::Rings2 => Icon::Rings2,
             Self::Cylinder => Icon::Cylinder,
             Self::Sphere => Icon::Sphere,
             Self::Waterfall => Icon::Waterfall,
@@ -241,10 +268,28 @@ impl ModuleKind {
                 "A branching crystalline organism unfolds through recursive space. Incoming frequency bands reshape different generations, from coral intelligence to crystalline recursion and orbital seeds. Artistic distance-field sculpture, not a biological simulation."
             }
             Self::Tunnel => {
-                "Fly through successive luminous spectrum gates. Place the frequency bars all around you, overhead or along the side walls. Bass accelerates flight and treble lights the guide rails."
+                "Fly through the spectrum. Silk gates blend the bars into sheets and Fluting folds the walls. Choose Axial ripples to send each sound toward you."
+            }
+            Self::Cymatics2 => {
+                "Sand dances across a resonating plate. Choose a pattern in Geometry, then adjust the grain response in Particles."
+            }
+            Self::Caldera => {
+                "A luminous fractal funnel folds in on itself. Sound wraps around the rim and travels inward through smaller reflections."
+            }
+            Self::Plume => {
+                "Featherlike strokes drift up a folding current. Each lane carries one part of the spectrum. Sound releases strokes into eddies and springs pull them back."
+            }
+            Self::Floraison => {
+                "Spirals of petals open to separate bands of the spectrum. New sound enters at the tips and rolls down the growing stems. Drag to rotate or map Bloom to conduct the whole plant."
+            }
+            Self::Aurelia => {
+                "Translucent bells swim upward. Each rim carries a full frequency spectrum. Switch to Spectrogram to watch past sounds travel toward the crown."
+            }
+            Self::Magno2 => {
+                "A flock of luminous particles curls around spinning magnetic cores. Bass moves the cores, mids twist the currents and treble ignites the dust. Drag to orbit, scroll to zoom."
             }
             Self::Hologram => {
-                "Interfering waves form a luminous volume. Explore the full field, slice it through the equator or meridian, or watch all three views in sync."
+                "Spectral echoes carry sound from the core to the surface. Try Nautilus or Binary star, then choose Field + sections to see the same waves in two cross sections."
             }
             Self::Undertow => {
                 "Perforated membranes flow through a spectral aperture. Explore tidal rings, a gyroid reef and twin vortices. Audio stretches local surfaces while an independent internal current carries them through space."
@@ -273,6 +318,9 @@ impl ModuleKind {
             Self::Rings => {
                 "Live waveforms flow around configurable orbital, concentric, or stacked rings. Choose stereo or Mid/Side input, shape the audio displacement, and rotate freely in 3D."
             }
+            Self::Rings2 => {
+                "Braid live waveforms into ribbons. Raise Band focus to give each ring its own pitch range, from bass on the inside to treble on the outside. Drag to rotate."
+            }
             Self::Cylinder => {
                 "Frequency wraps around the cylinder; history flows down its length; level displaces the radius. Shape the rims, launch axial ripples, and drag to rotate freely."
             }
@@ -298,7 +346,7 @@ impl ModuleKind {
                 "A dancing 3D particle cloud pulled into colorful currents by moving attraction points. Bass expands the cloud, mids drive swirl, and highs add scatter. Drag to orbit; Shift-drag to roll; scroll to zoom."
             }
             Self::Strata => {
-                "Suspended wire membranes, drifting dust and tumbling grains. Bass bends the layers, mids drive ripples, and highs illuminate the particles. Drag to orbit; scroll to zoom; double-click to reset the view."
+                "A stack of membranes tuned from bass to treble. Sound sends ripples through each layer and lights its surface. Drag to orbit or scroll to zoom."
             }
             Self::Veroni => {
                 "A flowing Voronoi mesh with luminous sites. Bass expands the cells, mids bend the flow, and highs animate fine detail. Open the inspector to shape its motion and appearance."
@@ -369,6 +417,7 @@ pub enum ModuleSettings {
     Sphere(spectral_surface::SurfaceSettings),
     Cylinder(spectral_surface::SurfaceSettings),
     Rings(rings::RingsSettings),
+    Rings2(rings::RingsSettings),
     Resonance(resonance::ResonanceSettings),
     Cathedral(Box<dream::Settings>),
     Asterion(Box<dream::Settings>),
@@ -391,6 +440,12 @@ pub enum ModuleSettings {
     Flux(flux::FluxSettings),
     Image(media_component::ImageSettings),
     Video(media_component::VideoSettings),
+    Magno2(Box<magno::Settings>),
+    Aurelia(Box<aurelia::Settings>),
+    Floraison(Box<floraison::Settings>),
+    Plume(Box<plume::Settings>),
+    Caldera(Box<caldera::Settings>),
+    Cymatics2(Box<cymatics2::Settings>),
 }
 
 impl ModuleSettings {
@@ -415,6 +470,18 @@ impl ModuleSettings {
             return Ok(serde_json::json!({"External": settings}));
         }
         match self {
+            // Projects omit untouched optional groups, but macros must still
+            // find the fields when a control reaches zero or loads at default.
+            Self::Tunnel(s) if s.tunnel_motion == Default::default() => {
+                let mut doc = serde_json::to_value(self)?;
+                doc["Tunnel"]["tunnel_motion"] = serde_json::to_value(s.tunnel_motion)?;
+                Ok(doc)
+            }
+            Self::Hologram(s) if s.sections == Default::default() => {
+                let mut doc = serde_json::to_value(self)?;
+                doc["Hologram"]["sections"] = serde_json::to_value(s.sections)?;
+                Ok(doc)
+            }
             Self::Waterfall(settings) => {
                 serde_json::to_value(Self::Waterfall(settings.without_image()))
             }
@@ -472,6 +539,12 @@ impl ModuleSettings {
             Self::External { .. } => ModuleKind::External,
             Self::Image(_) => ModuleKind::Image,
             Self::Video(_) => ModuleKind::Video,
+            Self::Magno2(_) => ModuleKind::Magno2,
+            Self::Aurelia(_) => ModuleKind::Aurelia,
+            Self::Floraison(_) => ModuleKind::Floraison,
+            Self::Plume(_) => ModuleKind::Plume,
+            Self::Caldera(_) => ModuleKind::Caldera,
+            Self::Cymatics2(_) => ModuleKind::Cymatics2,
             Self::Orbital(_) => ModuleKind::Orbital,
             Self::Milkdrop(_) => ModuleKind::Milkdrop,
             Self::Cymatics(_) => ModuleKind::Cymatics,
@@ -485,6 +558,7 @@ impl ModuleSettings {
             Self::Filament(_) => ModuleKind::Filament,
             Self::Resonance(_) => ModuleKind::Resonance,
             Self::Rings(_) => ModuleKind::Rings,
+            Self::Rings2(_) => ModuleKind::Rings2,
             Self::Cylinder(_) => ModuleKind::Cylinder,
             Self::Sphere(_) => ModuleKind::Sphere,
             Self::Waterfall(_) => ModuleKind::Waterfall,
@@ -525,7 +599,10 @@ pub struct PaneState {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub(crate) channel_name: String,
     pub kind: ModuleKind,
-    #[serde(deserialize_with = "decode_sections")]
+    #[serde(
+        serialize_with = "serialize_bank",
+        deserialize_with = "decode_sections"
+    )]
     pub sections: [usize; ModuleKind::ALL.len()],
     #[serde(default)]
     pub orbital_inspector_version: u8,
@@ -543,6 +620,15 @@ impl PaneState {
                 .as_ref()
                 .is_some_and(|id| self.external.records.contains_key(id))
     }
+}
+
+// Serde only implements array serialization through 32 elements. Keep
+// both catalog-sized arrays encoded as sequences as the catalog grows.
+pub(crate) fn serialize_bank<T: serde::Serialize, S: serde::Serializer>(
+    values: &[T; ModuleKind::ALL.len()],
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serde::Serialize::serialize(values.as_slice(), serializer)
 }
 
 // Upgrade workspaces and view presets from earlier component schemas.
@@ -2252,6 +2338,13 @@ impl ModulePane {
                     | ModuleKind::SpectralBloom
                     | ModuleKind::Image
                     | ModuleKind::Video
+                    | ModuleKind::Magno2
+                    | ModuleKind::Aurelia
+                    | ModuleKind::Floraison
+                    | ModuleKind::Plume
+                    | ModuleKind::Caldera
+                    | ModuleKind::Cymatics2
+                    | ModuleKind::Rings2
             )
         {
             ui.painter().text(

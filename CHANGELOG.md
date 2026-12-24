@@ -5,6 +5,39 @@ All notable changes to Symphos will be documented here. The project follows
 
 ## [Unreleased]
 
+- Restore the original 3D Rings and add 3D Rings 2 with braided ribbons,
+  independent frequency ranges and a separate bank of macro mappings.
+- Add smooth gates and twisting folds to both Spectrum Tunnel motion modes.
+- Add Nautilus and Binary star to Holographic Knot with moving spectral echoes
+  and glass ridges. Both GPU fields now offer a 2160-pixel preview budget.
+
+- Add Cymatics 2 with six standing-wave presets, adjustable sand transport
+  and independent responses to sound across eight frequency ranges.
+- Add four Strata forms and traveling ripples. Replace floating wire shapes
+  with sparks that follow the surface of each layer.
+- Give Veroni particles inertia, local currents and adjustable trails.
+
+- Add Caldera under Surfaces & Patterns with a folding glass funnel,
+  spectrogram echoes, reversible flow and editable light colors.
+- Add Plume under Particles & Flow. Sound lifts strokes from a rising
+  current with adjustable cohesion, palette, grain and focus.
+- Add Floraison under 3D Visualizations with spectral petals, flowing sound
+  history, editable pigments and macro controls for blooming and contraction.
+- Add Aurelia under Surfaces & Patterns with up to twelve swimming bells,
+  live spectrum and spectrogram surfaces, seeded variations and custom gradients.
+- Move per-pane macro banks to the heap to avoid stack exhaustion when loading
+  larger visualizer catalogs. Existing projects keep their bank indices.
+
+- Add Magno 2 to Particles & Flow with three formations, frequency-driven
+  magnetic cores, GPU flocking, lensing, tracer paths and four quality levels.
+- Add File-menu project management with Open Recent, template creation, and
+  previous-save recovery. Keep a searchable Project Browser with thumbnails,
+  starter scenes,
+  a guided first-launch audio connection and level check, and unsaved-change
+  protection when switching projects. Keep one previous valid revision with
+  each portable project and open it as a recovery copy.
+- Simplify the workspace toolbar. Project commands live in File, and the output
+  window is available from View or the Master inspector.
 - Reorganize application Settings with a navigation gear, aligned controls and
   responsive category pages. Default new workspaces to Live dark, and make
   full-canvas visualizers and their shared previews fill pane edges in both gap modes.

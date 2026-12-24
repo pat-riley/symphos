@@ -13,7 +13,45 @@ integration research, but plugin implementation and framework prototypes are
 deferred while standalone audio responsiveness and usability improve.
 The [landing page brief](landing-page-brief.md) covers the separate public site.
 
-## Current priorities — 16 December 2026
+## Current priorities
+
+### Public macOS beta plan
+
+Target a downloadable early-access standalone release for Apple Silicon Macs
+(macOS 14.2 or later, with exact supported versions confirmed on hardware).
+Track release qualification separately from new creative features.
+
+| Priority | Work | Acceptance |
+| --- | --- | --- |
+| Critical | Signed distribution | Configure Developer ID and the protected release-candidate environment; build, notarize, staple and verify the exact downloadable artifact on a clean Mac. |
+| Critical | Long-duration reliability | Overnight playback and recording with stable memory after warmup, responsive 60 FPS and measured p95/p99 frame intervals; exercise sleep, wake and reconnect. |
+| Critical | Hardware qualification | Real system playback, microphone/interface channel selection, controller input, external displays, mixed scaling and projector/fullscreen transitions. |
+| High | Project browser and recovery | Recent projects, thumbnails, starter templates, portable folders, safe switching and recovery, backups and migration tests. |
+| High | First-launch experience | Clearly guide audio permissions and source selection, show live input status, and open a working starter scene in a few actions. |
+| High | Recording quality and adaptive rendering | Maintain stable live output under load, choose sensible quality defaults, expose frame delivery and verify recording sync, disk errors and recovery. |
+| High | Audio-file playback | Import, play, pause, seek and loop tracks; route them to scenes and recordings, then support deterministic offline exports. |
+| High | Scene performance | MIDI-mappable scene launch and transitions with a grid-controller workflow. |
+| High | Release maintenance | Versioned releases, changelog, protected CI, update discovery and tested rollback. |
+| Medium | Curated content | Polish factory scenes and preset browsing, with reliable default responsiveness and reproducible examples. |
+| Medium | Public site and community | Publish tested downloads, compatibility and setup guides, release notes, contributor pathways and scene sharing. |
+
+The current development focus is the Project Browser and first-launch audio
+setup. Existing project and scene formats remain portable. Keep VST, Windows,
+independently installable native visualizers and paid marketplace infrastructure
+on the longer-term roadmap.
+
+### Project Browser and onboarding milestone
+
+- File menu manages new, open, recent, save, save as and previous revisions.
+  The optional gallery provides saved canvas thumbnails, scene metadata,
+  missing-file states and bundled starter scenes.
+- Guide first-time users through audio source selection, live input verification
+  and macOS permission recovery. Existing sessions reopen automatically.
+- Protect unsaved work when switching projects, retain the previous valid
+  project document beside its assets, and open that revision as a recovery copy.
+- Pending release qualification: observed first-run permission behavior on a
+  clean Mac, external storage and relocated-folder tests on physical hardware,
+  and a usability pass with first-time users.
 
 This branch adds a dedicated clean output window, scene-level A/B performance
 looks with macro morphing, nine original starter scenes, and a maintained release
@@ -40,6 +78,53 @@ chains, editable color libraries, a local macOS build, and Linux/macOS CI alread
 exist. Their presence does not establish release readiness or completion of the
 full layered scene-composition model described below. The longer-term areas
 should be read against this inventory rather than as a list of unstarted work.
+
+### Rings, tunnel and holographic fields
+
+- Restored the original 3D Rings and added [3D Rings 2](user-guide.md#3d-rings-2) with braided ribbons and a frequency range per ring.
+- Added silk gates and fluting to [Spectrum Tunnel](user-guide.md#spectrum-tunnel)
+  and two pressure fields with spectral echoes to [Holographic Knot](user-guide.md#holographic-knot).
+
+### Reactive surfaces and particle motion
+
+- Added [Cymatics 2](user-guide.md#cymatics-2) alongside Cymatics. Six
+  presets share a high-resolution vibration field and persistent GPU grains.
+- Added four Strata forms, traveling band responses and surface lighting.
+- Gave Veroni points individual momentum, local currents and fading trails.
+
+### Caldera
+
+- Added [Caldera](user-guide.md#caldera) to Studio with an inward fractal
+  flow, a live spectrum and a spectrogram. Caldera and Aurelia share the same
+  sampling code for 96 bands and 24 rows of sound history.
+- Include high recursion and several overlapping transparent views in the
+  next sustained 4K output test.
+
+### Plume
+
+- Added [Plume](user-guide.md#plume) to Studio with rising spectral lanes,
+  spring motion, editable gradients and adjustable focus. A fixed pool of
+  up to 5,952 strokes shares one draw call per view.
+- Include maximum density and wide defocus in the next layered 4K recording
+  test to measure frame time when many soft strokes overlap.
+
+### Floraison
+
+- Added [Floraison](user-guide.md#floraison) as a registered Studio component.
+  Each petal responds to a band of the spectrum. Rising growth and descending
+  sound history have independent controls. The renderer shares a grid across
+  the plant and uses depth testing and four-sample antialiasing.
+- Include high-density stems in the next continuous 4K recording and
+  multi-layer performance run.
+
+### Aurelia
+
+- Added a registered [Aurelia](user-guide.md#aurelia) renderer to Studio.
+  Its glass surfaces share the tunnel's bounded 96-band history. Project
+  settings include a reproducible school seed and macro controls.
+- The GPU readback test covers the two surface modes, portrait and landscape
+  frames, and one, seven and twelve bells. Include a multi-layer Aurelia scene
+  in the next long-duration capture and external-display qualification run.
 
 ### 18 December studio upgrade
 

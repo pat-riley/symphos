@@ -19,6 +19,7 @@ mod menu;
 mod mixer;
 mod pane_menu;
 mod presentation;
+mod project_browser;
 #[cfg(all(feature = "development", target_os = "macos"))]
 mod reliability;
 mod scene_library;
@@ -51,6 +52,8 @@ pub struct SymphosApp {
     signal_runtime: Option<crate::signals::Runtime>,
     signal_ui: crate::signals::ui::Shared,
     project_dialog: crate::project::Dialog,
+    project_browser: project_browser::Browser,
+    recovered_workspace: bool,
     scenes: crate::scenes::Book,
     saved_project: Option<Vec<u8>>,
     scene_browser: crate::scenes::Browser,
@@ -111,6 +114,8 @@ impl SymphosApp {
         engine.refresh_sources();
         let dir = workspace::directory();
         let session = Session::load(&dir);
+        let recovered_workspace = session.is_some();
+        let project_browser = project_browser::Browser::load(&dir, recovered_workspace);
         let midi_runtime = crate::midi::Runtime::start();
         let signal_runtime = Some(crate::signals::Runtime::start(
             engine.analysis().snapshot.clone(),
@@ -124,6 +129,8 @@ impl SymphosApp {
             signal_ui: Default::default(),
             scene_macros: Default::default(),
             project_dialog: Default::default(),
+            project_browser,
+            recovered_workspace,
             scenes: Default::default(),
             saved_project: None,
             background: Default::default(),
@@ -208,12 +215,20 @@ impl SymphosApp {
                 crate::macros::scene::SceneMacros::from_legacy(&state.panes, state.selected_pane)
             });
             app.scenes = state.scenes.clone().unwrap_or_default();
-            app.project_dialog.current_path = state.project_path.clone();
+            app.project_dialog.current_path = state
+                .project_path
+                .as_ref()
+                .map(|path| path.canonicalize().unwrap_or_else(|_| path.clone()));
             if let Some(path) = &state.project_path {
                 app.project_dialog.path = path.display().to_string();
-                app.saved_project = crate::project::Project::open(path)
-                    .ok()
-                    .and_then(|p| serde_json::to_vec(&p).ok());
+                if let Ok(project) = crate::project::Project::open(path) {
+                    app.saved_project = serde_json::to_vec(&project).ok();
+                    app.project_browser.remember_restored(
+                        &app.storage.dir,
+                        app.project_dialog.current_path.as_deref().unwrap_or(path),
+                        &project,
+                    );
+                }
             }
             app.signal_ui
                 .lock()
@@ -255,10 +270,21 @@ impl SymphosApp {
             app.global_bar.channel = state.meter_channel;
         }
         app.scenes.store(app.capture_scene());
+        if !app.recovered_workspace
+            || (app.project_browser.first_launch && app.project_dialog.current_path.is_none())
+        {
+            app.saved_project = serde_json::to_vec(&crate::project::Project::capture(
+                app.workspace(&context.egui_ctx),
+            ))
+            .ok();
+        }
         app.apply_appearance(&context.egui_ctx);
         #[cfg(all(feature = "development", target_os = "macos"))]
         {
             app.reliability = reliability::Reliability::start(&mut app);
+            if app.reliability.is_some() {
+                app.project_browser.finish(&app.storage.dir);
+            }
         }
         app
     }
@@ -497,34 +523,94 @@ impl SymphosApp {
             .is_none_or(|saved| serde_json::to_vec(&current).as_ref().ok() != Some(saved))
     }
     fn new_project(&mut self, ctx: &egui::Context) {
+        self.new_project_from(ctx, crate::project::Template::Empty);
+    }
+    fn new_project_from(&mut self, ctx: &egui::Context, template: crate::project::Template) {
+        use crate::project::Template;
+        let (state, name, note, preview) = match template {
+            Template::Factory(index) => {
+                let Some(pack) = crate::scenes::packs::all().get(index).filter(|pack| {
+                    crate::visualizer_catalog::season::creatable(pack.state.panes[0].kind)
+                }) else {
+                    return;
+                };
+                (
+                    pack.state.clone(),
+                    pack.name,
+                    pack.description,
+                    crate::scenes::packs::scene_preview(index),
+                )
+            }
+            Template::Empty | Template::Analyzer => {
+                let kinds = if template == Template::Analyzer {
+                    vec![
+                        ModuleKind::Spectrum,
+                        ModuleKind::Oscilloscope,
+                        ModuleKind::Waveform,
+                        ModuleKind::Spectrogram,
+                    ]
+                } else {
+                    vec![crate::visualizer_catalog::season::initial_kind()]
+                };
+                (
+                    crate::project::SceneState {
+                        background: Default::default(),
+                        macros: Some(Default::default()),
+                        signals: Default::default(),
+                        panes: kinds
+                            .into_iter()
+                            .map(|kind| {
+                                ModulePane::new_with_palette(kind, self.appearance.default_palette)
+                                    .snapshot()
+                            })
+                            .collect(),
+                        layout: (template == Template::Analyzer).then(Tile::default_view),
+                        selected_pane: 0,
+                        analysis: Default::default(),
+                    },
+                    if template == Template::Analyzer {
+                        "Audio analyzer"
+                    } else {
+                        "Scene 1"
+                    },
+                    "",
+                    None,
+                )
+            }
+        };
         self.recording.stop();
         self.output.close();
         self.history = Default::default();
-        let state = crate::project::SceneState {
-            background: Default::default(),
-            macros: Some(Default::default()),
-            signals: Default::default(),
-            panes: vec![
-                ModulePane::new_with_palette(
-                    crate::visualizer_catalog::season::initial_kind(),
-                    self.appearance.default_palette,
-                )
-                .snapshot(),
-            ],
-            layout: None,
-            selected_pane: 0,
-            analysis: Default::default(),
-        };
         self.scene_library.reset_project();
         self.media_browser = Default::default();
         self.scenes = crate::scenes::Book::new(state.clone());
+        if let Some(scene) = self.scenes.current_mut() {
+            scene.name = name.into();
+            scene.note = note.into();
+            scene.preview = preview;
+        }
         self.apply_scene(state);
         self.project_dialog = Default::default();
+        self.recovered_workspace = false;
+        self.finish_project_browser();
         self.saved_project =
             serde_json::to_vec(&crate::project::Project::capture(self.workspace(ctx))).ok();
+        if template != Template::Empty {
+            self.sidebar_open = false;
+        }
+    }
+    fn request_project_replacement(
+        &mut self,
+        ctx: &egui::Context,
+        replacement: crate::project::Replacement,
+    ) {
+        self.project_dialog.pending = Some(replacement);
+        if !self.project_changed(ctx) {
+            self.finish_project_replacement(ctx);
+        }
     }
     fn confirm_project_replacement(&mut self, ctx: &egui::Context) {
-        if !self.project_dialog.pending_new && self.project_dialog.pending_open.is_none() {
+        if self.project_dialog.pending.is_none() {
             return;
         }
         if self.project_dialog.waiting_for_save {
@@ -538,7 +624,7 @@ impl SymphosApp {
             self.project_dialog.waiting_for_save = false;
         }
         let mut choice = 0;
-        egui::Modal::new(egui::Id::new("replace-project")).show(ctx, |ui| {
+        let modal = egui::Modal::new(egui::Id::new("replace-project")).show(ctx, |ui| {
             ui.set_width(380.0);
             ui.heading("Save project changes?");
             ui.label("This replaces the current project and all of its scenes.");
@@ -554,6 +640,9 @@ impl SymphosApp {
                 }
             });
         });
+        if modal.should_close() && choice == 0 {
+            choice = 3;
+        }
         if choice == 1 {
             self.project_action(ctx, crate::project_menu::Action::Save);
             self.project_dialog.waiting_for_save = self.project_dialog.open;
@@ -561,77 +650,122 @@ impl SymphosApp {
         if choice == 2 || (choice == 1 && !self.project_changed(ctx)) {
             self.finish_project_replacement(ctx);
         } else if choice == 3 {
-            self.project_dialog.pending_open = None;
-            self.project_dialog.pending_new = false;
+            self.project_dialog.pending = None;
             self.project_dialog.waiting_for_save = false;
         }
     }
     fn finish_project_replacement(&mut self, ctx: &egui::Context) {
         self.project_dialog.waiting_for_save = false;
         self.project_dialog.open = false;
-        let path = self.project_dialog.pending_open.take();
-        let new = std::mem::take(&mut self.project_dialog.pending_new);
-        if new {
-            self.new_project(ctx);
-        } else if let Some(path) = path {
-            self.open_project(&path);
+        match self.project_dialog.pending.take() {
+            Some(crate::project::Replacement::New(crate::project::Template::Empty)) => {
+                self.new_project(ctx)
+            }
+            Some(crate::project::Replacement::New(template)) => {
+                self.new_project_from(ctx, template)
+            }
+            Some(crate::project::Replacement::Open(path)) => self.open_project(&path),
+            Some(crate::project::Replacement::Previous(path)) => self.open_previous_project(&path),
+            None => {}
         }
     }
 
     fn project_controls(&mut self, ctx: &egui::Context) {
-        self.confirm_project_replacement(ctx);
         if !self.project_dialog.open {
+            self.confirm_project_replacement(ctx);
             return;
         }
         if self.project_dialog.path.is_empty() {
-            self.project_dialog.path =
-                std::fs::read_to_string(self.storage.dir.join("recent-project.txt"))
-                    .unwrap_or_else(|_| {
-                        self.storage
-                            .dir
-                            .join("Projects/Untitled.symphos.json")
-                            .display()
-                            .to_string()
-                    });
+            self.project_dialog.path = self
+                .storage
+                .dir
+                .join("Projects/Untitled.symphos.json")
+                .display()
+                .to_string();
         }
+        let mut cancel = false;
         let mut save = false;
         let mut open = false;
-        egui::Window::new("Project").collapsible(false).default_width(560.0).open(&mut self.project_dialog.open).show(ctx,|ui| {
-            ui.label("Save all scenes and imported assets in a project folder.");
-            ui.small("GUI and device preferences stay on this computer.");
-            ui.label("Project folder or .symphos.json file");
-            ui.add(egui::TextEdit::singleline(&mut self.project_dialog.path).desired_width(f32::INFINITY));
-            ui.horizontal(|ui| {
-                if ui.button("Save project").clicked() {
-                    let chosen=std::path::Path::new(&self.project_dialog.path);
-                    let resolved=if self.project_dialog.current_path.as_deref()==Some(chosen){chosen.to_owned()}else{crate::project::Project::normalize_save_path(chosen)};
-                    if resolved.exists(){self.project_dialog.confirm_save=true;}else{save=true;}
-                }
-                if ui.button("Open project…").clicked(){self.project_dialog.confirm_open=true;}
+        let dialog = &mut self.project_dialog;
+        let modal = egui::Modal::new(egui::Id::new("project-file-dialog")).show(ctx, |ui| {
+            ui.set_width(560.0_f32.min((ctx.content_rect().width() - 40.0).max(220.0)));
+            ui.heading(if dialog.choose_open {
+                "Open project"
+            } else {
+                "Save project"
             });
-            if self.project_dialog.confirm_save {
-                ui.label("Replace the existing file with this creative setup?");
-                ui.horizontal(|ui| {if ui.button("Replace file").clicked(){save=true;self.project_dialog.confirm_save=false;}
-if ui.button("Cancel save").clicked(){self.project_dialog.confirm_save=false;}});
+            ui.label(if dialog.choose_open {
+                "Choose a project folder or .symphos.json document."
+            } else {
+                "Save all scenes and media in a project folder."
+            });
+            ui.add(egui::TextEdit::singleline(&mut dialog.path).desired_width(f32::INFINITY));
+            if !dialog.message.is_empty() {
+                ui.label(&dialog.message);
             }
-            if self.project_dialog.confirm_open {
-                ui.label("Opening replaces the current creative setup. Save it first if you want to keep it.");
-                ui.horizontal(|ui| {if ui.button("Open and replace workspace").clicked(){open=true;self.project_dialog.confirm_open=false;}
-if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}});
+            if dialog.confirm_save {
+                ui.colored_label(
+                    ui.visuals().warn_fg_color,
+                    "Replace the existing project? Its previous valid revision will be kept.",
+                );
+                ui.horizontal(|ui| {
+                    if ui.button("Replace file").clicked() {
+                        save = true;
+                        dialog.confirm_save = false;
+                    }
+                    if ui.button("Cancel").clicked() {
+                        cancel = true;
+                    }
+                });
+            } else {
+                ui.horizontal(|ui| {
+                    if ui
+                        .button(if dialog.choose_open { "Open" } else { "Save" })
+                        .clicked()
+                        && !dialog.path.trim().is_empty()
+                    {
+                        if dialog.choose_open {
+                            open = true;
+                        } else {
+                            let chosen = std::path::Path::new(&dialog.path);
+                            let resolved = if dialog.current_path.as_deref() == Some(chosen) {
+                                chosen.to_owned()
+                            } else {
+                                crate::project::Project::normalize_save_path(chosen)
+                            };
+                            if resolved.exists() && dialog.current_path.as_ref() != Some(&resolved)
+                            {
+                                dialog.confirm_save = true;
+                            } else {
+                                save = true;
+                            }
+                        }
+                    }
+                    if ui.button("Cancel").clicked() {
+                        cancel = true;
+                    }
+                });
             }
-            if !self.project_dialog.message.is_empty(){ui.label(&self.project_dialog.message);}
         });
-        let path = std::path::PathBuf::from(&self.project_dialog.path);
-        if save {
+        if cancel || modal.should_close() {
+            self.project_dialog.open = false;
+            self.project_dialog.confirm_save = false;
+            if self.project_dialog.waiting_for_save {
+                self.project_dialog.waiting_for_save = false;
+                self.project_dialog.pending = None;
+            }
+        } else if save {
+            let path = std::path::PathBuf::from(&self.project_dialog.path);
             let path = if self.project_dialog.current_path.as_ref() == Some(&path) {
-                path.clone()
+                path
             } else {
                 crate::project::Project::normalize_save_path(&path)
             };
             self.save_project(ctx, &path);
-        }
-        if open {
-            self.open_project(&path);
+        } else if open {
+            self.project_dialog.open = false;
+            let path = std::path::PathBuf::from(&self.project_dialog.path);
+            self.request_project_replacement(ctx, crate::project::Replacement::Open(path));
         }
     }
 
@@ -641,32 +775,72 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
             Ok(()) => {
                 self.saved_project = serde_json::to_vec(&project).ok();
                 self.project_dialog.message = "All scenes saved.".into();
-                self.project_dialog.current_path = Some(path.into());
-                self.remember_project(path);
+                let normalized = path.canonicalize().unwrap_or_else(|_| path.to_owned());
+                self.project_dialog.current_path = Some(normalized.clone());
+                self.project_dialog.open = false;
+                self.remember_project(&normalized, &project);
+                if !self.project_dialog.waiting_for_save
+                    && self.project_dialog.pending.is_none()
+                    && !self.scene_library.busy()
+                    && let Some(rect) = self.scene_library.canvas
+                {
+                    self.project_browser.request_preview(ctx, path, rect);
+                }
             }
             Err(e) => {
                 self.project_dialog.message = e;
+                self.project_dialog.choose_open = false;
                 self.project_dialog.open = true;
             }
         }
     }
     fn open_project(&mut self, path: &std::path::Path) {
-        let path = match crate::project::Project::resolve_open_path(path) {
-            Ok(path) => path,
+        self.open_project_version(path, false);
+    }
+    fn open_previous_project(&mut self, path: &std::path::Path) {
+        self.open_project_version(path, true);
+    }
+    fn open_project_version(&mut self, path: &std::path::Path, previous: bool) {
+        let resolved = crate::project::Project::resolve_open_path(path);
+        let normalized = match resolved {
+            Ok(path) => path.canonicalize().unwrap_or(path),
             Err(error) => {
-                self.project_dialog.message = error;
-                self.project_dialog.open = true;
+                self.project_dialog.path = path.display().to_string();
+                self.project_open_error(error);
                 return;
             }
         };
-        match crate::project::Project::open(&path) {
+        let source = if previous {
+            crate::project::Project::backup_path(&normalized)
+        } else {
+            normalized.clone()
+        };
+        match crate::project::Project::open(&source) {
             Ok(project) => {
                 self.recording.stop();
                 self.output.close();
                 self.history = Default::default();
-                self.saved_project = serde_json::to_vec(&project).ok();
+                self.saved_project = if previous {
+                    None
+                } else {
+                    serde_json::to_vec(&project).ok()
+                };
                 self.scene_library.reset_project();
                 self.media_browser = Default::default();
+                if previous {
+                    let parent = normalized.parent().unwrap_or(std::path::Path::new("."));
+                    let name = normalized.file_name().unwrap_or_default().to_string_lossy();
+                    let name = name
+                        .strip_suffix(".symphos.json")
+                        .or_else(|| name.strip_suffix(".json"))
+                        .unwrap_or(&name);
+                    self.project_dialog.path = parent
+                        .join(format!("{name} Recovered.symphos.json"))
+                        .display()
+                        .to_string();
+                } else {
+                    self.remember_project(&normalized, &project);
+                }
                 self.scenes = project.scenes;
                 let state = self
                     .scenes
@@ -675,60 +849,71 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
                     .state
                     .clone();
                 self.apply_scene(state);
-                self.project_dialog.message = "Project opened.".into();
-                self.project_dialog.current_path = Some(path.clone());
-                self.remember_project(&path);
+                self.project_dialog.message = if previous {
+                    "Previous save opened. Save As to keep this revision as a separate project."
+                        .into()
+                } else {
+                    "Project opened.".into()
+                };
+                self.project_dialog.current_path = if previous { None } else { Some(normalized) };
+                self.project_dialog.open = false;
+                self.recovered_workspace = false;
+                self.finish_project_browser();
+                if previous {
+                    self.storage.notice = Some(self.project_dialog.message.clone());
+                }
             }
-            Err(e) => {
-                self.project_dialog.message = e;
-                self.project_dialog.open = true;
+            Err(error) => {
+                self.project_dialog.path = normalized.display().to_string();
+                self.project_open_error(error);
             }
         }
     }
-    fn remember_project(&mut self, path: &std::path::Path) {
+    fn project_open_error(&mut self, error: String) {
+        self.project_dialog.message = error;
+        self.project_dialog.choose_open = true;
+        self.project_dialog.open = true;
+    }
+    fn remember_project(&mut self, path: &std::path::Path, project: &crate::project::Project) {
         self.project_dialog.path = path.display().to_string();
-        let _ = workspace::atomic_write(
-            &self.storage.dir.join("recent-project.txt"),
-            self.project_dialog.path.as_bytes(),
-        );
+        self.project_browser
+            .remember(&self.storage.dir, path, project);
     }
     fn project_action(&mut self, ctx: &egui::Context, action: crate::project_menu::Action) {
-        if action == crate::project_menu::Action::Settings {
+        use crate::project_menu::Action;
+        if action == Action::Settings {
             self.settings_window.open = true;
             return;
         }
-        if action == crate::project_menu::Action::New {
-            if self.project_changed(ctx) {
-                self.project_dialog.pending_new = true;
-            } else {
-                self.new_project(ctx);
-            }
+        if action == Action::New {
+            self.request_project_replacement(
+                ctx,
+                crate::project::Replacement::New(crate::project::Template::Empty),
+            );
             return;
         }
-        if action == crate::project_menu::Action::Save
+        if action == Action::Save
             && let Some(path) = self.project_dialog.current_path.clone()
         {
             self.save_project(ctx, &path);
             return;
         }
+        self.project_dialog.confirm_save = false;
+        self.project_dialog.choose_open = action == Action::Open;
         #[cfg(target_os = "macos")]
         {
-            use crate::project_menu::Action;
             let save = action != Action::Open;
             let initial = if self.project_dialog.path.is_empty() {
-                self.storage
-                    .dir
-                    .join("Projects/Untitled.symphos.json")
-                    .display()
-                    .to_string()
+                let projects = self.storage.dir.join("Projects");
+                let _ = std::fs::create_dir_all(&projects);
+                projects.join("Untitled.symphos.json").display().to_string()
             } else {
                 self.project_dialog.path.clone()
             };
             if let Some(path) = crate::project_menu::choose(save, &initial) {
                 if save {
                     let normalized = crate::project::Project::normalize_save_path(&path);
-                    if normalized != path
-                        && normalized.exists()
+                    if normalized.exists()
                         && self.project_dialog.current_path.as_ref() != Some(&normalized)
                     {
                         self.project_dialog.path = normalized.display().to_string();
@@ -737,10 +922,8 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
                     } else {
                         self.save_project(ctx, &normalized);
                     }
-                } else if self.project_changed(ctx) {
-                    self.project_dialog.pending_open = Some(path);
                 } else {
-                    self.open_project(&path);
+                    self.request_project_replacement(ctx, crate::project::Replacement::Open(path));
                 }
             }
         }
@@ -748,11 +931,7 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
         {
             let _ = ctx;
             self.project_dialog.open = true;
-            self.project_dialog.message = match action {
-                crate::project_menu::Action::Open => "Choose a project file to open.",
-                _ => "Choose where to save this project.",
-            }
-            .into();
+            self.project_dialog.message.clear();
         }
     }
 
@@ -795,6 +974,7 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
         // Discovery arrives incrementally. Prefer speakers when they appear,
         // but never override an explicit choice (including a microphone).
         if sources_changed
+            && (!self.project_browser.first_launch || self.project_browser.audio_requested)
             && let Some(source) = default_output_source(
                 &self.sources,
                 self.selected_node.as_deref(),
@@ -844,6 +1024,14 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
         }
     }
 
+    fn connect_audio_source(&mut self, source: AudioSource) {
+        self.source_manually_selected = true;
+        self.selected_node = Some(source.node_name.clone());
+        self.status = AudioStatus::Connecting;
+        self.engine.select_source(source);
+        self.reset_capture();
+    }
+
     fn source_selector(&mut self, ui: &mut egui::Ui) -> egui::Response {
         let (response, choice) = audio_source_picker(
             ui,
@@ -851,14 +1039,10 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
             self.selected_node.as_deref(),
             ui.available_width(),
         );
-        if let Some(source) = choice {
-            self.source_manually_selected = true;
-            if self.selected_node.as_deref() != Some(source.node_name.as_str()) {
-                self.selected_node = Some(source.node_name.clone());
-                self.status = AudioStatus::Connecting;
-                self.engine.select_source(source);
-                self.reset_capture();
-            }
+        if let Some(source) = choice
+            && self.selected_node.as_deref() != Some(source.node_name.as_str())
+        {
+            self.connect_audio_source(source);
         }
         response
     }
@@ -1037,7 +1221,10 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
 
     fn handle_shortcut(&mut self, ctx: &egui::Context, frame: &AnalysisFrame, now: Instant) {
         use crate::shortcuts::Action;
-        if self.scene_library.busy()
+        if self.project_browser.open
+            || self.project_dialog.open
+            || self.project_dialog.pending.is_some()
+            || self.scene_library.busy()
             || self.settings_window.open
             || crate::color_picker::is_open(ctx)
         {
@@ -2041,6 +2228,10 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
         for pane in &mut self.panes {
             pane.set_scene_macros(&self.scene_macros);
         }
+        if self.project_browser.open {
+            self.project_browser_view(ui, rect, snapshot);
+            return;
+        }
         if self.scene_library.open {
             if let Some(command) = self.scene_library.show(ui, rect, &self.scenes) {
                 self.scene_library_command(command);
@@ -2128,15 +2319,15 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
         workspace_ui::navigation_surface(ui, navigation, &self.theme);
         let header = navigation.shrink(workspace_ui::NAV_PADDING);
         let left_width = if cfg!(target_os = "macos") {
-            72.0
+            36.0
         } else {
-            136.0
+            106.0
         };
         let left = Rect::from_min_max(
             header.min,
             Pos2::new(header.left() + left_width, header.bottom()),
         );
-        let right_width = if rect.width() >= 860. { 184. } else { 92. };
+        let right_width = 78.0;
         let right = Rect::from_min_max(
             Pos2::new(header.right() - right_width, header.top()),
             header.max,
@@ -2155,7 +2346,9 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
             ui.menu_button("Menu", |ui| {
                 let ctx = ui.ctx().clone();
                 menu_action =
-                    crate::project_menu::show(ui, |action| self.menu_item_state(&ctx, action));
+                    crate::project_menu::show(ui, self.project_browser.recent_menu(), |action| {
+                        self.menu_item_state(&ctx, action)
+                    });
             });
             let toggle = icons::browser_toggle(
                 ui,
@@ -2276,7 +2469,6 @@ if ui.button("Cancel open").clicked(){self.project_dialog.confirm_open=false;}})
                 if gear.clicked() {
                     self.settings_window.open = true;
                 }
-                self.output_window_toggle(ui);
             });
         });
         self.scene_macros.open = macros_open;
@@ -2948,6 +3140,8 @@ impl eframe::App for SymphosApp {
             self.mixer_midi(&midi);
         }
         self.receive_scene_preview(ui.ctx());
+        self.project_browser
+            .receive_preview(ui.ctx(), &self.storage.dir);
         self.recording.poll();
         self.render_outputs(ui.ctx(), &snapshot);
         // Hidden editor textures must not accumulate updates while native
@@ -3062,7 +3256,10 @@ impl eframe::App for SymphosApp {
             let state = self.workspace(ui.ctx());
             self.storage.checkpoint_async(state);
         }
-        crate::project_menu::update(|action| self.menu_item_state(ui.ctx(), action));
+        self.project_browser.refresh_if_due();
+        crate::project_menu::update(self.project_browser.recent_menu(), |action| {
+            self.menu_item_state(ui.ctx(), action)
+        });
         // Display cadence is a local performance preference, independent of FFT cadence.
         let open_panes = self.open_panes();
         let paused = open_panes
@@ -3427,6 +3624,8 @@ mod workspace_interaction_tests {
             signal_ui: Default::default(),
             scene_macros: Default::default(),
             project_dialog: Default::default(),
+            project_browser: Default::default(),
+            recovered_workspace: false,
             scenes: Default::default(),
             saved_project: None,
             background: Default::default(),
@@ -3942,6 +4141,92 @@ mod workspace_interaction_tests {
         assert!(app.signal_ui.lock().unwrap().bank.channels.is_empty());
         assert!(!app.project_changed(&ctx));
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn project_browser_switching_preserves_unsaved_edits_and_factory_templates() {
+        use crate::project::{Replacement, Template};
+        let mut app = app();
+        let ctx = egui::Context::default();
+        let dir =
+            std::env::temp_dir().join(format!("symphos-browser-switch-{}", std::process::id()));
+        app.storage = Storage::new(dir.clone());
+        app.new_project_from(&ctx, Template::Analyzer);
+        assert_eq!(app.open_panes().len(), 4);
+        assert_eq!(app.panes[0].kind, ModuleKind::Spectrum);
+        assert!(!app.project_changed(&ctx));
+        app.scenes.current_mut().unwrap().name = "My analyzer".into();
+        app.request_project_replacement(&ctx, Replacement::New(Template::Factory(0)));
+        assert!(app.project_dialog.pending.is_some());
+        assert_eq!(app.scenes.current().unwrap().name, "My analyzer");
+        app.project_dialog.pending = None;
+        let path = dir.join("Show/Show.symphos.json");
+        app.save_project(&ctx, &path);
+        assert!(!app.project_changed(&ctx));
+        app.scenes.current_mut().unwrap().name = "Updated".into();
+        app.save_project(&ctx, &path);
+        app.request_project_replacement(&ctx, Replacement::Previous(path.clone()));
+        assert_eq!(app.scenes.current().unwrap().name, "My analyzer");
+        assert!(app.project_changed(&ctx));
+        assert!(app.project_dialog.current_path.is_none());
+        assert!(app.project_dialog.path.contains("Recovered"));
+        assert_eq!(
+            crate::project::Project::open(&path)
+                .unwrap()
+                .scenes
+                .current()
+                .unwrap()
+                .name,
+            "Updated"
+        );
+        app.new_project_from(&ctx, Template::Factory(0));
+        assert_eq!(
+            app.scenes.current().unwrap().name,
+            crate::scenes::packs::all()[0].name
+        );
+        assert!(app.scenes.current().unwrap().preview.is_some());
+        assert!(!app.project_changed(&ctx));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn file_menu_recent_project_commands_share_safe_replacement_workflow() {
+        use crate::project_menu::Action;
+        let mut app = app();
+        let ctx = egui::Context::default();
+        let dir = std::env::temp_dir().join(format!("symphos-file-menu-{}", std::process::id()));
+        app.storage = Storage::new(dir.clone());
+        app.new_project(&ctx);
+        let first = dir.join("First/First.symphos.json");
+        app.save_project(&ctx, &first);
+        app.new_project(&ctx);
+        let second = dir.join("Second/Second.symphos.json");
+        app.save_project(&ctx, &second);
+        assert_eq!(app.project_browser.recent_menu()[0].title, "Second");
+        assert!(app.menu_item_state(&ctx, Action::OpenRecent(1)).enabled);
+        assert!(!app.menu_item_state(&ctx, Action::OpenRecent(2)).enabled);
+        app.scenes.current_mut().unwrap().name = "Unsaved edit".into();
+        app.menu_action(&ctx, Action::OpenRecent(1));
+        assert_eq!(
+            app.project_dialog.pending,
+            Some(crate::project::Replacement::Open(
+                first.canonicalize().unwrap()
+            ))
+        );
+        assert_eq!(app.scenes.current().unwrap().name, "Unsaved edit");
+        app.project_dialog.pending = None;
+        app.save_project(&ctx, &second);
+        app.menu_action(&ctx, Action::OpenRecent(1));
+        assert_eq!(
+            app.project_dialog.current_path,
+            Some(first.canonicalize().unwrap())
+        );
+        app.menu_action(&ctx, Action::ClearRecent);
+        assert!(!app.menu_item_state(&ctx, Action::OpenRecent(0)).enabled);
+        assert!(first.is_file() && second.is_file());
+        app.menu_action(&ctx, Action::NewFromTemplate);
+        assert!(app.project_browser.open);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     fn dashboard_rect() -> Rect {

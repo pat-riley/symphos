@@ -46,7 +46,7 @@ impl Preview {
             rgb: rgb.into(),
         })
     }
-    fn image(&self) -> egui::ColorImage {
+    pub(crate) fn image(&self) -> egui::ColorImage {
         egui::ColorImage::from_rgb([self.width, self.height], &self.rgb)
     }
 }

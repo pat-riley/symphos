@@ -1,4 +1,4 @@
-// Shared by the two Studio fields, independently of installed Season shaders.
+// Shared Studio field layout, independent of installed Season shaders.
 struct Frame {
     clock: vec4f, shape: vec4f, motion: vec4f, audio: vec4f, view: vec4f,
     axis_x: vec4f, axis_y: vec4f, axis_z: vec4f, light: vec4f, color: vec4f,
@@ -34,9 +34,4 @@ fn tone(light:vec3f, alpha:f32)->vec4f {
     let c=vec3f(1)-exp(-light*max(f.light.x,0.0));
     let a=clamp(alpha,0.0,1.0)*f.light.w;
     return vec4f(c*a,a);
-}
-@fragment fn fragment(v:V)->@location(0) vec4f {
-    let p=(v.uv*2.0-1.0)*vec2f(f.view.x,-1.);
-    if f.clock.y<3.5 { return fly(p); }
-    return hologram(p);
 }

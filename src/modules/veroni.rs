@@ -18,7 +18,7 @@ pub(crate) struct VeroniSettings {
     pub(crate) modulation: Option<ModulationSettings>,
     performance_open: bool,
     brightness: f32,
-    cells: u32,
+    pub(crate) cells: u32,
     seed: u32,
     clustering: f32,
     rounding: f32,
@@ -27,6 +27,9 @@ pub(crate) struct VeroniSettings {
     turbulence: f32,
     swirl: f32,
     breathing: f32,
+    inertia: f32,
+    dance: f32,
+    wake: f32,
     sensitivity: f32,
     gate_db: f32,
     attack_ms: f32,
@@ -64,6 +67,9 @@ impl Default for VeroniSettings {
             turbulence: 0.40,
             swirl: 0.45,
             breathing: 0.45,
+            inertia: 0.61,
+            dance: 1.,
+            wake: 0.58,
             sensitivity: 1.25,
             gate_db: -66.0,
             attack_ms: 45.0,
@@ -101,6 +107,7 @@ impl VeroniSettings {
             )*};
         }
         bound! {
+            inertia: 0., 1.; dance: 0., 2.; wake: 0., 1.;
             brightness: 0.0, 2.0;
             clustering: 0.0, 1.0; rounding: 0.0, 0.4;
             speed: 0.0, 2.0; drift: 0.0, 1.0; turbulence: 0.0, 1.0;
@@ -136,6 +143,29 @@ impl VeroniSettings {
     }
 }
 
+// Site positions are normalized, so resizing does not restart the flow.
+// The path is sampled on a fixed clock rather than once per repaint.
+struct Site {
+    position: Vec2,
+    velocity: Vec2,
+    history: [Vec2; 12],
+    accent: f32,
+    phase: f32,
+}
+impl Site {
+    fn new(i: u32, s: &VeroniSettings) -> Self {
+        let id = i.wrapping_add(s.seed.wrapping_mul(7919));
+        let position = Vec2::new(random(id, 1), random(id, 2)) * 0.96 + Vec2::splat(0.02);
+        Self {
+            position,
+            velocity: Vec2::ZERO,
+            history: [position; 12],
+            accent: 0.,
+            phase: random(id, 5) * TAU,
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Veroni {
     modulator: Modulator,
@@ -145,14 +175,21 @@ pub struct Veroni {
     // Low, mid, high and broadband energy envelopes; never serialized.
     energy: [f32; 4],
     balance: f32,
+    points: Vec<Site>,
+    point_seed: u32,
+    trail_age: f32,
 }
 impl Veroni {
     pub(super) fn studio_look(&mut self) {
-        self.settings.cells = 142;
-        self.settings.cell_fill = 0.14;
-        self.settings.rounding = 0.21;
-        self.settings.edge_pulse = 1.1;
-        self.settings.point_pulse = 1.3;
+        self.settings.cells = 106;
+        self.settings.clustering = 0.38;
+        self.settings.show_links = false;
+        self.settings.edge_opacity = 0.28;
+        self.settings.edge_width = 0.85;
+        self.settings.cell_fill = 0.075;
+        self.settings.rounding = 0.045;
+        self.settings.edge_pulse = 0.35;
+        self.settings.point_pulse = 0.78;
         self.settings.glow = 0.8;
         self.settings.link_opacity = 0.11;
     }
@@ -225,7 +262,6 @@ impl Veroni {
     fn effective_settings(&self) -> VeroniSettings {
         let mut s = self.settings.clone();
         let values = self.macro_effective();
-        // Layer banks are evaluated individually in surface_with_response, never collapsed here.
 
         Self::set_macro_values(&mut s, values);
         s
@@ -313,6 +349,8 @@ impl Veroni {
         self.phase = 0.0;
         self.energy = [0.0; 4];
         self.balance = 0.0;
+        self.points.clear();
+        self.trail_age = 0.;
     }
     pub fn reset_settings(&mut self) {
         self.settings = VeroniSettings::default();
@@ -363,6 +401,20 @@ impl Veroni {
             );
         });
         settings_panel(ui, "Flow & Motion", |ui| {
+            param!(
+                ui,
+                dance,
+                0.0..=2.0,
+                "Dance",
+                "How far individual points ride bass, midrange and treble currents."
+            );
+            param!(
+                ui,
+                inertia,
+                0.0..=1.0,
+                "Inertia",
+                "Let points coast through short hits and ease into changes of direction."
+            );
             param!(
                 ui,
                 speed,
@@ -442,6 +494,13 @@ impl Veroni {
             ui.checkbox(&mut s.show_points, "Moving points");
             param!(
                 ui,
+                wake,
+                0.0..=1.0,
+                "Light trails",
+                "Trace each moving site with a short fading tail. Zero hides trails."
+            );
+            param!(
+                ui,
                 point_size,
                 0.5..=6.0,
                 "Point size",
@@ -487,6 +546,14 @@ impl Veroni {
             now.saturating_duration_since(last).as_secs_f32().min(0.05)
         });
         self.last_time = Some(now);
+        if self.point_seed != self.settings.seed {
+            self.point_seed = self.settings.seed;
+            self.points.clear();
+        }
+        let count = self.settings.cells.clamp(12, 240) as usize;
+        self.points.truncate(count);
+        self.points
+            .extend((self.points.len()..count).map(|i| Site::new(i as u32, &self.settings)));
         if dt == 0.0 {
             return;
         }
@@ -505,46 +572,93 @@ impl Veroni {
         ]
         .map(|t| self.modulator.value(t));
         self.balance = self.modulator.value(Target::Steering);
-        self.phase += f64::from(
-            dt * self.macro_effective()[1]
-                * self.settings.modulation.as_ref().unwrap().ambient.max(0.05),
-        );
+        let s = self.effective_settings();
+        let ambient = s.modulation.as_ref().unwrap().ambient;
+        self.phase += f64::from(dt * s.speed * ambient * 2.);
+        let t = self.phase.rem_euclid(std::f64::consts::TAU * 100.) as f32;
+        let [bass, mids, highs, _] = self.energy.map(|x| x.clamp(-1., 1.));
+        self.trail_age += dt;
+        let sample = self.trail_age >= 1. / 40.;
+        self.trail_age %= 1. / 40.;
+        let follow = 1. - (-dt / (0.055 + 0.31 * s.inertia)).exp();
+        // Pairwise pressure keeps neighboring sites distinct without shifting
+        // the center of mass. Use the same positions for both sides of a pair.
+        let mut pressure = [Vec2::ZERO; 240];
+        let reach = 0.92 / (count as f32).sqrt();
+        for (i, a) in self.points.iter().enumerate() {
+            for (j, b) in self.points[..i].iter().enumerate() {
+                let d = a.position - b.position;
+                if d.length_sq() < reach * reach {
+                    let distance = d.length().max(0.0001);
+                    let push = d * (0.37 * (1. - distance / reach).powi(2) / distance);
+                    pressure[i] += push;
+                    pressure[j] -= push;
+                }
+            }
+        }
+        // The moving attractors describe local eddies. Audio controls
+        // velocity, never the position of a cell or the whole canvas.
+        for (index, site) in self.points.iter_mut().enumerate() {
+            let g = (index % 7) as f32 * 2.399963;
+            let bias = site.phase;
+            let center = Vec2::new(
+                0.5 + 0.33 * (0.37 * t + g).sin(),
+                0.5 + 0.33 * (0.29 * t + g + 1.4).cos(),
+            );
+            let delta = site.position - center;
+            let radial = delta / delta.length().max(0.065);
+            let prefer = |a: f32| (0.5 + 0.5 * (bias + a).cos()).powi(2);
+            let low = bass * prefer(0.);
+            let mid = mids * prefer(2.094);
+            let air = highs * prefer(4.189);
+            let local = low + mid + air;
+            site.accent += (local.abs().min(1.) - site.accent) * (1. - (-dt * 10.).exp());
+            let rate = 0.4 + 0.23 * g.sin();
+            site.phase = (site.phase
+                + dt * (rate * s.speed * ambient + s.dance * (0.8 * low + 1.2 * mid + 1.7 * air)))
+                .rem_euclid(TAU);
+            let current = Vec2::new(
+                (site.position.y * 7. + t + g).sin(),
+                (site.position.x * 6. - t + g).cos(),
+            );
+            let drift = s.drift * s.speed * ambient * 0.21 * current;
+            let spin = s.swirl * (0.16 * ambient * s.speed + 0.32 * mid * s.dance);
+            let breath = s.breathing
+                * (0.09 * (t + g).sin() * s.speed * ambient
+                    + 0.26 * low * s.dance * (bias + g * 1.6).cos());
+            let vortex = radial * breath + radial.rot90() * spin * g.cos().signum();
+            let flutter = Vec2::angled(2. * bias + g + t)
+                * s.turbulence
+                * (0.06 * ambient * s.speed + 0.23 * air * s.dance);
+            let steering = Vec2::angled(g) * self.balance * 0.1 * s.dance;
+            let attraction =
+                delta * s.clustering * (0.35 * s.speed * ambient + 0.12 * local.abs() * s.dance);
+            let mut desired = drift + vortex + flutter + steering - attraction + pressure[index];
+            // Pressure increases smoothly at the perimeter. The final clamp
+            // only protects against a strong sustained outward force.
+            let margin = 0.14;
+            desired += ((Vec2::splat(margin) - site.position).max(Vec2::ZERO)
+                - (site.position - Vec2::splat(1. - margin)).max(Vec2::ZERO))
+                * 3.3;
+            site.velocity +=
+                (desired * (0.32 / desired.length().max(0.32)) - site.velocity) * follow;
+            if sample {
+                site.history.rotate_right(1);
+                site.history[0] = site.position;
+            }
+            site.position =
+                (site.position + site.velocity * dt).clamp(Vec2::splat(0.008), Vec2::splat(0.992));
+        }
     }
 
     fn sites(&self, size: Vec2) -> Vec<Pos2> {
-        let effective = self.effective_settings();
-        let s = &effective;
-        let t = self.phase;
-        let sin = |speed: f64, phase: f32| (t * speed + f64::from(phase)).sin() as f32;
-        let cos = |speed: f64, phase: f32| (t * speed + f64::from(phase)).cos() as f32;
-        (0..s.cells)
+        (0..self.settings.cells)
             .map(|i| {
-                let h = |salt| random(i.wrapping_add(s.seed.wrapping_mul(7919)), salt);
-                let group = i % 7;
-                let g = group as f32 * 2.399_963;
-                let center = Vec2::new(0.5 + 0.33 * sin(0.37, g), 0.5 + 0.33 * cos(0.29, g + 1.4));
-                let base = Vec2::new(h(1), h(2));
-                let angle = h(3) * TAU + sin(0.43, g) * s.swirl;
-                let radius = 0.035 + h(4).sqrt() * 0.19;
-                let orbit = Vec2::angled(angle) * radius;
-                // Keep a quarter of the sites spread over the field so clusters
-                // leave organic pockets rather than empty slabs at the edges.
-                let cluster = if i % 4 == 0 { 0.0 } else { s.clustering };
-                let mut p = base + (center + orbit - base) * cluster;
-                let phase = h(5) * TAU;
-                let bass = 0.1;
-                let highs = 0.2;
-                p += (p - center) * s.breathing * (0.16 * sin(0.65, g) + bass * 0.5);
-                p += Vec2::new(sin(0.51, base.y * 5.0), cos(0.47, base.x * 5.0)) * s.drift * 0.13;
-                p += Vec2::new(
-                    sin(1.3, phase + base.y * 9.0),
-                    cos(1.1, phase + base.x * 8.0),
-                ) * s.turbulence
-                    * (0.025 + highs * 0.055);
-                p.x += self.balance * 0.06;
-                // Reflect at the boundary instead of wrapping (which would teleport
-                // seeds and cause a discontinuous change in neighboring cells).
-                Pos2::new(reflect(p.x) * size.x, reflect(p.y) * size.y)
+                let p = self
+                    .points
+                    .get(i as usize)
+                    .map_or_else(|| Site::new(i, &self.settings).position, |s| s.position);
+                Pos2::ZERO + p * size
             })
             .collect()
     }
@@ -559,7 +673,7 @@ impl Veroni {
         live: bool,
     ) {
         self.advance(now, frame, live);
-        let bounds = rect.shrink(12.0);
+        let bounds = rect;
         if bounds.width() < 4.0 || bounds.height() < 4.0 {
             return;
         }
@@ -574,7 +688,7 @@ impl Veroni {
             let accent = s
                 .palette
                 .cellular(i as f32 / sites.len().max(1) as f32, theme);
-            let local = 0.0;
+            let local = self.points[i].accent;
             if s.show_cells || s.cell_fill > 0.0 {
                 voronoi_cell(&sites, i, bounds.size(), &mut polygon, &mut scratch);
                 if polygon.len() < 3 {
@@ -653,10 +767,29 @@ impl Veroni {
                     .palette
                     .cellular(i as f32 / sites.len().max(1) as f32, theme);
                 let variation = random(i as u32 + s.seed, 9);
-                let energy = self.modulator.value(Target::Size) * s.point_pulse;
+                let particle = &self.points[i];
+                let energy = (0.35 * self.modulator.value(Target::Size) + 0.8 * particle.accent)
+                    * s.point_pulse;
                 let radius = s.point_size * (0.45 + variation * 0.8) * (1.0 + energy).max(0.05);
                 let position = bounds.min + site.to_vec2();
-                for (size, alpha) in [(3.6, 0.035), (2.4, 0.07), (1.6, 0.13)] {
+                if s.wake > 0. {
+                    let mut last = position;
+                    for (j, sample) in particle.history.iter().enumerate() {
+                        let strength = 1. - j as f32 / particle.history.len() as f32;
+                        let tail = bounds.min + *sample * bounds.size();
+                        if last.distance_sq(tail) > 0.04 {
+                            painter.line_segment(
+                                [last, tail],
+                                Stroke::new(
+                                    radius * strength * 1.35,
+                                    accent.gamma_multiply(s.brightness * s.wake * strength * 0.82),
+                                ),
+                            );
+                        }
+                        last = tail;
+                    }
+                }
+                for (size, alpha) in [(4.8, 0.028), (3.1, 0.06), (2.1, 0.09), (1.55, 0.16)] {
                     if s.glow > 0.0 {
                         painter.circle_filled(
                             position,
@@ -673,6 +806,12 @@ impl Veroni {
                             * (0.3 + self.energy[3] * 0.7 + variation * 0.15).clamp(0.0, 1.0),
                     ),
                 );
+                painter.circle_filled(
+                    position,
+                    radius * 0.54,
+                    super::mix(accent, theme.foreground, 0.76)
+                        .gamma_multiply(s.brightness * (0.64 + 0.34 * particle.accent)),
+                );
             }
         }
     }
@@ -686,10 +825,6 @@ fn random(index: u32, salt: u32) -> f32 {
     x = (x >> 22) ^ x;
     (x >> 8) as f32 / 16_777_216.0
 }
-fn reflect(value: f32) -> f32 {
-    0.015 + (1.0 - (value.rem_euclid(2.0) - 1.0).abs()) * 0.97
-}
-
 module_palette!(Veroni, settings.palette);
 
 #[cfg(test)]
@@ -943,6 +1078,28 @@ mod tests {
         assert!(active.energy.iter().all(|value| *value < 0.001));
     }
 
+    #[test]
+    fn abrupt_band_changes_cannot_teleport_sites() {
+        let mut m = Veroni::default();
+        let now = Instant::now();
+        let low = signal(60.);
+        let high = signal(9000.);
+        m.advance(now, &low, true);
+        let start = m.points[0].position;
+        for i in 1..150 {
+            let last = m.points[0].position;
+            m.advance(
+                now + Duration::from_millis(i * 16),
+                if i % 2 == 0 { &low } else { &high },
+                true,
+            );
+            assert!((last - m.points[0].position).length() <= 0.32 * 0.0161);
+        }
+        assert!((start - m.points[0].position).length() > 0.01);
+        m.settings.cells = 24;
+        m.advance(now + Duration::from_secs(3), &low, true);
+        assert_eq!(m.points.len(), 24);
+    }
     #[test]
     fn response_is_frame_rate_independent_and_settings_exclude_runtime() {
         let start = Instant::now();

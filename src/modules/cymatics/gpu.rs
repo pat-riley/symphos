@@ -2,7 +2,7 @@ use eframe::egui_wgpu::{self, wgpu};
 use std::sync::{Arc, Mutex};
 use symphos_visuals::cymatics_gpu::{CymaticsFrame, CymaticsGpu, CymaticsLibrary};
 #[derive(Clone, Default)]
-pub(super) struct View(Arc<Mutex<Option<CymaticsGpu>>>);
+pub(in crate::modules) struct View(Arc<Mutex<Option<CymaticsGpu>>>);
 impl View {
     pub fn show(
         &self,
@@ -25,7 +25,13 @@ impl View {
             return;
         };
         let pixels = rect.size() * ui.ctx().pixels_per_point();
-        let size = if ui
+        let size = if frame.lifecycle[3] > 1.0 {
+            let scaled = pixels * (4096.0 / pixels.max_elem().max(1.0)).min(1.0);
+            [
+                scaled.x.round().max(1.) as u32,
+                scaled.y.round().max(1.) as u32,
+            ]
+        } else if ui
             .data(|d| d.get_temp::<bool>(egui::Id::new("recording-output")))
             .unwrap_or(false)
         {

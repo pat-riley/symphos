@@ -1,5 +1,5 @@
 //! Audio-driven Chladni plates with a reduced physical model and artistic views.
-mod gpu;
+pub(super) mod gpu;
 mod response;
 mod settings;
 use super::{properties_combo, property_row, settings_group, settings_panel, trackball};
@@ -637,6 +637,13 @@ mod tests {
                 && v.get("Hologram").is_none()
                 && v.get("Image").is_none()
                 && v.get("Video").is_none()
+                && v.get("Magno2").is_none()
+                && v.get("Aurelia").is_none()
+                && v.get("Floraison").is_none()
+                && v.get("Plume").is_none()
+                && v.get("Caldera").is_none()
+                && v.get("Cymatics2").is_none()
+                && v.get("Rings2").is_none()
         });
         let upgraded: PaneState = serde_json::from_value(json).unwrap();
         assert_eq!(old, upgraded);

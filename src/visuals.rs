@@ -21,8 +21,14 @@ pub fn install(context: &eframe::CreationContext<'_>) {
     }
 }
 #[derive(Clone, Default)]
-pub struct GpuView(Arc<Mutex<Option<OrbitalGpu>>>);
+pub struct GpuView(Arc<Mutex<Option<OrbitalGpu>>>, bool);
+
+#[derive(Default)]
+struct Pipelines(std::collections::HashMap<(wgpu::TextureFormat, bool), Library>);
 impl GpuView {
+    pub fn magno() -> Self {
+        Self(Default::default(), true)
+    }
     pub fn show(&self, ui: &egui::Ui, rect: egui::Rect, frame: Frame, count: u32, scale: f32) {
         let Some(format) =
             ui.data(|d| d.get_temp::<wgpu::TextureFormat>(egui::Id::new("visual-output-format")))
@@ -30,7 +36,7 @@ impl GpuView {
             ui.painter().text(
                 rect.center(),
                 egui::Align2::CENTER_CENTER,
-                "Magnosphere requires a compute-capable GPU",
+                "This visualizer requires a compute-capable GPU",
                 egui::FontId::proportional(14.0),
                 ui.visuals().text_color(),
             );
@@ -76,10 +82,21 @@ impl egui_wgpu::CallbackTrait for Draw {
         encoder: &mut wgpu::CommandEncoder,
         resources: &mut egui_wgpu::CallbackResources,
     ) -> Vec<wgpu::CommandBuffer> {
-        if resources.get::<Library>().is_none() {
-            resources.insert(Library::new(device, self.format));
+        if resources.get::<Pipelines>().is_none() {
+            resources.insert(Pipelines::default());
         }
-        let lib = resources.get::<Library>().unwrap();
+        let lib = resources
+            .get_mut::<Pipelines>()
+            .unwrap()
+            .0
+            .entry((self.format, self.view.1))
+            .or_insert_with(|| {
+                if self.view.1 {
+                    Library::magno(device, self.format)
+                } else {
+                    Library::new(device, self.format)
+                }
+            });
         let mut state = self.view.0.lock().unwrap_or_else(|e| e.into_inner());
         if state.as_ref().is_none_or(|s| s.count() != self.count) {
             *state = Some(OrbitalGpu::new(device, lib, self.count, self.size));
@@ -103,7 +120,10 @@ impl egui_wgpu::CallbackTrait for Draw {
             .unwrap_or_else(|e| e.into_inner())
             .as_ref()
         {
-            state.paint(resources.get::<Library>().unwrap(), pass);
+            state.paint(
+                &resources.get::<Pipelines>().unwrap().0[&(self.format, self.view.1)],
+                pass,
+            );
         }
     }
 }

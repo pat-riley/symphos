@@ -754,6 +754,12 @@ pub fn factory_presets() -> Vec<Preset> {
             Tile::Pane(0),
             &[ModuleKind::Rings],
         ),
+        view(
+            "rings2",
+            "Braided ribbons",
+            Tile::Pane(0),
+            &[ModuleKind::Rings2],
+        ),
         view("flux", "Flux currents", Tile::Pane(0), &[ModuleKind::Flux]),
         view(
             "orbital",
@@ -1226,6 +1232,13 @@ mod tests {
                     && entry.get("Hologram").is_none()
                     && entry.get("Image").is_none()
                     && entry.get("Video").is_none()
+                    && entry.get("Magno2").is_none()
+                    && entry.get("Aurelia").is_none()
+                    && entry.get("Floraison").is_none()
+                    && entry.get("Plume").is_none()
+                    && entry.get("Caldera").is_none()
+                    && entry.get("Cymatics2").is_none()
+                    && entry.get("Rings2").is_none()
             });
         }
         let decoded = Session::decode(&serde_json::to_vec(&legacy).unwrap()).unwrap();
@@ -1273,6 +1286,13 @@ mod tests {
                     && entry.get("Hologram").is_none()
                     && entry.get("Image").is_none()
                     && entry.get("Video").is_none()
+                    && entry.get("Magno2").is_none()
+                    && entry.get("Aurelia").is_none()
+                    && entry.get("Floraison").is_none()
+                    && entry.get("Plume").is_none()
+                    && entry.get("Caldera").is_none()
+                    && entry.get("Cymatics2").is_none()
+                    && entry.get("Rings2").is_none()
             });
         }
         let decoded = Session::decode(&serde_json::to_vec(&legacy).unwrap()).unwrap();
@@ -1314,6 +1334,13 @@ mod tests {
                     && entry.get("Hologram").is_none()
                     && entry.get("Image").is_none()
                     && entry.get("Video").is_none()
+                    && entry.get("Magno2").is_none()
+                    && entry.get("Aurelia").is_none()
+                    && entry.get("Floraison").is_none()
+                    && entry.get("Plume").is_none()
+                    && entry.get("Caldera").is_none()
+                    && entry.get("Cymatics2").is_none()
+                    && entry.get("Rings2").is_none()
             });
         }
         let decoded = Session::decode(&serde_json::to_vec(&legacy).unwrap()).unwrap();
@@ -1348,6 +1375,13 @@ mod tests {
                     && s.get("Hologram").is_none()
                     && s.get("Image").is_none()
                     && s.get("Video").is_none()
+                    && s.get("Magno2").is_none()
+                    && s.get("Aurelia").is_none()
+                    && s.get("Floraison").is_none()
+                    && s.get("Plume").is_none()
+                    && s.get("Caldera").is_none()
+                    && s.get("Cymatics2").is_none()
+                    && s.get("Rings2").is_none()
             });
             pane["macros"]["banks"].as_array_mut().unwrap().truncate(9);
             pane["macros"]["banks"][8][0]["depth"] = serde_json::json!(-0.75);
@@ -1395,6 +1429,13 @@ mod tests {
                     && s.get("Hologram").is_none()
                     && s.get("Image").is_none()
                     && s.get("Video").is_none()
+                    && s.get("Magno2").is_none()
+                    && s.get("Aurelia").is_none()
+                    && s.get("Floraison").is_none()
+                    && s.get("Plume").is_none()
+                    && s.get("Caldera").is_none()
+                    && s.get("Cymatics2").is_none()
+                    && s.get("Rings2").is_none()
             });
             for settings in pane["settings"].as_array_mut().unwrap() {
                 if let Some(sphere) = settings.get_mut("Sphere") {
@@ -1442,6 +1483,13 @@ mod tests {
                     && s.get("Hologram").is_none()
                     && s.get("Image").is_none()
                     && s.get("Video").is_none()
+                    && s.get("Magno2").is_none()
+                    && s.get("Aurelia").is_none()
+                    && s.get("Floraison").is_none()
+                    && s.get("Plume").is_none()
+                    && s.get("Caldera").is_none()
+                    && s.get("Cymatics2").is_none()
+                    && s.get("Rings2").is_none()
             });
             pane["macros"]["banks"].as_array_mut().unwrap().truncate(12);
             pane["macros"]["banks"][11][0]["depth"] = 0.6.into();
@@ -1491,6 +1539,13 @@ mod tests {
                     && s.get("Hologram").is_none()
                     && s.get("Image").is_none()
                     && s.get("Video").is_none()
+                    && s.get("Magno2").is_none()
+                    && s.get("Aurelia").is_none()
+                    && s.get("Floraison").is_none()
+                    && s.get("Plume").is_none()
+                    && s.get("Caldera").is_none()
+                    && s.get("Cymatics2").is_none()
+                    && s.get("Rings2").is_none()
             });
             pane["macros"]["banks"].as_array_mut().unwrap().truncate(11);
             pane["macros"]["banks"][10][0]["depth"] = 0.7.into();

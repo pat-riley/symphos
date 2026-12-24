@@ -51,7 +51,7 @@ fn valid_positions<'de, D: serde::Deserializer<'de>>(
     Ok(positions)
 }
 impl Gradient {
-    fn from_hex(colors: &[u32]) -> Self {
+    pub(crate) fn from_hex(colors: &[u32]) -> Self {
         let mut stops = [[0; 3]; MAX_COLORS];
         for (out, &c) in stops.iter_mut().zip(colors) {
             *out = [(c >> 16) as u8, (c >> 8) as u8, c as u8];

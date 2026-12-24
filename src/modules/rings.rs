@@ -1,9 +1,9 @@
 //! Live time-domain waveforms carried by configurable 3D orbital rings.
 use super::{
-    Palette,
+    ModuleKind, ModuleSettings, Palette, SettingsSection, camera,
     camera_gizmo::{self, Axis},
     oscilloscope::{self, ScopeSelection},
-    settings_group, settings_panel, trackball,
+    registered, settings_group, settings_panel, trackball,
     waterfall::mesh_segment,
     waveform::{WaveformChannel, capture_window},
 };
@@ -16,6 +16,7 @@ enum Arrangement {
     Orbital,
     Concentric,
     Stacked,
+    Braid,
 }
 impl Arrangement {
     fn label(self) -> &'static str {
@@ -23,6 +24,7 @@ impl Arrangement {
             Self::Orbital => "Orbital",
             Self::Concentric => "Concentric",
             Self::Stacked => "Stacked",
+            Self::Braid => "Braid",
         }
     }
 }
@@ -54,13 +56,17 @@ pub(crate) struct RingsSettings {
     auto_orbit: bool,
     orbit_speed: f32,
     arrangement: Arrangement,
-    rings: usize,
+    pub(crate) rings: usize,
     radius: f32,
     spacing: f32,
     inclination: f32,
     fan: f32,
     ellipticity: f32,
     stack_height: f32,
+    pub(crate) band_focus: f32,
+    folds: usize,
+    pub(crate) ribbon: f32,
+    braid_depth: f32,
     resolution: usize,
     channel: WaveformChannel,
     stereo: bool,
@@ -118,6 +124,10 @@ impl Default for RingsSettings {
             fan: 180.0,
             ellipticity: 0.0,
             stack_height: 1.5,
+            band_focus: 0.,
+            folds: 3,
+            ribbon: 0.,
+            braid_depth: 0.36,
             resolution: 768,
             channel: WaveformChannel::Mid,
             stereo: true,
@@ -168,6 +178,9 @@ pub struct Rings {
     settings: RingsSettings,
     waves: [Vec<f32>; 4],
     levels: [f32; 4],
+    // Logarithmic subranges of the routed spectrum, inner to outer.
+    bands: [f32; 12],
+    band_count: usize,
     trace_source: Option<TraceSource>,
     scope_cache: Option<ScopeCache>,
     last_draw: Option<Instant>,
@@ -240,8 +253,11 @@ struct Vertex {
     color: Color32,
 }
 impl Rings {
-    pub(super) fn studio_look(&mut self) {
+    pub(super) fn orbital_look(&mut self) {
         let s = &mut self.settings;
+        s.arrangement = Arrangement::Orbital;
+        s.band_focus = 0.;
+        s.ribbon = 0.;
         s.zoom = 1.5;
         s.rings = 6;
         s.guides = false;
@@ -253,6 +269,35 @@ impl Rings {
         s.glow = 0.6;
         s.audio_light = 0.8;
         s.thickness = 1.5;
+    }
+
+    fn braided_look(&mut self) {
+        let s = &mut self.settings;
+        s.zoom = 1.41;
+        s.rings = 9;
+        s.arrangement = Arrangement::Braid;
+        s.spacing = 0.077;
+        s.band_focus = 0.94;
+        s.ribbon = 0.94;
+        s.rear_visibility = 0.62;
+        s.brightness = 1.95;
+        s.braid_depth = 0.44;
+        s.elevation = 0.9;
+        s.amplitude = 0.66;
+        s.sideways = 0.36;
+        s.motion_speed = 5.;
+        s.spin_speed = 16.;
+        s.alternate = false;
+        s.smoothing_ms = 49.;
+        s.guides = false;
+        s.auto_scale = true;
+        s.auto_orbit = true;
+        s.orbit_speed = 5.0;
+        s.color_by = ColorBy::Position;
+        s.pulse_amount = 0.28;
+        s.glow = 0.6;
+        s.audio_light = 0.54;
+        s.thickness = 2.3;
     }
 
     pub fn settings_snapshot(&self) -> RingsSettings {
@@ -268,6 +313,8 @@ impl Rings {
         self.waves = Default::default();
         self.levels = [0.0; 4];
         self.trace_source = None;
+        self.bands.fill(0.);
+        self.band_count = 0;
         self.scope_cache = None;
         self.last_draw = None;
         self.epoch = None;
@@ -315,13 +362,14 @@ impl Rings {
                 }
             });
             settings_group(ui, "Ring arrangement", |ui| {
-                super::properties_combo("rings-arrangement", 180.0, 3)
+                super::properties_combo("rings-arrangement", 180.0, 4)
                     .selected_text(s.arrangement.label())
                     .show_ui(ui, |ui| {
                         for mode in [
                             Arrangement::Orbital,
                             Arrangement::Concentric,
                             Arrangement::Stacked,
+                            Arrangement::Braid,
                         ] {
                             ui.selectable_value(&mut s.arrangement, mode, mode.label());
                         }
@@ -376,6 +424,26 @@ impl Rings {
                         ui
                     );
                 }
+                if s.arrangement == Arrangement::Braid {
+                    p!(
+                        braid_depth,
+                        0.0..=0.9,
+                        0.36,
+                        "Weave depth",
+                        "Distance the strands weave above and below the orbital plane.",
+                        ui
+                    );
+                }
+                if s.arrangement == Arrangement::Braid || s.band_focus > 0. {
+                    p!(
+                        folds,
+                        1..=12,
+                        3,
+                        "Folds",
+                        "Number of interlocking bends around a ring.",
+                        ui
+                    );
+                }
                 if s.arrangement == Arrangement::Stacked {
                     p!(
                         stack_height,
@@ -392,6 +460,24 @@ impl Rings {
                     768,
                     "Samples / ring",
                     "Trace resolution. Lower values reduce rendering work; peak sampling retains short transients.",
+                    ui
+                );
+            });
+            settings_group(ui, "Spectral motion", |ui| {
+                p!(
+                    band_focus,
+                    0.0..=1.0,
+                    0.,
+                    "Band focus",
+                    "Blend the waveform with individual frequency ranges. Bass drives the first ring and treble drives the last.",
+                    ui
+                );
+                p!(
+                    ribbon,
+                    0.0..=1.0,
+                    0.,
+                    "Silk ribbons",
+                    "Stretch a translucent ribbon behind each trace. Peaks unfurl the cloth.",
                     ui
                 );
             });
@@ -709,9 +795,38 @@ impl Rings {
             self.waves = Default::default();
             self.levels = [0.0; 4];
             self.epoch = Some(frame.capture_epoch);
+            self.band_count = 0;
             self.scope_cache = None;
         }
         let s = &self.settings;
+        // Split the already gained log spectrum once, independent of the
+        // time-domain channel selection. Keep envelopes warm for live morphs.
+        let rings = s.rings.clamp(1, 12);
+        let mut targets = [0.0_f32; 12];
+        if live {
+            let gain_db = 20. * s.gain.clamp(0.1, 10.).log10();
+            for (index, band) in frame.log_bands.iter().enumerate() {
+                if band.dbfs.is_finite() {
+                    let ring = index * rings / frame.log_bands.len();
+                    let v = ((band.dbfs + gain_db + 68.) / 60.).clamp(0., 1.);
+                    targets[ring] = targets[ring].max(v * v);
+                }
+            }
+        }
+        for (level, target) in self.bands.iter_mut().zip(targets) {
+            let tau = if target > *level {
+                0.019
+            } else {
+                s.pulse_release_ms.clamp(30., 1500.) * 0.001
+            };
+            let follow = if self.band_count != rings {
+                1.
+            } else {
+                -(-dt / tau).exp_m1()
+            };
+            *level += (target - *level) * follow;
+        }
+        self.band_count = rings;
         if self.trace_source != Some(s.trace_source) {
             self.waves = Default::default();
             self.trace_source = Some(s.trace_source);
@@ -883,7 +998,14 @@ impl Rings {
         detail * blend
     }
     fn point(&self, ring: usize, fraction: f32, value: f32) -> [f32; 3] {
-        self.point_with_pulse(ring, fraction, value, self.levels[self.lane(ring)])
+        let mix = self.settings.band_focus.clamp(0., 1.);
+        let channel = self.levels[self.lane(ring)];
+        self.point_with_pulse(
+            ring,
+            fraction,
+            value,
+            channel + (self.bands[ring] - channel) * mix,
+        )
     }
     fn point_with_pulse(&self, ring: usize, fraction: f32, value: f32, level: f32) -> [f32; 3] {
         let s = &self.settings;
@@ -903,6 +1025,16 @@ impl Rings {
         let z = radial * sin * (1.0 - s.ellipticity.clamp(0.0, 0.85));
         let mut y = value * s.sideways.clamp(0.0, 2.0);
         let mut z = z;
+        let mut x = x;
+        if s.arrangement == Arrangement::Braid {
+            let offset = ring as f32 / rings as f32 * TAU;
+            let wind = theta * s.folds.clamp(1, 12) as f32 + offset + self.orbit_phase;
+            let width = s.braid_depth.clamp(0., 0.9) * (0.76 + 0.52 * level);
+            let (lift, billow) = wind.sin_cos();
+            x += cos * width * billow;
+            z += sin * width * billow * (1. - s.ellipticity.clamp(0., 0.85));
+            y += lift * width;
+        }
         if s.arrangement == Arrangement::Orbital {
             let (si, ci) = s.inclination.clamp(0.0, 90.0).to_radians().sin_cos();
             (y, z) = (y * ci - z * si, y * si + z * ci);
@@ -947,21 +1079,48 @@ impl Rings {
         let mut segments = Vec::with_capacity(rings * count * if s.baselines { 2 } else { 1 });
         for ring in 0..rings {
             let mut vertices = Vec::with_capacity(count + 1);
+            let focus = s.band_focus.clamp(0., 1.);
+            let band = self.bands[ring];
+            let ribbon = s.ribbon.clamp(0., 1.);
+            let mut silk = Vec::new();
             for i in 0..count {
                 let u = i as f32 / count as f32;
-                let value = self.wave(ring, u, gain);
+                let raw = self.wave(ring, u, gain);
+                let phase = TAU * (u * s.folds.clamp(1, 12) as f32 + ring as f32 * s.phase_offset);
+                let crest = if focus > 0. {
+                    (phase + self.spin_phase).sin() * 0.62
+                        + (2. * phase - self.orbit_phase).cos() * 0.27
+                        + (3. * phase + self.spin_phase).sin() * 0.11
+                } else {
+                    0.
+                };
+                let value = raw + (band * crest - raw) * focus;
                 let (position, depth) = project(self.point(ring, u, value));
                 let t = match s.color_by {
                     ColorBy::Ring => ring as f32 / rings.max(2) as f32,
                     ColorBy::Amplitude => value.abs(),
+                    ColorBy::Position if focus > 0. => {
+                        let hue =
+                            0.5 - 0.5 * (u * TAU + ring as f32 * 0.48 + self.spin_phase).cos();
+                        u + (hue - u) * focus
+                    }
                     ColorBy::Position => u,
                 };
                 let color = s.palette.color_with_contrast(t, s.contrast, theme);
+                if ribbon > 0. {
+                    let tail = u - 0.014 * ribbon;
+                    let inner = self.point(ring, tail, value * 0.4 - ribbon * (0.19 + band * 0.25));
+                    silk.push(project(inner).0);
+                }
                 let light = (1.0 - s.audio_light.clamp(0.0, 1.0)
-                    + s.audio_light.clamp(0.0, 1.0) * value.abs().sqrt())
+                    + s.audio_light.clamp(0.0, 1.0)
+                        * (value.abs().sqrt() + focus * (0.17 + 0.48 * band)))
                     * s.brightness.clamp(0.0, 3.0);
                 let alpha = s.opacity.clamp(0.0, 1.0)
-                    * if depth < 0.0 {
+                    * if ribbon > 0.0 {
+                        let rear = s.rear_visibility.clamp(0., 1.);
+                        rear + (1. - rear) * (0.5 + depth).clamp(0., 1.)
+                    } else if depth < 0.0 {
                         s.rear_visibility.clamp(0.0, 1.0)
                     } else {
                         1.0
@@ -979,8 +1138,17 @@ impl Rings {
                 });
             }
             vertices.push(vertices[0]); // Exact closure, independent of phase and waveform discontinuity.
-            for pair in vertices.windows(2) {
-                segments.push((pair[0], pair[1], false));
+            for (i, pair) in vertices.windows(2).enumerate() {
+                let cloth = if ribbon > 0. {
+                    Some((
+                        silk[i],
+                        silk[(i + 1) % count],
+                        ribbon * (0.55 + band * 0.39),
+                    ))
+                } else {
+                    None
+                };
+                segments.push((pair[0], pair[1], false, cloth));
             }
             if s.baselines {
                 for i in 0..count {
@@ -1005,15 +1173,25 @@ impl Rings {
                             color: c,
                         },
                         true,
+                        None,
                     ));
                 }
             }
         }
-        segments.sort_unstable_by(|(a, b, _), (c, d, _)| {
+        segments.sort_unstable_by(|(a, b, ..), (c, d, ..)| {
             (a.depth + b.depth).total_cmp(&(c.depth + d.depth))
         });
         let mut mesh = egui::Mesh::default();
-        for (a, b, guide) in segments {
+        for (a, b, guide, cloth) in segments {
+            if let Some((c, d, alpha)) = cloth {
+                let base = mesh.vertices.len() as u32;
+                mesh.colored_vertex(a.position, a.color.gamma_multiply(alpha));
+                mesh.colored_vertex(b.position, b.color.gamma_multiply(alpha));
+                mesh.colored_vertex(c, Color32::TRANSPARENT);
+                mesh.colored_vertex(d, Color32::TRANSPARENT);
+                mesh.add_triangle(base, base + 1, base + 2);
+                mesh.add_triangle(base + 2, base + 1, base + 3);
+            }
             let width = if guide {
                 0.5
             } else {
@@ -1142,6 +1320,66 @@ impl super::camera::Controlled for Rings {
 }
 
 module_palette!(Rings, settings.palette);
+
+// Both generations use the same trace engine. Keep the original address
+// readable for projects saved when the braid was a look on classic Rings.
+pub(super) const RINGS2: registered::Registration = registered::Registration {
+    id: "io.symphos.studio.rings2",
+    kind: ModuleKind::Rings2,
+    sections: &[
+        SettingsSection::Geometry,
+        SettingsSection::Channels,
+        SettingsSection::TimeWindow,
+        SettingsSection::Response,
+        SettingsSection::Appearance,
+        SettingsSection::Camera,
+    ],
+    defaults: || {
+        let mut rings = Rings::default();
+        rings.braided_look();
+        ModuleSettings::Rings2(rings.settings)
+    },
+    normalize: |_| {},
+    create: |settings| {
+        let mut rings = Rings::default();
+        registered::Instance::apply(&mut rings, settings);
+        Box::new(rings)
+    },
+};
+
+impl registered::Instance for Rings {
+    fn snapshot(&self) -> ModuleSettings {
+        ModuleSettings::Rings2(self.settings_snapshot())
+    }
+    fn apply(&mut self, settings: &ModuleSettings) {
+        if let ModuleSettings::Rings2(s) = settings {
+            self.apply_settings(s);
+        }
+    }
+    fn controls(&mut self, ui: &mut egui::Ui) {
+        Rings::controls(self, ui);
+    }
+    fn current_palette(&self) -> Palette {
+        self.settings.palette
+    }
+    fn set_palette(&mut self, palette: Palette) {
+        self.settings.palette = palette;
+    }
+    fn studio_look(&mut self) {
+        self.braided_look();
+    }
+    fn camera(&mut self) -> Option<&mut dyn camera::Controlled> {
+        Some(self)
+    }
+    fn clear_input(&mut self) {
+        self.clear();
+    }
+    fn draw(&mut self, ctx: registered::Draw<'_>, runtime: &mut camera::Runtime) {
+        camera::draw(self, runtime, ctx.ui, ctx.rect, ctx.now, false, |m, ui| {
+            m.draw(ui, ctx.rect, ctx.audio, ctx.theme, ctx.now, ctx.live);
+        });
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -1606,6 +1844,82 @@ mod tests {
     }
 
     #[test]
+    fn orbital_and_braided_panes_keep_independent_looks_and_macro_banks() {
+        use super::super::{ModulePane, PaneState};
+        let mut pane = ModulePane::new_with_palette(ModuleKind::Rings, Palette::Theme);
+        let ModuleSettings::Rings(classic) = pane.copy_settings() else {
+            panic!()
+        };
+        assert_eq!(classic.arrangement, Arrangement::Orbital);
+        assert_eq!(
+            (classic.rings, classic.band_focus, classic.ribbon),
+            (6, 0., 0.)
+        );
+        let mut braided = ModulePane::new_with_palette(ModuleKind::Rings2, Palette::Theme);
+        let ModuleSettings::Rings2(studio) = braided.copy_settings() else {
+            panic!()
+        };
+        assert_eq!(studio.arrangement, Arrangement::Braid);
+        assert_eq!(studio.rings, 9);
+        assert!(studio.band_focus > 0. && studio.ribbon > 0.);
+        assert!(!pane.paste_settings(&braided.copy_settings()));
+        let mut edited = braided.copy_settings();
+        assert!(crate::macros::set(&mut edited, "ribbon", 0.35));
+        braided.apply_macro_settings(&edited);
+        braided.macros.banks[ModuleKind::Rings2 as usize][0].depth = 0.72;
+        let saved = serde_json::to_vec(&braided.snapshot()).unwrap();
+        pane.restore(&serde_json::from_slice::<PaneState>(&saved).unwrap());
+        assert_eq!(pane.copy_settings(), edited);
+        assert_eq!(
+            pane.macros.banks[ModuleKind::Rings2 as usize][0].depth,
+            0.72
+        );
+        assert_ne!(pane.macros.banks[ModuleKind::Rings as usize][0].depth, 0.72);
+        pane.reset_settings();
+        assert_eq!(pane.copy_settings(), ModuleSettings::Rings2(studio.clone()));
+        // A braid saved by the interim build still uses the original ID.
+        pane.kind = ModuleKind::Rings;
+        assert!(pane.paste_settings(&ModuleSettings::Rings(studio.clone())));
+        let mut legacy = serde_json::to_value(pane.snapshot()).unwrap();
+        legacy["settings"].as_array_mut().unwrap().pop();
+        legacy["sections"].as_array_mut().unwrap().pop();
+        legacy["macros"]["banks"].as_array_mut().unwrap().pop();
+        pane.restore(&serde_json::from_value(legacy).unwrap());
+        assert_eq!(pane.copy_settings(), ModuleSettings::Rings(studio));
+        pane.reset_settings();
+        assert_eq!(pane.copy_settings(), ModuleSettings::Rings(classic));
+    }
+
+    #[test]
+    fn band_focus_isolates_ranges_and_forgets_the_previous_source() {
+        let mut m = Rings::default();
+        m.braided_look();
+        m.settings.rings = 4;
+        let mut input = AnalysisFrame {
+            log_bands: [0., -120., -120., -120.]
+                .map(|dbfs| crate::analysis::SpectrumBand {
+                    dbfs,
+                    ..Default::default()
+                })
+                .into(),
+            ..Default::default()
+        };
+        let now = Instant::now();
+        m.update(&input, now, true);
+        assert_eq!(&m.bands[..4], &[1., 0., 0., 0.]);
+        Arc::make_mut(&mut input.log_bands).reverse();
+        m.update(&input, now, true);
+        assert_eq!(&m.bands[..4], &[1., 0., 0., 0.]);
+        input.capture_epoch += 1;
+        m.update(&input, now, true);
+        assert_eq!(&m.bands[..4], &[0., 0., 0., 1.]);
+        m.update(&input, now + std::time::Duration::from_millis(100), false);
+        assert!(m.bands[3] > 0. && m.bands[3] < 1.);
+        m.clear();
+        assert_eq!(m.bands, [0.; 12]);
+    }
+
+    #[test]
     fn every_arrangement_renders_live_audio_with_finite_mesh_at_maximum_detail() {
         let mut rings = direct();
         rings.settings.rings = 12;
@@ -1613,12 +1927,15 @@ mod tests {
         rings.settings.baselines = true;
         rings.settings.glow = 1.0;
         rings.settings.roll = 1.7;
+        rings.settings.ribbon = 1.;
+        rings.settings.band_focus = 0.8;
         rings.update(&audio(), Instant::now(), true);
         let theme = AppTheme::default();
         for mode in [
             Arrangement::Orbital,
             Arrangement::Concentric,
             Arrangement::Stacked,
+            Arrangement::Braid,
         ] {
             rings.settings.arrangement = mode;
             let mesh = rings.build_mesh(rect(), &theme);

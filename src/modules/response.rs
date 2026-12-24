@@ -15,7 +15,7 @@ impl ModuleKind {
             Waterfall => Palette::Afterglow,
             Cylinder => Palette::Ice,
             Sphere => Palette::Aurora,
-            Rings => Palette::CandySunset,
+            Rings | Rings2 => Palette::CandySunset,
             Flux => Palette::MoonDust,
             Filament => Palette::Porcelain,
             Veroni => Palette::Aurora,
@@ -30,6 +30,12 @@ impl ModuleKind {
             Undertow => Palette::TidalGlass,
             Tunnel => Palette::Spectrum,
             Hologram => Palette::Iridescence,
+            Magno2 => super::magno::palette(),
+            Aurelia => super::aurelia::palette(),
+            Floraison => super::floraison::palette(),
+            Plume => super::plume::palette(),
+            Caldera => super::caldera::palette(),
+            Cymatics2 => super::cymatics2::palette(),
             Milkdrop | External | Image | Video => Palette::Theme,
         }
     }
@@ -814,7 +820,7 @@ impl ModulePane {
         let db = 20. * gain.max(1e-9).log10();
         if !matches!(
             self.kind,
-            ModuleKind::Orbital | ModuleKind::Rings | ModuleKind::Milkdrop
+            ModuleKind::Orbital | ModuleKind::Rings | ModuleKind::Rings2 | ModuleKind::Milkdrop
         ) {
             for bin in Arc::make_mut(&mut frame.bins) {
                 bin.magnitude *= gain;
@@ -842,7 +848,7 @@ impl ModulePane {
         };
         if matches!(
             self.kind,
-            ModuleKind::Orbital | ModuleKind::Milkdrop | ModuleKind::Rings
+            ModuleKind::Orbital | ModuleKind::Milkdrop | ModuleKind::Rings | ModuleKind::Rings2
         ) {
             for band in Arc::make_mut(&mut frame.log_bands) {
                 if band.dbfs > -120. {
@@ -850,7 +856,10 @@ impl ModulePane {
                 }
             }
         }
-        if matches!(self.kind, ModuleKind::Rings | ModuleKind::Milkdrop) {
+        if matches!(
+            self.kind,
+            ModuleKind::Rings | ModuleKind::Rings2 | ModuleKind::Milkdrop
+        ) {
             for samples in [&mut frame.waveform_left, &mut frame.waveform_right] {
                 for sample in Arc::make_mut(samples) {
                     *sample *= gain;

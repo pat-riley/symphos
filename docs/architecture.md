@@ -197,6 +197,11 @@ It uses the shared scene background and camera adapter, with the axis navigator
 off by default. Filament is appended to module/macro-bank ordering, and complete
 legacy component sets gain its default settings without disturbing existing ones.
 
+The registered 3D Rings 2 instance shares the waveform renderer with 3D Rings.
+Its catalog ID is `io.symphos.studio.rings2`. Its macro bank follows Cymatics 2
+so older indices stay stable. Both IDs can read the braided settings to
+preserve projects made before the split.
+
 3D Rings wraps signed time-domain samples around each orbit. Geometry → Trace
 source selects Waveform (a fixed time window) or Oscilloscope (1–8 pitch-locked
 cycles, using the standalone scope’s normalized autocorrelation and rising zero
