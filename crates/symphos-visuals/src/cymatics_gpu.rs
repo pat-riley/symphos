@@ -1,5 +1,7 @@
 //! Persistent per-pane GPU grains, shaded plate and nodal/interference rendering.
 use crate::cymatics::GRID;
+/// Denser vibration lattice for Cymatics 2. Zero in lifecycle.w selects the original grid.
+pub const DETAIL: usize = 161;
 use wgpu::{self as w, util::DeviceExt};
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
@@ -9,7 +11,7 @@ pub struct CymaticsFrame {
     pub motion: [f32; 4],    // migration, friction, agitation, artistic turbulence
     pub grains: [f32; 4],    // size px, variation, opacity, glow
     pub recycling: [f32; 4], // enabled, edge threshold, central spawn radius, renewal rate
-    pub lifecycle: [f32; 4], // maximum speed, agitation fluidity, surface grain overlay, reserved
+    pub lifecycle: [f32; 4], // maximum speed, agitation fluidity, surface grain overlay, grid width
     pub surface: [f32; 4],   // opacity, brightness, node width, contours
     pub light: [f32; 4],     // ambient, diffuse, specular, roughness
     pub direction: [f32; 4], // light xyz, grain style
@@ -19,7 +21,7 @@ pub struct CymaticsFrame {
     pub axis_z: [f32; 4],
     pub camera: [f32; 4], // distance, focal, orthographic, mean vibration energy
     pub gradient: [[f32; 4]; 8], // sRGB stops, matching the shared palette editor
-    pub palette: [f32; 4], // count, cyclic, reserved
+    pub palette: [f32; 4], // count, cyclic, impact, positioned
     pub plate_color: [f32; 4],
     pub color: [f32; 4],  // driver, spread, offset, contrast
     pub output: [f32; 4], // width,height,srgb,grain count
@@ -309,7 +311,7 @@ impl CymaticsGpu {
         });
         let field = d.create_buffer(&w::BufferDescriptor {
             label: Some("Cymatics modal field"),
-            size: (GRID * GRID * 16) as u64,
+            size: (DETAIL * DETAIL * 16) as u64,
             usage: w::BufferUsages::STORAGE | w::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -368,6 +370,13 @@ impl CymaticsGpu {
         field: &[[f32; 4]],
         size: [u32; 2],
     ) {
+        let grid = if frame.lifecycle[3] > 1. {
+            DETAIL
+        } else {
+            GRID
+        };
+        assert_eq!(field.len(), grid * grid);
+        frame.lifecycle[3] = grid as f32;
         if size != self.size {
             (self.texture, self.view, self.depth, self.blit) = target(d, l, size);
             self.size = size;

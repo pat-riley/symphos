@@ -15,7 +15,7 @@ impl ModuleKind {
             Waterfall => Palette::Afterglow,
             Cylinder => Palette::Ice,
             Sphere => Palette::Aurora,
-            Rings => Palette::CandySunset,
+            Rings | Rings2 => Palette::CandySunset,
             Flux => Palette::MoonDust,
             Filament => Palette::Porcelain,
             Veroni => Palette::Aurora,
@@ -30,6 +30,12 @@ impl ModuleKind {
             Undertow => Palette::TidalGlass,
             Tunnel => Palette::Spectrum,
             Hologram => Palette::Iridescence,
+            Magno2 => super::magno::palette(),
+            Aurelia => super::aurelia::palette(),
+            Floraison => super::floraison::palette(),
+            Plume => super::plume::palette(),
+            Caldera => super::caldera::palette(),
+            Cymatics2 => super::cymatics2::palette(),
             Milkdrop | External | Image | Video => Palette::Theme,
         }
     }
@@ -126,6 +132,173 @@ impl Tuning {
             },
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum MotionFeel {
+    Immediate,
+    Punchy,
+    Balanced,
+    Fluid,
+    Swell,
+    Ambient,
+}
+
+impl MotionFeel {
+    const ALL: [Self; 6] = [
+        Self::Immediate,
+        Self::Punchy,
+        Self::Balanced,
+        Self::Fluid,
+        Self::Swell,
+        Self::Ambient,
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Immediate => "Immediate",
+            Self::Punchy => "Punchy",
+            Self::Balanced => "Balanced",
+            Self::Fluid => "Fluid",
+            Self::Swell => "Swell",
+            Self::Ambient => "Ambient",
+        }
+    }
+
+    fn timing(self) -> [f32; 2] {
+        match self {
+            Self::Immediate => [0.0, 35.0],
+            Self::Punchy => [0.0, 95.0],
+            Self::Balanced => [15.0, 220.0],
+            Self::Fluid => [55.0, 450.0],
+            Self::Swell => [120.0, 900.0],
+            Self::Ambient => [220.0, 1500.0],
+        }
+    }
+
+    fn apply(self, tuning: &mut Tuning) {
+        [tuning.attack_ms, tuning.release_ms] = self.timing();
+    }
+}
+
+/// The two handles show how the response builds and trails away. Each side
+/// has its own logarithmic time scale, keeping fast settings easy to adjust.
+fn motion_envelope(ui: &mut egui::Ui, tuning: &mut Tuning, tint: egui::Color32) {
+    use egui::{Align2, CursorIcon, FontId, Pos2, Sense, Stroke, Vec2};
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 100.0), Sense::hover());
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 4.0, ui.visuals().extreme_bg_color);
+    let plot = egui::Rect::from_min_max(
+        rect.min + Vec2::new(10.0, 13.0),
+        rect.max - Vec2::new(10.0, 27.0),
+    );
+    if !plot.is_positive() {
+        return;
+    }
+    let mid = plot.center().x;
+    let width = plot.width() * 0.5;
+    let fraction = |ms: f32, max: f32| (1.0 + ms.max(0.0)).ln() / (1.0 + max).ln();
+    let position = |ms: f32, max: f32, origin: f32| origin + width * fraction(ms, max);
+    let rise = Pos2::new(position(tuning.attack_ms, 250.0, plot.left()), plot.top());
+    let fall = Pos2::new(position(tuning.release_ms, 1500.0, mid), plot.bottom());
+    let shoulder = Pos2::new(mid, plot.top());
+    let start = plot.left_bottom();
+    let mut points = vec![start];
+    for i in 1..=24 {
+        let t = i as f32 / 24.0;
+        let height = (1.0 - (-3.0 * t).exp()) / (1.0 - (-3.0_f32).exp());
+        points.push(Pos2::new(
+            egui::lerp(start.x..=rise.x, t),
+            plot.bottom() - height * plot.height(),
+        ));
+    }
+    points.push(shoulder);
+    for i in 1..=24 {
+        let t = i as f32 / 24.0;
+        let height = ((-3.0 * t).exp() - (-3.0_f32).exp()) / (1.0 - (-3.0_f32).exp());
+        points.push(Pos2::new(
+            egui::lerp(mid..=fall.x, t),
+            plot.bottom() - height * plot.height(),
+        ));
+    }
+    points.push(plot.right_bottom());
+    let muted = ui.visuals().weak_text_color();
+    for y in [plot.top(), plot.center().y, plot.bottom()] {
+        painter.hline(
+            plot.x_range(),
+            y,
+            Stroke::new(0.5, muted.gamma_multiply(0.25)),
+        );
+    }
+    painter.vline(
+        mid,
+        plot.y_range(),
+        Stroke::new(0.5, muted.gamma_multiply(0.25)),
+    );
+    painter.add(egui::Shape::line(points, Stroke::new(1.8, tint)));
+    for (id, point, value, origin, max, min, help) in [
+        (
+            "build",
+            rise,
+            &mut tuning.attack_ms,
+            plot.left(),
+            250.0_f32,
+            0.0_f32,
+            "Drag to change how quickly motion builds after a hit.",
+        ),
+        (
+            "trail",
+            fall,
+            &mut tuning.release_ms,
+            mid,
+            1500.0,
+            10.0,
+            "Drag to change how long motion trails after a hit.",
+        ),
+    ] {
+        let response = ui
+            .interact(
+                egui::Rect::from_center_size(point, Vec2::splat(22.0)),
+                ui.id().with(id),
+                Sense::drag(),
+            )
+            .on_hover_and_drag_cursor(CursorIcon::ResizeHorizontal)
+            .on_hover_text(help);
+        if response.dragged()
+            && let Some(pointer) = response.interact_pointer_pos()
+        {
+            let fraction = ((pointer.x - origin) / width).clamp(0.0, 1.0);
+            *value = ((fraction * (1.0 + max).ln()).exp() - 1.0)
+                .round()
+                .clamp(min, max);
+        }
+        painter.circle_filled(
+            point,
+            if response.hovered() || response.dragged() {
+                5.0
+            } else {
+                4.0
+            },
+            tint,
+        );
+    }
+    let text = |x, text: &str| {
+        painter.text(
+            Pos2::new(x, rect.bottom() - 13.0),
+            Align2::CENTER_CENTER,
+            text,
+            FontId::proportional(10.0),
+            muted,
+        )
+    };
+    text(
+        plot.left() + width * 0.5,
+        &format!("Build · {:.0} ms", tuning.attack_ms),
+    );
+    text(
+        mid + width * 0.5,
+        &format!("Trail · {:.0} ms", tuning.release_ms),
+    );
 }
 
 #[derive(Default)]
@@ -567,19 +740,44 @@ impl ModulePane {
                 );
             });
             if self.response != Mode::Balanced || tuning.enhanced_response {
-                for (name, value, range) in [
-                    ("Hit attack", &mut tuning.attack_ms, 0.0..=250.),
-                    ("Hit release", &mut tuning.release_ms, 10.0..=1500.),
-                ] {
-                    super::property_row(ui, name, |ui| {
-                        ui.add(
-                            egui::DragValue::new(value)
-                                .range(range)
-                                .speed(1.)
-                                .suffix(" ms"),
-                        );
+                super::property_row(ui, "Motion feel", |ui| {
+                    let selected = MotionFeel::ALL
+                        .into_iter()
+                        .find(|feel| feel.timing() == [tuning.attack_ms, tuning.release_ms]);
+                    super::properties_combo(
+                        "visual-motion-feel",
+                        ui.available_width(),
+                        MotionFeel::ALL.len(),
+                    )
+                    .selected_text(selected.map_or("Custom", MotionFeel::label))
+                    .show_ui(ui, |ui| {
+                        for feel in MotionFeel::ALL {
+                            if ui
+                                .selectable_label(selected == Some(feel), feel.label())
+                                .clicked()
+                            {
+                                feel.apply(tuning);
+                                ui.close();
+                            }
+                        }
                     });
-                }
+                });
+                motion_envelope(ui, tuning, cyan);
+                ui.collapsing("Exact timing", |ui| {
+                    for (name, value, range) in [
+                        ("Build ms", &mut tuning.attack_ms, 0.0..=250.0),
+                        ("Trail ms", &mut tuning.release_ms, 10.0..=1500.0),
+                    ] {
+                        super::property_row(ui, name, |ui| {
+                            ui.add(
+                                egui::DragValue::new(value)
+                                    .range(range)
+                                    .speed(1.0)
+                                    .suffix(" ms"),
+                            );
+                        });
+                    }
+                });
             }
             if ui.small_button("Reset response").clicked() {
                 *tuning = Tuning::for_mode(self.response);
@@ -622,7 +820,7 @@ impl ModulePane {
         let db = 20. * gain.max(1e-9).log10();
         if !matches!(
             self.kind,
-            ModuleKind::Orbital | ModuleKind::Rings | ModuleKind::Milkdrop
+            ModuleKind::Orbital | ModuleKind::Rings | ModuleKind::Rings2 | ModuleKind::Milkdrop
         ) {
             for bin in Arc::make_mut(&mut frame.bins) {
                 bin.magnitude *= gain;
@@ -650,7 +848,7 @@ impl ModulePane {
         };
         if matches!(
             self.kind,
-            ModuleKind::Orbital | ModuleKind::Milkdrop | ModuleKind::Rings
+            ModuleKind::Orbital | ModuleKind::Milkdrop | ModuleKind::Rings | ModuleKind::Rings2
         ) {
             for band in Arc::make_mut(&mut frame.log_bands) {
                 if band.dbfs > -120. {
@@ -658,7 +856,10 @@ impl ModulePane {
                 }
             }
         }
-        if matches!(self.kind, ModuleKind::Rings | ModuleKind::Milkdrop) {
+        if matches!(
+            self.kind,
+            ModuleKind::Rings | ModuleKind::Rings2 | ModuleKind::Milkdrop
+        ) {
             for samples in [&mut frame.waveform_left, &mut frame.waveform_right] {
                 for sample in Arc::make_mut(samples) {
                     *sample *= gain;
@@ -682,6 +883,43 @@ impl ModulePane {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn motion_feel_presets_change_only_timing_and_show_custom_saved_values() {
+        let mut tuning = Tuning {
+            sensitivity: 0.19,
+            automatic: false,
+            attack_ms: 53.0,
+            release_ms: 66.0,
+            ..Tuning::studio()
+        };
+        assert!(
+            !MotionFeel::ALL
+                .into_iter()
+                .any(|feel| feel.timing() == [tuning.attack_ms, tuning.release_ms])
+        );
+        for feel in MotionFeel::ALL {
+            feel.apply(&mut tuning);
+            assert_eq!([tuning.attack_ms, tuning.release_ms], feel.timing());
+            assert_eq!(tuning.sensitivity, 0.19);
+            assert!(!tuning.automatic);
+            assert_eq!(tuning, tuning.bounded());
+        }
+    }
+
+    #[test]
+    fn spectrum_retains_original_bins_even_with_artistic_tuning() {
+        let mut pane = ModulePane::new(ModuleKind::Filament);
+        let frame = crate::analysis::test_audio_frame(&[(440.0, 0.07)]);
+        pane.ingest_input(&[], &frame);
+        pane.kind = ModuleKind::Spectrum;
+        for mode in [Mode::Punch, Mode::Bass, Mode::Ambient, Mode::Direct] {
+            pane.response = mode;
+            pane.tuning.sensitivity = 4.0;
+            let rendered = pane.visual_frame(&frame);
+            assert!(Arc::ptr_eq(&rendered.bins, &frame.bins));
+            assert_eq!(rendered.mix_rms, frame.mix_rms);
+        }
+    }
     #[test]
     fn responsive_defaults_are_relative_bounded_and_legacy_tuning_stays_compatible() {
         let loaded: Tuning =

@@ -1,10 +1,26 @@
 //! Shared command catalog for the native macOS menu and the desktop fallback.
 use crate::{modules::ModuleKind, signals::Method};
 
+pub const RECENT_LIMIT: usize = 12;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecentProject {
+    pub title: String,
+    pub available: bool,
+    pub recoverable: bool,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     New,
+    NewFromTemplate,
+    Projects,
     Open,
+    OpenRecent(usize),
+    RecoverRecent(usize),
+    ClearRecent,
+    NoRecent,
+    NoRecovery,
     Save,
     SaveAs,
     Settings,
@@ -70,6 +86,13 @@ impl Action {
             Self::Save => 2,
             Self::SaveAs => 3,
             Self::New => 4,
+            Self::Projects => 6,
+            Self::NewFromTemplate => 7,
+            Self::ClearRecent => 8,
+            Self::NoRecent => 9,
+            Self::NoRecovery => 49,
+            Self::OpenRecent(index) => 300 + index as i32,
+            Self::RecoverRecent(index) => 400 + index as i32,
             Self::Settings => 5,
             Self::Undo => 16,
             Self::Redo => 17,
@@ -197,6 +220,42 @@ fn item(action: Action, title: &'static str, key: &'static str, modifiers: u32) 
 fn plain(action: Action, title: &'static str) -> Entry {
     item(action, title, "", 0)
 }
+fn recent_menu(previous: bool) -> Entry {
+    use Action::*;
+    let mut entries = vec![plain(
+        if previous { NoRecovery } else { NoRecent },
+        if previous {
+            "No previous saves"
+        } else {
+            "No recent projects"
+        },
+    )];
+    entries.extend((0..RECENT_LIMIT).map(|index| {
+        plain(
+            if previous {
+                RecoverRecent(index)
+            } else {
+                OpenRecent(index)
+            },
+            "Project",
+        )
+    }));
+    if !previous {
+        entries.extend([
+            Entry::Separator,
+            item(Projects, "Browse Projects…", "p", CMD | SHIFT),
+            plain(ClearRecent, "Clear Recent Projects"),
+        ]);
+    }
+    Entry::Menu(
+        if previous {
+            "Recover Previous Save"
+        } else {
+            "Open Recent"
+        },
+        entries,
+    )
+}
 pub fn menus() -> &'static [Entry] {
     static MENUS: std::sync::OnceLock<Vec<Entry>> = std::sync::OnceLock::new();
     MENUS.get_or_init(|| {
@@ -226,10 +285,13 @@ pub fn menus() -> &'static [Entry] {
                 "File",
                 vec![
                     item(New, "New Project", "n", CMD),
+                    plain(NewFromTemplate, "New Project from Template…"),
                     item(Open, "Open Project…", "o", CMD),
+                    recent_menu(false),
                     Sep,
                     item(Save, "Save Project", "s", CMD),
                     item(SaveAs, "Save Project As…", "s", CMD | SHIFT),
+                    recent_menu(true),
                     plain(Recording, "Export Settings…"),
                     #[cfg(target_os = "macos")]
                     item(ToggleRecording, "Start / Stop Recording", "r", CMD | SHIFT),
@@ -410,6 +472,7 @@ unsafe extern "C" {
     fn symphos_menu_separator(parent: i32);
     fn symphos_menu_finish();
     fn symphos_menu_state(code: i32, enabled: bool, checked: bool);
+    fn symphos_menu_recent_item(code: i32, title: *const std::ffi::c_char, visible: bool);
     fn symphos_file_menu_take() -> std::ffi::c_int;
     fn symphos_project_choose(
         save: std::ffi::c_int,
@@ -471,7 +534,52 @@ pub fn install() {
         });
     }
 }
-pub fn update(mut state: impl FnMut(Action) -> ItemState) {
+fn recent_presentation(action: Action, recent: &[RecentProject]) -> Option<(String, bool)> {
+    match action {
+        Action::OpenRecent(index) => Some(recent.get(index).map_or_else(
+            || (String::new(), false),
+            |project| (project.title.clone(), true),
+        )),
+        Action::RecoverRecent(index) => Some(
+            recent
+                .get(index)
+                .filter(|project| project.recoverable)
+                .map_or_else(
+                    || (String::new(), false),
+                    |project| (project.title.clone(), true),
+                ),
+        ),
+        Action::NoRecent => Some(("No recent projects".into(), recent.is_empty())),
+        Action::NoRecovery => Some((
+            "No previous saves".into(),
+            !recent.iter().any(|project| project.recoverable),
+        )),
+        _ => None,
+    }
+}
+pub fn update(recent: &[RecentProject], mut state: impl FnMut(Action) -> ItemState) {
+    #[cfg(target_os = "macos")]
+    {
+        // File menus rarely change. Avoid rebuilding native labels each frame.
+        thread_local! { static LAST_RECENT: std::cell::RefCell<Option<Vec<RecentProject>>> = const { std::cell::RefCell::new(None) }; }
+        LAST_RECENT.with(|last| {
+            if last.borrow().as_deref() == Some(recent) {
+                return;
+            }
+            for command in commands() {
+                if let Some((title, visible)) = recent_presentation(command.action, recent) {
+                    let title = std::ffi::CString::new(title).unwrap_or_default();
+                    // SAFETY: the main-thread bridge copies the title synchronously.
+                    unsafe {
+                        symphos_menu_recent_item(command.action.code(), title.as_ptr(), visible);
+                    }
+                }
+            }
+            *last.borrow_mut() = Some(recent.to_vec());
+        });
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = recent;
     for command in commands() {
         let status = state(command.action);
         #[cfg(target_os = "macos")]
@@ -495,10 +603,15 @@ pub fn take() -> Option<Action> {
     }
 }
 #[cfg(any(test, not(target_os = "macos")))]
-pub fn show(ui: &mut egui::Ui, state: impl Fn(Action) -> ItemState) -> Option<Action> {
+pub fn show(
+    ui: &mut egui::Ui,
+    recent: &[RecentProject],
+    state: impl Fn(Action) -> ItemState,
+) -> Option<Action> {
     fn entries(
         ui: &mut egui::Ui,
         list: &[Entry],
+        recent: &[RecentProject],
         state: &impl Fn(Action) -> ItemState,
         action: &mut Option<Action>,
     ) {
@@ -508,15 +621,19 @@ pub fn show(ui: &mut egui::Ui, state: impl Fn(Action) -> ItemState) -> Option<Ac
                     ui.separator();
                 }
                 Entry::Menu(title, children) => {
-                    ui.menu_button(*title, |ui| entries(ui, children, state, action));
+                    ui.menu_button(*title, |ui| entries(ui, children, recent, state, action));
                 }
                 Entry::Command(command) => {
+                    let presentation = recent_presentation(command.action, recent);
+                    if presentation.as_ref().is_some_and(|(_, visible)| !visible) {
+                        continue;
+                    }
+                    let title = presentation
+                        .as_ref()
+                        .map_or(command.title, |(title, _)| title.as_str());
                     let s = state(command.action);
                     if ui
-                        .add_enabled(
-                            s.enabled,
-                            egui::Button::selectable(s.checked, command.title),
-                        )
+                        .add_enabled(s.enabled, egui::Button::selectable(s.checked, title))
                         .clicked()
                     {
                         *action = Some(command.action);
@@ -527,7 +644,7 @@ pub fn show(ui: &mut egui::Ui, state: impl Fn(Action) -> ItemState) -> Option<Ac
         }
     }
     let mut action = None;
-    entries(ui, menus(), &state, &mut action);
+    entries(ui, menus(), recent, &state, &mut action);
     action
 }
 #[cfg(target_os = "macos")]
@@ -620,6 +737,47 @@ pub fn take_shortcut(
 mod tests {
     use super::*;
     #[test]
+    fn file_recent_menu_uses_named_projects_and_only_shows_available_slots() {
+        let recent = vec![
+            RecentProject {
+                title: "Live set".into(),
+                available: true,
+                recoverable: true,
+            },
+            RecentProject {
+                title: "Studio (missing)".into(),
+                available: false,
+                recoverable: false,
+            },
+        ];
+        assert_eq!(
+            recent_presentation(Action::OpenRecent(0), &recent),
+            Some(("Live set".into(), true))
+        );
+        assert_eq!(
+            recent_presentation(Action::OpenRecent(1), &recent),
+            Some(("Studio (missing)".into(), true))
+        );
+        assert_eq!(
+            recent_presentation(Action::OpenRecent(2), &recent),
+            Some((String::new(), false))
+        );
+        assert_eq!(
+            recent_presentation(Action::RecoverRecent(1), &recent),
+            Some((String::new(), false))
+        );
+        assert_eq!(
+            recent_presentation(Action::NoRecent, &[]),
+            Some(("No recent projects".into(), true))
+        );
+        assert_eq!(
+            recent_presentation(Action::NoRecent, &recent),
+            Some(("No recent projects".into(), false))
+        );
+        assert!(commands().any(|command| command.action == Action::NewFromTemplate));
+        assert!(commands().any(|command| command.action == Action::Output));
+    }
+    #[test]
     fn menu_commands_have_unique_ids_and_shortcuts_and_cover_every_source_and_component() {
         let mut ids = std::collections::BTreeMap::new();
         let mut keys = std::collections::BTreeSet::new();
@@ -702,7 +860,7 @@ mod fallback_tests {
     fn desktop_fallback_renders_and_shortcuts_share_catalog_availability() {
         let ctx = egui::Context::default();
         let mut output = ctx.run_ui(Default::default(), |ui| {
-            assert!(show(ui, |_| ItemState::enabled(true)).is_none());
+            assert!(show(ui, &[], |_| ItemState::enabled(true)).is_none());
         });
         output.textures_delta.clear();
         for enabled in [false, true] {

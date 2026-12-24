@@ -43,6 +43,43 @@ pub(super) struct Camera<'a> {
     pub gizmo: &'a mut bool,
 }
 impl Camera<'_> {
+    /// Orbit, pan and zoom for radian-based studio views with a centered home pose.
+    pub(super) fn interact(&mut self, ui: &mut Ui, rect: Rect, id: &str) {
+        if over_navigator(ui) {
+            return;
+        }
+        let r = ui
+            .interact(rect, ui.id().with(id), egui::Sense::click_and_drag())
+            .help_text(
+                "Drag to orbit, Shift-drag to pan, scroll to zoom. Double-click to reset the view.",
+            );
+        if r.dragged() {
+            let d = ui.input(|i| i.pointer.delta());
+            if r.dragged_by(egui::PointerButton::Secondary) || ui.input(|i| i.modifiers.shift) {
+                *self.pan_x = (*self.pan_x + d.x * 2. / rect.width()).clamp(-2., 2.);
+                *self.pan_y = (*self.pan_y - d.y * 2. / rect.height()).clamp(-2., 2.);
+            } else if let Some(p) = r.interact_pointer_pos() {
+                super::trackball::drag(
+                    self.yaw,
+                    self.elevation,
+                    self.roll,
+                    p - d,
+                    p,
+                    rect.center(),
+                    rect.width().min(rect.height()) * 0.4,
+                );
+            }
+        }
+        if r.hovered() {
+            *self.zoom = (*self.zoom * (ui.input(|i| i.smooth_scroll_delta.y) * 0.002).exp())
+                .clamp(0.25, 3.);
+        }
+        if r.double_clicked() {
+            self.restore([0., 0., 0., 1., 0., 0.]);
+            self.stop_motion();
+        }
+    }
+
     pub(super) fn navigate_gamepad(
         &mut self,
         orbit: Vec2,

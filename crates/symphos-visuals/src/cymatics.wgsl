@@ -4,7 +4,14 @@ struct Frame {clock:vec4f,geometry:vec4f,motion:vec4f,grains:vec4f,recycling:vec
 // Render pipeline uses the same binding as read-only; compute alone writes it.
 @group(0) @binding(2) var<storage,read_write> grains:array<vec4f>;
 fn hash(v:u32)->f32 {var x=v;x=((x>>16u)^x)*0x45d9f3bu;x=((x>>16u)^x)*0x45d9f3bu;x=(x>>16u)^x;return f32(x&0x00ffffffu)/16777216.0;}
-fn sample_field(p:vec2f)->vec4f {let uv=clamp((p+1.0)*32.0,vec2f(0),vec2f(64));let i=vec2u(min(floor(uv),vec2f(63)));let t=uv-vec2f(i);return mix(mix(field[i.y*65u+i.x],field[i.y*65u+i.x+1u],t.x),mix(field[(i.y+1u)*65u+i.x],field[(i.y+1u)*65u+i.x+1u],t.x),t.y);}
+fn sample_field(p:vec2f)->vec4f {
+    let n=u32(f.lifecycle.w);
+    let uv=clamp((p+1.0)*(f.lifecycle.w-1.0)*0.5,vec2f(0),vec2f(f.lifecycle.w-1.0));
+    let i=vec2u(min(floor(uv),vec2f(f.lifecycle.w-2.0)));
+    let t=uv-vec2f(i);
+    let a=i.y*n+i.x;
+    return mix(mix(field[a],field[a+1u],t.x),mix(field[a+n],field[a+n+1u],t.x),t.y);
+}
 @compute @workgroup_size(128) fn simulate(@builtin(global_invocation_id) id:vec3u){
  let i=id.x;if i>=u32(f.output.w){return;}
  var g=grains[i];
@@ -21,6 +28,12 @@ fn sample_field(p:vec2f)->vec4f {let uv=clamp((p+1.0)*32.0,vec2f(0),vec2f(64));l
     let first=vec2f(hash(i*7u+tick*13u),hash(i*11u+tick*17u));
     let second=vec2f(hash(i*7u+(tick+1u)*13u),hash(i*11u+(tick+1u)*17u));
     let random=mix(raw,mix(first,second,ease)*2.0-1.0,clamp(f.lifecycle.y,0.0,1.0));
+    if f.geometry.z>3.5 {
+        // Impact loosens even grains resting exactly on a node.
+        let r=length(g.xy);
+        force+=f.palette.z*(random*9.0+g.xy*3.0);
+        force-=g.xy*(smoothstep(0.90,0.99,r)*24.0);
+    }
     force+=random*f.motion.z*activity*sqrt(120.0);
     force+=vec2f(sin(g.y*9.0+t),cos(g.x*7.0-t))*f.motion.w*activity;
     g=vec4f(g.xy,(g.zw+force*dt)*exp(-f.motion.y*dt));
@@ -71,6 +84,16 @@ struct V {@builtin(position) p:vec4f,@location(0) uv:vec2f,@location(1) local:ve
  let radius=length(v.uv);let aa=max(fwidth(radius),0.0001);var edge_alpha=1.0;
  if f.geometry.x>0.5 {if radius>1.0+aa{discard;}edge_alpha=1.0-smoothstep(1.0-aa,1.0+aa,radius);}
  let value=sample_field(v.uv);let amplitude=sqrt(max(value.x,0.0));
+ if f.geometry.z>3.5 {
+    // A low, grazing light picks out the ridges under the moving sand.
+    let slope=normalize(vec3f(-value.zw*0.085,1.0));
+    let glint=pow(max(dot(slope,normalize(vec3f(-0.53,0.33,0.82))),0.0),12.0);
+    let line=exp(-pow(abs(value.y)/max(f.surface.z,0.001),2.0));
+    let ripple=pow(0.5+0.5*cos(value.y*31.41593),10.0)*f.surface.w;
+    let index=0.18+radius*0.42+0.22*value.y+0.16*f.palette.z;
+    let emission=palette(index)*(line*(0.42+0.38*f.camera.w)+glint*0.32+ripple*0.21+0.04);
+    return vec4f(tone((f.plate_color.rgb+emission)*f.surface.y),edge_alpha*f.surface.x*palette_alpha(index));
+ }
  var color=f.plate_color.rgb;var opacity=f.surface.x;
  if f.geometry.z>0.5 {
     let h=0.012;let dx=(sample_field(v.uv+vec2f(h,0)).y-sample_field(v.uv-vec2f(h,0)).y)/(2.0*h);
@@ -93,12 +116,23 @@ struct V {@builtin(position) p:vec4f,@location(0) uv:vec2f,@location(1) local:ve
 }
 @vertex fn grain_vertex(@builtin(vertex_index) vertex:u32,@builtin(instance_index) i:u32)->V {
  let g=grains[i];let corner=array<vec2f,6>(vec2f(-1,-1),vec2f(1,-1),vec2f(-1,1),vec2f(-1,1),vec2f(1,-1),vec2f(1,1))[vertex];
- var o:V;o.p=project(world(g.xy,0.004));let size=f.grains.x*mix(1.0,0.45+hash(i+17u)*1.1,f.grains.y);o.p=vec4f(o.p.xy+corner*size*2.0/f.output.xy,o.p.zw);o.p.z-=0.0002;o.uv=g.xy;o.local=corner;o.shade=select(hash(i+53u),clamp(length(g.zw)/max(f.lifecycle.x,0.05),0.0,1.0),f.color.x>1.5);return o;
+ var o:V;o.p=project(world(g.xy,0.004));
+ let pixel_scale=select(1.0,max(0.68,min(f.output.x,f.output.y)/1080.0),f.geometry.z>3.5);
+ let size=pixel_scale*f.grains.x*mix(1.0,0.45+hash(i+17u)*1.1,f.grains.y);o.p=vec4f(o.p.xy+corner*size*2.0/f.output.xy,o.p.zw);o.p.z-=0.0002;o.uv=g.xy;o.local=corner;o.shade=select(hash(i+53u),clamp(length(g.zw)/max(f.lifecycle.x,0.05),0.0,1.0),f.color.x>1.5);
+ if f.geometry.z>3.5 {
+    o.shade=0.14+0.39*hash(i+53u)+0.29*length(g.xy)+0.24*length(g.zw)+0.1*f.palette.z;
+ }
+ return o;
 }
 @fragment fn grain_fragment(v:V)->@location(0) vec4f {
  let radius=length(v.local);if radius>1.0{discard;}
  var alpha=(1.0-smoothstep(0.65,1.0,radius))*f.grains.z;
  if f.direction.w>0.5{alpha*=exp(-radius*radius*3.0);}
+ if f.geometry.z>3.5 {
+    let highlight=max(0.0,1.0-length(v.local+vec2f(0.28,0.28)));
+    let shine=0.64+highlight*(0.62+f.grains.w)+0.21*f.camera.w;
+    return vec4f(tone(palette(v.shade)*shine*f.surface.y),alpha*palette_alpha(v.shade));
+ }
  let energy=sqrt(max(sample_field(v.uv).x,0.0));let t=select(v.shade,energy*3.0,f.color.x>0.5 && f.color.x<1.5);
  let glow=1.0+f.grains.w*(1.0-radius);return vec4f(tone(palette(t)*f.surface.y*glow),alpha*palette_alpha(t));
 }

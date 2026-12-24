@@ -74,30 +74,40 @@ impl Default for Slot {
 #[serde(default)]
 pub struct State {
     pub open: bool,
-    #[serde(deserialize_with = "decode_banks")]
-    pub banks: [[Slot; 12]; ModuleKind::ALL.len()],
+    #[serde(
+        serialize_with = "crate::modules::serialize_bank",
+        deserialize_with = "decode_banks"
+    )]
+    pub banks: Banks,
 }
+// Keep the growing catalog off the stack when loading and copying panes.
+// The on-disk array and stable per-visualizer bank indices stay unchanged.
+type Banks = Box<[[Slot; 12]; ModuleKind::ALL.len()]>;
+fn complete_banks(mut banks: Vec<[Slot; 12]>) -> Banks {
+    banks.resize_with(ModuleKind::ALL.len(), || {
+        std::array::from_fn(|_| Slot::default())
+    });
+    banks
+        .into_boxed_slice()
+        .try_into()
+        .expect("exact bank count")
+}
+
 // Preserve older component banks when adding new primitives.
-fn decode_banks<'de, D: serde::Deserializer<'de>>(
-    d: D,
-) -> Result<[[Slot; 12]; ModuleKind::ALL.len()], D::Error> {
+fn decode_banks<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Banks, D::Error> {
     let banks = Vec::<[Slot; 12]>::deserialize(d)?;
     if !(9..=ModuleKind::ALL.len()).contains(&banks.len()) {
         return Err(serde::de::Error::custom(
             "expected a supported number of macro banks",
         ));
     }
-    let mut result = std::array::from_fn(|_| std::array::from_fn(|_| Slot::default()));
-    for (out, bank) in result.iter_mut().zip(banks) {
-        *out = bank;
-    }
-    Ok(result)
+    Ok(complete_banks(banks))
 }
 impl Default for State {
     fn default() -> Self {
         Self {
             open: true,
-            banks: std::array::from_fn(|_| std::array::from_fn(|_| Slot::default())),
+            banks: complete_banks(Vec::new()),
         }
     }
 }

@@ -4,11 +4,35 @@ use std::{
     sync::{Arc, Mutex},
 };
 use symphos_visuals::dream::{Frame, Gpu, Library};
-#[derive(Clone, Default)]
-pub(super) struct View(Arc<Mutex<Option<(wgpu::TextureFormat, Gpu)>>>);
+#[derive(Clone)]
+pub(in crate::modules) struct View(Arc<Mutex<Option<(wgpu::TextureFormat, Gpu)>>>, Shader);
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Shader {
+    Season,
+    Studio,
+    Aurelia,
+    Caldera,
+    Floraison,
+}
 #[derive(Default)]
-struct Libraries(HashMap<(wgpu::TextureFormat, bool), Library>);
+struct Libraries(HashMap<(wgpu::TextureFormat, Shader), Library>);
 impl View {
+    pub fn floraison() -> Self {
+        Self(Default::default(), Shader::Floraison)
+    }
+    pub fn caldera() -> Self {
+        Self(Default::default(), Shader::Caldera)
+    }
+    pub fn aurelia() -> Self {
+        Self(Default::default(), Shader::Aurelia)
+    }
+    pub(super) fn dream(kind: super::Kind) -> Self {
+        let shader = match kind {
+            super::Kind::Tunnel | super::Kind::Hologram => Shader::Studio,
+            _ => Shader::Season,
+        };
+        Self(Default::default(), shader)
+    }
     pub fn show(&self, ui: &egui::Ui, rect: egui::Rect, frame: Frame, quality: usize) {
         let Some(format) =
             ui.data(|d| d.get_temp::<wgpu::TextureFormat>(egui::Id::new("visual-output-format")))
@@ -16,7 +40,7 @@ impl View {
             return;
         };
         let pixels = rect.size() * ui.ctx().pixels_per_point();
-        let cap = [640.0_f32, 960.0, 1440.0][quality.min(2)];
+        let cap = [640.0_f32, 960.0, 1440.0, 2160.0][quality.min(3)];
         let native = ui
             .data(|d| d.get_temp::<bool>(egui::Id::new("full-resolution-shaders")))
             .unwrap_or(false);
@@ -59,17 +83,16 @@ impl egui_wgpu::CallbackTrait for Draw {
             r.insert(Libraries::default());
         }
         let libraries = r.get_mut::<Libraries>().unwrap();
-        let studio = self.frame.clock[1] >= super::Kind::Tunnel as u32 as f32;
-        let l = libraries.0.entry((self.format, studio)).or_insert_with(|| {
-            Library::new(
-                d,
-                self.format,
-                if studio {
-                    symphos_visuals::dream::STUDIO_SHADER
-                } else {
-                    crate::visualizer_catalog::season::shader()
-                },
-            )
+        let shader = self.view.1;
+        let l = libraries.0.entry((self.format, shader)).or_insert_with(|| {
+            let source = match shader {
+                Shader::Floraison => return Library::floraison(d, self.format),
+                Shader::Caldera => symphos_visuals::dream::CALDERA_SHADER,
+                Shader::Aurelia => symphos_visuals::dream::AURELIA_SHADER,
+                Shader::Studio => symphos_visuals::dream::STUDIO_SHADER,
+                Shader::Season => crate::visualizer_catalog::season::shader(),
+            };
+            Library::new(d, self.format, source)
         });
         let mut state = self.view.0.lock().unwrap_or_else(|e| e.into_inner());
         if state
@@ -94,8 +117,8 @@ impl egui_wgpu::CallbackTrait for Draw {
             .unwrap_or_else(|e| e.into_inner())
             .as_ref()
         {
-            let studio = self.frame.clock[1] >= super::Kind::Tunnel as u32 as f32;
-            g.paint(&r.get::<Libraries>().unwrap().0[&(*format, studio)], p);
+            let shader = self.view.1;
+            g.paint(&r.get::<Libraries>().unwrap().0[&(*format, shader)], p);
         }
     }
 }

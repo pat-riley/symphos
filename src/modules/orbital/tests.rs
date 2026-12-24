@@ -59,6 +59,13 @@ fn thirteen_component_projects_upgrade_without_changing_existing_settings() {
             && s.get("Hologram").is_none()
             && s.get("Image").is_none()
             && s.get("Video").is_none()
+            && s.get("Magno2").is_none()
+            && s.get("Aurelia").is_none()
+            && s.get("Floraison").is_none()
+            && s.get("Plume").is_none()
+            && s.get("Caldera").is_none()
+            && s.get("Cymatics2").is_none()
+            && s.get("Rings2").is_none()
     });
     value["sections"].as_array_mut().unwrap().truncate(13);
     value["macros"]["banks"]

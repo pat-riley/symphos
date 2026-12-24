@@ -118,6 +118,7 @@ pub struct Waveform {
     centerline: bool,
     grid: bool,
     labels: bool,
+    mono_mix: bool,
     two_channels: bool,
     channels: [WaveformChannel; 2],
     color_mode: WaveformColorMode,
@@ -144,6 +145,7 @@ fill_opacity: f32 => fill_opacity,
 centerline: bool => centerline,
 grid: bool => grid,
 labels: bool => labels,
+#[serde(default)] mono_mix: bool => mono_mix,
 two_channels: bool => two_channels,
 channels: [WaveformChannel; 2] => channels,
 color_mode: WaveformColorMode => color_mode,
@@ -169,6 +171,7 @@ impl Default for Waveform {
             centerline: true,
             grid: false,
             labels: true,
+            mono_mix: false,
             two_channels: true,
             channels: [WaveformChannel::Left, WaveformChannel::Right],
             color_mode: WaveformColorMode::Static,
@@ -198,33 +201,41 @@ impl Waveform {
     pub fn controls(&mut self, ui: &mut egui::Ui) {
         settings_panel(ui, "Channels", |ui| {
             super::settings_group(ui, "Layout", |ui| {
-                properties_combo("waveform-channel-count", 176.0, 2)
-                    .selected_text(if self.two_channels {
-                        "Two channels"
-                    } else {
-                        "One channel"
-                    })
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut self.two_channels, false, "One channel")
-                            .help_text("Use the full pane height for one selected signal.");
-                        ui.selectable_value(&mut self.two_channels, true, "Two channels")
-                            .help_text("Show any two selected signals in aligned lanes.");
-                    })
-                    .response
-                    .help_text("Choose a single signal or an independent pair of waveform lanes.");
-                waveform_channel_selector(
-                    ui,
-                    "waveform-channel-a",
-                    "Channel 1",
-                    &mut self.channels[0],
-                );
-                ui.add_enabled_ui(self.two_channels, |ui| {
+                super::property_row(ui, "Mono mix", |ui| {
+                    ui.checkbox(&mut self.mono_mix, "")
+                        .help_text("Show the average of left and right as one full-height trace. Toggle off to return to your previous channel layout.");
+                });
+                ui.add_enabled_ui(!self.mono_mix, |ui| {
+                    properties_combo("waveform-channel-count", 176.0, 2)
+                        .selected_text(if self.two_channels {
+                            "Two channels"
+                        } else {
+                            "One channel"
+                        })
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut self.two_channels, false, "One channel")
+                                .help_text("Use the full pane height for one selected signal.");
+                            ui.selectable_value(&mut self.two_channels, true, "Two channels")
+                                .help_text("Show any two selected signals in aligned lanes.");
+                        })
+                        .response
+                        .help_text(
+                            "Choose a single signal or an independent pair of waveform lanes.",
+                        );
                     waveform_channel_selector(
                         ui,
-                        "waveform-channel-b",
-                        "Channel 2",
-                        &mut self.channels[1],
+                        "waveform-channel-a",
+                        "Channel 1",
+                        &mut self.channels[0],
                     );
+                    ui.add_enabled_ui(self.two_channels, |ui| {
+                        waveform_channel_selector(
+                            ui,
+                            "waveform-channel-b",
+                            "Channel 2",
+                            &mut self.channels[1],
+                        );
+                    });
                 });
             });
         });
@@ -346,14 +357,28 @@ impl Waveform {
         });
     }
 
+    fn channel(&self, lane: usize) -> WaveformChannel {
+        if self.mono_mix {
+            WaveformChannel::Mid
+        } else {
+            self.channels[lane]
+        }
+    }
+    fn lanes(&self) -> usize {
+        if self.two_channels && !self.mono_mix {
+            2
+        } else {
+            1
+        }
+    }
     fn sample(&self, frame: &AnalysisFrame, index: usize, lane: usize) -> f32 {
-        self.channels[lane].sample(frame, index)
+        self.channel(lane).sample(frame, index)
     }
     fn window(&self, frame: &AnalysisFrame) -> (std::ops::Range<usize>, bool) {
         capture_window(
             frame,
             self.speed_ms,
-            self.channels[0],
+            self.channel(0),
             self.trigger && !self.looped,
             self.rising,
             self.trigger_level,
@@ -361,7 +386,7 @@ impl Waveform {
     }
 
     fn display_gain(&self, frame: &AnalysisFrame, window: std::ops::Range<usize>) -> f32 {
-        let lanes = if self.two_channels { 2 } else { 1 };
+        let lanes = self.lanes();
         if self.auto_scale {
             let peak = (0..lanes)
                 .flat_map(|lane| window.clone().map(move |index| (lane, index)))
@@ -402,7 +427,7 @@ impl Waveform {
         let (window, triggered) = self.window(frame);
         let gain = self.display_gain(frame, window.clone());
         self.update_loop_cursor(frame, window.len(), now, live);
-        let lanes = if self.two_channels { 2 } else { 1 };
+        let lanes = self.lanes();
         for lane in 0..lanes {
             let lane_rect = Rect::from_min_max(
                 Pos2::new(
@@ -563,7 +588,11 @@ impl Waveform {
                 label(
                     &painter,
                     lane_rect.left_top(),
-                    self.channels[lane].short_label(),
+                    if self.mono_mix {
+                        "Mono"
+                    } else {
+                        self.channel(lane).short_label()
+                    },
                     theme.muted,
                 );
             }
@@ -1288,6 +1317,35 @@ mod tests {
         waveform.channels = [WaveformChannel::Mid, WaveformChannel::Side];
         assert!((waveform.sample(&frame, 0, 0) - 0.5).abs() < f32::EPSILON);
         assert!((waveform.sample(&frame, 0, 1) - 0.3).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn mono_mix_uses_both_channels_and_restores_custom_lanes() {
+        let frame = AnalysisFrame {
+            waveform_left: vec![0.8, -0.8].into(),
+            waveform_right: vec![0.2, 0.8].into(),
+            ..Default::default()
+        };
+        let waveform = Waveform {
+            channels: [WaveformChannel::Right, WaveformChannel::Side],
+            mono_mix: true,
+            ..Default::default()
+        };
+        assert_eq!(waveform.lanes(), 1);
+        assert_eq!(waveform.sample(&frame, 0, 0), 0.5);
+        assert_eq!(waveform.sample(&frame, 1, 0), 0.0);
+        let saved = serde_json::to_value(waveform.settings_snapshot()).unwrap();
+        let mut restored = Waveform::default();
+        restored.apply_settings(&serde_json::from_value(saved.clone()).unwrap());
+        assert!(restored.mono_mix);
+        restored.mono_mix = false;
+        assert_eq!(restored.lanes(), 2);
+        assert_eq!(restored.channels, waveform.channels);
+        assert_eq!(restored.sample(&frame, 0, 0), 0.2);
+        let mut legacy = saved;
+        legacy.as_object_mut().unwrap().remove("mono_mix");
+        restored.apply_settings(&serde_json::from_value(legacy).unwrap());
+        assert!(!restored.mono_mix);
     }
 
     #[test]

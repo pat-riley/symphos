@@ -5,12 +5,21 @@ Save a new Symphos project under a chosen name. A project named `Show` is stored
 ```text
 Show/
   Show.symphos.json
+  Show.symphos.json.previous.json   # after a changed save
   Assets/
     <asset-id>-background.png
     <asset-id>-clip.mov
 ```
 
 Open the folder or its `.symphos.json` document. Save writes the current scenes, all retained settings, routing and macro mappings. Save As copies the referenced media into the new project's Assets directory. Existing standalone project JSON files can still be opened and saved at their original paths. An older embedded texture or image remains readable and is mirrored into Assets on save using the stored PNG or texture bytes.
+
+File → Open Recent lists recently opened and saved documents locally. Each
+changed explicit save preserves the previous valid document alongside the current
+one. The two revisions share the Assets directory and remain portable together.
+Use **File → Recover Previous Save** to recover a revision;
+it opens as an unsaved copy, with a suggested recovery name. Automatic workspace
+recovery continues separately, including changes made since the last explicit
+save.
 
 You can copy additional media files directly into Assets before opening a project. Symphos discovers supported file types in that folder on open and includes them in the Media browser. It discovers manually added files only when the folder contains one Symphos JSON document, including renamed project folders. Save records their media identities. Discovery skips symbolic links and generated file copies that are already managed by Symphos.
 

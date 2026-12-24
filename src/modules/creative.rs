@@ -8,7 +8,7 @@ pub(super) fn initial_palette(kind: ModuleKind) -> Palette {
         Waterfall | Filament => Palette::CopperPatina,
         Sphere | Cymatics | Undertow => Palette::Bioluminescence,
         Cylinder | Cathedral | Resonance => Palette::LiquidMetal,
-        Rings | Strata => Palette::Alpenglow,
+        Rings | Rings2 | Strata => Palette::Alpenglow,
         Flux | Orbital | SpectralBloom => Palette::CoralReef,
         Asterion | ParticleWaves => Palette::BlackLight,
         _ => kind.studio_palette(),
@@ -23,7 +23,7 @@ pub(super) fn apply(pane: &mut ModulePane) {
         Waterfall => pane.waterfall.studio_look(),
         Sphere => pane.sphere.studio_look(),
         Cylinder => pane.cylinder.studio_look(),
-        Rings => pane.rings.studio_look(),
+        Rings => pane.rings.orbital_look(),
         Resonance => pane.resonance.studio_look(),
         Flux => pane.flux.studio_look(),
         Strata => pane.strata.studio_look(),
@@ -34,7 +34,8 @@ pub(super) fn apply(pane: &mut ModulePane) {
         SpectralBloom => pane.spectral_bloom.studio_look(),
         Cathedral => pane.cathedral.studio_look(),
         Asterion => pane.asterion.studio_look(),
-        Filament | Undertow | Tunnel | Hologram => {
+        Filament | Undertow | Tunnel | Hologram | Aurelia | Floraison | Plume | Caldera
+        | Cymatics2 | Rings2 => {
             pane.registered.studio_look(pane.kind);
         }
         _ => {}

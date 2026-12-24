@@ -1139,6 +1139,7 @@ impl SpectralSurface {
         let radius = self.radius.clamp(0.05, 4.0);
         let displacement = self.displacement.clamp(0.0, 4.0);
         let stretch = [self.stretch_x, self.stretch_y, self.stretch_z].map(|v| v.clamp(0.1, 4.0));
+        let palette = self.palette.color_sampler(self.contrast, theme);
         let columns: Vec<_> = (0..=cols)
             .map(|col| {
                 let u = if col == cols {
@@ -1245,9 +1246,8 @@ impl SpectralSurface {
                 let light = (self.idle_brightness + activity * (1.0 - self.idle_brightness))
                     .clamp(0.0, 1.0)
                     * self.brightness.clamp(0.0, 2.0);
-                let color = self
-                    .palette
-                    .color_with_contrast(color_t, self.contrast, theme);
+                let color = palette(color_t);
+                let [red, green, blue, _] = color.to_srgba_unmultiplied();
                 let alpha = self.opacity.clamp(0.0, 1.0)
                     * if facing < 0.0 {
                         self.rear_opacity.clamp(0.0, 1.0)
@@ -1260,9 +1260,9 @@ impl SpectralSurface {
                     depth,
                     base,
                     color: Color32::from_rgba_unmultiplied(
-                        c(color.to_srgba_unmultiplied()[0]),
-                        c(color.to_srgba_unmultiplied()[1]),
-                        c(color.to_srgba_unmultiplied()[2]),
+                        c(red),
+                        c(green),
+                        c(blue),
                         (alpha * color.a() as f32) as u8,
                     ),
                 });
@@ -1322,6 +1322,45 @@ impl SpectralSurface {
         }
         cells.sort_unstable_by(|a, b| a.2.total_cmp(&b.2));
         let mut mesh = egui::Mesh::default();
+        let grid =
+            self.style == Style::Wireframe || (self.style == Style::Surface && self.surface_mesh);
+        let rings = if grid || self.style == Style::Rings {
+            (rows.div_ceil(self.ring_spacing.clamp(1, 8)) + usize::from(self.is_cylinder())) * cols
+        } else {
+            0
+        };
+        let meridians = if grid || self.style == Style::Meridians {
+            (rows
+                + if self.is_cylinder() && self.cylinder.caps {
+                    2
+                } else {
+                    0
+                })
+                * cols.div_ceil(self.meridian_spacing.clamp(1, 8))
+        } else {
+            0
+        };
+        let (vertex_capacity, index_capacity) = match self.style {
+            Style::Points => {
+                let dots = rows.div_ceil(self.dot_spacing.clamp(1, 8))
+                    * cols.div_ceil(self.dot_spacing.clamp(1, 8));
+                (dots * 9, dots * 24)
+            }
+            Style::Spikes => {
+                let stems = rows.div_ceil(self.stem_spacing.clamp(1, 8))
+                    * cols.div_ceil(self.stem_spacing.clamp(1, 8));
+                (stems * 4, stems * 6)
+            }
+            Style::Surface => {
+                let caps = cells.len() - rows * cols;
+                (rows * cols * 4 + caps * 3, rows * cols * 6 + caps * 3)
+            }
+            _ => (0, 0),
+        };
+        mesh.vertices
+            .reserve_exact(vertex_capacity + (rings + meridians) * 4);
+        mesh.indices
+            .reserve_exact(index_capacity + (rings + meridians) * 6);
         for (row, col, _) in cells {
             if row > rows {
                 let end = row - rows - 1;
@@ -1393,8 +1432,6 @@ impl SpectralSurface {
                 }
                 _ => {}
             }
-            let grid = self.style == Style::Wireframe
-                || (self.style == Style::Surface && self.surface_mesh);
             if (grid || self.style == Style::Rings)
                 && row.is_multiple_of(self.ring_spacing.clamp(1, 8))
             {

@@ -158,6 +158,13 @@ fn sixteen_component_projects_upgrade_without_changing_existing_settings() {
             && v.get("Hologram").is_none()
             && v.get("Image").is_none()
             && v.get("Video").is_none()
+            && v.get("Magno2").is_none()
+            && v.get("Aurelia").is_none()
+            && v.get("Floraison").is_none()
+            && v.get("Plume").is_none()
+            && v.get("Caldera").is_none()
+            && v.get("Cymatics2").is_none()
+            && v.get("Rings2").is_none()
     });
     let restored: PaneState = serde_json::from_value(json).unwrap();
     assert_eq!(original, restored);
@@ -274,6 +281,13 @@ fn seventeen_component_projects_gain_bloom_without_changing_saved_settings() {
             && v.get("Hologram").is_none()
             && v.get("Image").is_none()
             && v.get("Video").is_none()
+            && v.get("Magno2").is_none()
+            && v.get("Aurelia").is_none()
+            && v.get("Floraison").is_none()
+            && v.get("Plume").is_none()
+            && v.get("Caldera").is_none()
+            && v.get("Cymatics2").is_none()
+            && v.get("Rings2").is_none()
     });
     let restored: PaneState = serde_json::from_value(json).unwrap();
     assert_eq!(original, restored);

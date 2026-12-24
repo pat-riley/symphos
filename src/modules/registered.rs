@@ -44,6 +44,13 @@ pub(crate) const FACTORIES: &[&Registration] = &[
     &super::filament::REGISTRATION,
     &super::media_component::IMAGE,
     &super::media_component::VIDEO,
+    &super::magno::REGISTRATION,
+    &super::aurelia::REGISTRATION,
+    &super::floraison::REGISTRATION,
+    &super::plume::REGISTRATION,
+    &super::caldera::REGISTRATION,
+    &super::cymatics2::REGISTRATION,
+    &super::rings::RINGS2,
 ];
 
 enum State {

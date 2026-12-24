@@ -174,6 +174,7 @@ impl SymphosApp {
         preview.note_preview(rect, ui.ctx().pixels_per_point(), self.recording.canvas());
         preview.monitor(ui, rect);
         if self.appearance.show_panel_gaps {
+            workspace_ui::rounded_content_corners(ui, rect, 7.0, self.theme.background);
             ui.painter_at(rect).rect_stroke(
                 rect,
                 7.0,

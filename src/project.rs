@@ -213,6 +213,12 @@ impl Project {
     pub fn save(&self, path: &Path) -> Result<(), String> {
         self.save_with_assets(path, crate::media::files::save_project)
     }
+    /// A previous valid revision shares the original project's Assets folder.
+    pub fn backup_path(path: &Path) -> PathBuf {
+        let mut filename = path.file_name().unwrap_or_default().to_os_string();
+        filename.push(".previous.json");
+        path.with_file_name(filename)
+    }
     pub(super) fn save_with_assets(
         &self,
         path: &Path,
@@ -226,6 +232,15 @@ impl Project {
             return Err("Project exceeds the 64 MB document limit.".into());
         }
         save_assets(&self.scenes, path)?;
+        if std::fs::metadata(path).is_ok_and(|meta| {
+            meta.is_file() && meta.len() <= crate::scenes::MAX_DOCUMENT_BYTES as u64
+        }) {
+            let previous = std::fs::read(path).map_err(|e| e.to_string())?;
+            if previous != data && Self::decode(&previous).is_ok() {
+                crate::workspace::atomic_write(&Self::backup_path(path), &previous)
+                    .map_err(|e| format!("Could not preserve previous project revision: {e}"))?;
+            }
+        }
         crate::workspace::atomic_write(path, &data).map_err(|e| e.to_string())
     }
     pub fn open(path: &Path) -> Result<Self, String> {
@@ -246,17 +261,30 @@ impl Project {
         Ok(project)
     }
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Template {
+    Empty,
+    Analyzer,
+    Factory(usize),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Replacement {
+    New(Template),
+    Open(PathBuf),
+    Previous(PathBuf),
+}
+
 #[derive(Default)]
 pub struct Dialog {
-    pub pending_open: Option<std::path::PathBuf>,
-    pub pending_new: bool,
+    pub pending: Option<Replacement>,
     pub waiting_for_save: bool,
     pub current_path: Option<std::path::PathBuf>,
     pub open: bool,
     pub path: String,
     pub message: String,
-    pub confirm_open: bool,
     pub confirm_save: bool,
+    pub choose_open: bool,
 }
 
 pub fn visit(content: &mut PresetContent, mut f: impl FnMut(&mut ModuleSettings)) {

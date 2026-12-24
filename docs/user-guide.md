@@ -16,8 +16,18 @@
 
 
 - Tiled workspace with resizable dividers, draggable pane headers, close-and-fill
-  behavior, and a compact component library. The first launch uses the default
-  waterfall-on-top view; later launches restore the last workspace.
+  behavior, and a compact component library. First launch opens a welcome page
+  with audio setup and starter scenes. Later launches restore the last workspace.
+- **File → New Project, Open Project, Open Recent, Save Project, Save Project As**
+  manage the complete project. Open Recent lists recently used projects by name,
+  and includes **Browse Projects** (Cmd/Ctrl+Shift+P) and Clear Recent Projects.
+  Browse Projects offers a searchable thumbnail gallery. New Project from
+  Template opens the starter scene picker, including the analyzer workspace.
+  Connect system audio or choose an input on the welcome page and play audio to
+  verify the live level meter. If capture is blocked, open Audio permissions
+  and retry. Opening another project or starting a template prompts to save
+  unsaved edits. Saved projects keep one previous valid revision; use File →
+  Recover Previous Save to open that revision as an unsaved recovery copy.
 - Shared top scene navigation with a full-screen **Library** for project scenes
   and reusable scene presets. Select, rename, duplicate, delete, search, and drag
   scenes into performance order. The Save icon captures a named preset with its
@@ -41,8 +51,9 @@
 - **Fine-tune response** in the artistic sketch inspector shows two seconds of
   input and visual drive. Auto sensitivity follows recording level; choose Punch,
   Balanced, Bass driven, Groove or Ambient to shape movement. Gold marks on
-  transient previews show hits. Increase attack to soften sharp onsets or increase
-  release for a longer tail. Direct follows the input level. The measurement
+  transient previews show hits. Choose a Motion feel or drag the Build and Trail
+  handles in Fine-tune response. Exact timing is available below the graph.
+  Direct follows the input level. The measurement
   visualizers keep calibrated levels. Spectrum Tunnel shows wave energy from the far end toward
   the camera when Axial ripples is on.
 - [Performance diagnostics](performance-2026-10-21.md) under Help show frame
@@ -87,11 +98,10 @@
   frequency bands, independent movement/appearance destinations, graphical ADSR,
   ambient motion controls, and editable per-layer Strata response
 - [Strata layered sculpture](workspace-layouts.md#strata-visualizer) with
-  rippling wire membranes, drifting dust, tumbling grains, an orbitable camera,
-  and 39 controls for structure, motion, audio response, and appearance
+  four membrane forms, traveling ripples, surface sparks and an orbitable camera
 - [Veroni cellular visualizer](workspace-layouts.md#veroni-visualizer) with
-  audio-reactive Voronoi cells, flowing lime points, and 30 controls for geometry,
-  movement, audio response, and appearance
+  flowing points, adjustable inertia, light trails and Voronoi cells
+- [Cymatics 2](#cymatics-2) with six presets and up to 262,144 GPU grains
 - A live 3D waterfall with Surface, Lines, Y Lines, Wireframe, Dots, Stems, and Bars render styles,
   fully hideable guides, rotation, zoom, and 0.1–30 second history (2 seconds by default)
 - Independent waterfall X/Y lengths (0.25×–10×, default 1× each) without changing frequency range or history duration
@@ -292,12 +302,18 @@ settings** restores only the selected module in that pane, preserving retained
 history and leaving global settings and other panes alone.
 
 - **Frequency spectrum:** Bars, Line, and Filled area styles with contextual bar
-  gap, thickness, and opacity controls. Signal Response includes peak hold with
-  a timed hold, independent dB/s falloff, indefinite hold, and peak reset. Appearance
-  adds palettes, heatmap contrast, and independent grid/axis-label switches.
+  gap, thickness, and opacity controls. Geometry includes 12–256 measured frequency
+  bands (96 by default), peak-bin, mean-power or mean-magnitude measurements, log/linear
+  frequency ranges, display gain and dB limits, frequency smoothing, classic dB/s
+  decay, independent rise/fall times, instant response, and optional between-frame
+  smoothing. Peak behavior includes timed or indefinite hold and independent marker
+  falloff. The default peak-bin response retains the original FFT and level ballistics.
+  Appearance adds palettes, heatmap contrast, and independent grid/axis-label switches.
   Capture a live spectrum as a comparison overlay; frozen panes allow a frequency,
   note, and dBFS measurement to be pinned.
 - **Waveform:** One or two independently selected Left, Right, Mid, or Side lanes.
+  Geometry → Layout has a Mono mix toggle that displays (L+R)/2 as one full-height
+  trace and restores the previous lane configuration when disabled.
   Adjustable 10–500 ms travel spans are independent of FFT size, with full-rate
   capture and peak-preserving display reduction. Optional rising/falling threshold
   trigger aligns repeating signals from the first lane, falling back to the latest
@@ -428,7 +444,7 @@ open target/macos/Symphos.app
 ```
 
 Allow system audio recording when macOS requests it. If capture needs to be
-restarted, use **Settings → Audio → Retry audio capture**. Microphone/interface input
+restarted, use **Settings → Audio → Retry capture**. Microphone/interface input
 selection and DAW plugins are not part of this first Mac milestone. The build
 is locally ad-hoc signed; public downloads will require release signing and
 notarization. See [Mac setup and validation](macos-development.md).
@@ -564,8 +580,22 @@ No signal channels are created when adding or switching to Cylinder.
 
 Add **3D Rings** from the component library or choose **Orbital waveforms** in the
 view presets. Live time-domain audio bends closed lines into moving orbital
-rings. Choose tilted orbital planes, concentric rings, or a vertical stack, with
-one to twelve rings, adjustable spacing, inclination, spread, and ellipticity.
+rings. New panes start with six tilted orbits. Adjust spacing, inclination,
+spread and ellipticity, or switch to concentric rings or a vertical stack.
+
+### 3D Rings 2
+
+Choose **3D Rings 2** from the same group or open the **Braided ribbons**
+view preset. Nine strands start in a braid. In **Geometry**, use **Weave depth** to separate
+the strands and **Folds** to change the number of bends per revolution.
+**Band focus** blends the time-domain trace with the routed logarithmic
+spectrum. At full focus each ring responds to its own range, ordered from
+bass to treble. Set it to zero for the original channel waveform. **Silk
+ribbons** draws translucent fabric along the moving lines.
+
+Both versions keep independent settings and macro mappings. Projects that
+already use the braid under **3D Rings** keep their saved appearance.
+Resetting **3D Rings** restores its original six orbits.
 
 The waveform controls share Waveform's Left, Right, Mid, Side, and crossing
 trigger behavior. Alternate stereo rings keep Left and Right aligned. Adjust the
@@ -603,6 +633,122 @@ presets save the configuration; the **Resonance petals** view preset provides
 another starting point. Existing projects gain default Resonance settings
 without changing their components, macros, or signal channels.
 
+
+### Caldera
+
+Choose **+ → Surfaces & Patterns → Caldera**. The default **Spectrogram**
+surface wraps 96 frequency bands around a glass funnel. New sound appears at
+the rim. Older sound travels inward through smaller reflections. Switch to
+**Spectrum** to see the current bands across the entire surface.
+
+- Under **Geometry**, narrow **Opening** to pull the folds together. Drag
+  **Inward speed** below zero to send them outward. **Spin** rotates the
+  pattern independently. **History (s)** controls how long sounds linger.
+- **Symmetry** sets the number of repeating sectors. **Recursion** adds finer
+  copies inside them. Try mapping **Folding**, **Twist** and **Opening** to
+  macros, then turn up **Bass pull** to tighten the opening on low notes.
+- Set **Band relief** for stronger spectral traces. **Audio drive** controls
+  the overall reaction. At zero, the motion continues on its own.
+- In **Appearance**, edit the gradient, adjust **Glow** and **Dispersion**,
+  or lower background alpha to reveal layers behind the glass. For a view
+  straight into the opening, set **Camera → Elevation** to 90°.
+
+### Plume
+
+Choose **+ → Particles & Flow → Plume**. A ribbon of curved strokes rises
+even in silence. Its 64 default lanes run from bass on the left to treble on
+the right. Each lane recirculates the same 62 strokes. Sound lengthens and
+brightens them, lifting some away from the ribbon before they drift back.
+
+- In **Geometry**, set **Rise speed** for a steady current and **Bass surge**
+  for an extra push. **Spread**, **Twist** and **Wave height** shape the folds.
+- Try mapping **Lift off** and **Cohesion** to two macros. Raise the first
+  and lower the second to scatter the strokes. Increase **Cohesion** to gather
+  them again. **Eddies** bends their paths and **Damping** calms the rebound.
+- **History mix** blends live bands with echoes traveling up the ribbon.
+  **History (s)** sets the travel time. Use **Frequency Range** to isolate
+  part of the spectrum.
+- In **Appearance**, edit the gradient and **Paper** color. Set paper alpha
+  to zero for layering. **Color shift** and **Pigment drift** move the colors.
+  **Focus plane** selects the sharpest part of the ribbon. Set **Defocus**
+  to zero to keep the whole current sharp.
+
+### Floraison
+
+Choose **+ → 3D Visualizations → Floraison**. The plant grows upward while
+sound travels down. Each tier divides the selected frequency range into one
+band per petal, running from low to high around the stem. A stronger band
+unfolds, flexes and lights that petal. The default has five stems with eight
+petals per tier.
+
+- Start with **Geometry → Bloom**. Drag it to a macro to move between a tight
+  cluster and open flowers. Map **Fan out** to spread the stems independently,
+  **Curl** to turn their edges back, or **Fluidity** for a softer motion.
+- **History mix** blends instant response at zero with the descending wave at
+  one. **Travel time (s)** controls that wave. **Rise speed** sets the upward
+  growth rate. **Breathing rate** controls the slower opening and closing cycle.
+- Change **Stems**, **Tiers** and **Petals per tier** to vary density. Try
+  one stem with wide petals to see the bands clearly. Reduce tiers for lighter
+  rendering in a busy scene.
+- In **Appearance**, edit the gradient and choose positions on it separately
+  for petals, buds and filaments. Set **Color range** to zero for fixed
+  pigments. The empty space shows the pane background or layers underneath.
+- Drag to orbit, Shift-drag to pan, scroll to zoom and double-click to reset.
+
+### Aurelia
+
+Choose **+ → Surfaces & Patterns → Aurelia**. The default school has seven
+glass bells. Set **Bells** to one to keep a single swimming bell in frame,
+or choose up to twelve to watch a continuous upward current. Some bells
+will be entering or leaving the frame at any given time.
+
+In **Geometry → Surface**, choose **Spectrum** for 96 live frequency bands
+mirrored around each bell. Switch to **Spectrogram** to watch earlier sounds
+travel from the lip to the crown. **History (s)** controls the travel time.
+Both modes use the same pane audio. Bass expands the bells, mids ripple
+the surface and treble lights the rims and flares.
+
+- Try **Shuffle school** to change the layout. **Seed** recalls a variation,
+  and **Variation** sets how different the bells are. The seed and controls
+  save with the project. The swimming cycle starts fresh on load.
+- **Rise speed** controls travel. **Stroke rate** and **Contraction** change
+  the swimming motion even during rests. Try mapping these to macros.
+- In **Appearance**, edit the gradient, grain, inner reflections, flares and
+  edge light. For a transparent overlay set **Deep blue haze** to zero.
+  Turn off **Axis marks** and set **Plankton** to zero for just the glass.
+- Drag to orbit, Shift-drag to pan, scroll to zoom and double-click to reset.
+
+### Magno 2
+
+Choose **+ → Particles & Flow → Magno 2**. Start with **Magnetic storm** for
+five independently spinning cores. **Binary stars** divides the spectrum
+between two poles at 350 Hz. **Polar helix** winds five poles around a vertical
+axis. Choose the formation in **Geometry**.
+
+Each core follows the audio routed to this pane in **Signals**. The five
+frequency regions run from 24 Hz to 18 kHz, with splits at 115, 350, 1,300
+and 4,800 Hz. Sustained tones feed the currents. A sudden rise pushes dust out
+and lights the rim. Bass also expands the cluster, mids stir the field and
+highs light individual grains.
+
+- **Geometry → Sound** controls the strength of the response. Lower **Hit
+  light** for gentler flashes while keeping **Hit force** high. Set **Audio
+  drive** to zero for an unmodulated drifting field.
+- **Geometry → Currents** controls the physics. Try mapping **Spin** to a
+  macro and moving it through zero to reverse the current. **Core motion**
+  and camera auto-orbit control separate movements.
+- **Appearance** includes a gradient, particle size and streaks, 3D tracer
+  paths, exposure, bloom, lensing and corona. **Particles** defaults to
+  Balanced (262,144). Use Draft for crowded scenes. Fine and Ultra increase
+  GPU time and memory. Ultra simulates two million particles. Changing the
+  particle count starts a fresh flock.
+- Drag to orbit, Shift-drag to pan, scroll to zoom and double-click to reset
+  the view. Saving a project preserves the settings and mappings. The
+  simulation starts fresh when reopened.
+
+Magno 2 is an independent Symphos implementation inspired by Robert Hodgin’s
+[Magnetosphere 2.0](https://roberthodgin.com/project/magnetosphere-2-0).
+Existing Magnosphere projects keep their original renderer.
 
 ### Magnosphere visualizer
 
@@ -712,6 +858,11 @@ Use **Geometry → Spectrum motion** to choose how sound travels.
   Lower **Band detail** for smooth rings colored by the sound's frequency
   balance, or raise it to see each frequency bar travel down the tunnel.
 
+**Silk gates** blends the bars into continuous fabric. **Fluting** folds
+the fabric into a twisting passage, with extra depth on strong notes.
+Both controls work with either spectrum motion. Set both to zero for the
+original straight-edged gates.
+
 Bass drives forward speed. Set **Flow & Motion → Flight speed** to zero to
 hold the camera while the ripples keep coming. Use **Camera → Straight flight**
 to remove the gentle bend. Drag to look around and double-click to face forward.
@@ -723,11 +874,39 @@ Field + sections** for a volume and two synchronized cross-sections. Equator
 cuts across Z and Meridian across Y. **Slice position** moves the cut through
 the field. The sections stay in object coordinates when you orbit the volume.
 
-Switch **Form** between Trefoil, Chladni lattice, Vortex rose, Twin nuclei,
-Honeycomb and Orbital shell. Wave number controls the spacing of interference
+New panes start with **Nautilus**, a coiled shell with alternating bands
+of pressure. Try **Binary star** for two orbiting sources. **Spectral echoes**
+carries recent sounds outward through the volume. **Travel time (s)** sets
+the time to cross the shell and **Glass ridges** highlights its contours.
+For live input alone, turn Spectral echoes down to zero.
+
+Wave number controls the spacing of interference
 patterns. Torsion winds them through depth and Phase speed animates them.
 The two sides of the Iridescence gradient distinguish positive and negative
 wave amplitudes. This is an artistic interference model.
+
+### Cymatics 2
+
+Add **Cymatics 2** from **Surfaces & Patterns**. In **Geometry**, choose
+**Tidal rose** for radial petals, **Honeycomb** for a hexagonal lattice,
+**Chladni glass** for a square plate, **Spiral tide** for rotating arms,
+**Eclipse** for nested rings, or **Silk star** for folded interference.
+A preset changes the pattern, palette and grain motion while preserving
+your camera, frequency range, plate color and grain count.
+
+- **Mode travel** bends the standing waves as the frequency balance changes.
+  **Hit lift** kicks sand loose on sudden attacks. Turn up **Relief** and drag
+  the plate to see the waves from the side.
+- In **Particles**, increase **Node attraction** to redraw the quiet lines
+  faster or lower **Damping** for longer slides. **Redistribute sand** scatters
+  the grains across the plate. Changing grain count also starts a fresh bed.
+- Choose 32,768 to 262,144 grains. Rendering follows the pane resolution
+  up to 4,096 pixels on the longer side. Lower grain count for busy mixes.
+- In **Appearance**, edit the gradient and plate color. Lower plate alpha
+  to let other layers show through the sand.
+
+The original **Cymatics** remains available for its physical plate modes.
+Cymatics 2 uses artistic standing waves controlled by eight frequency ranges.
 
 ### Cymatics
 

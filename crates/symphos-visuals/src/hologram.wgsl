@@ -67,6 +67,23 @@ fn pressure(point:vec3f, phase:f32, k:f32, drive:vec3f)->f32 {
         return 0.78*(cos(k*d0+phase)+cos(k*d1-phase))
              +0.32*sin(layer+3.*high)*cos(k*r*0.5);
     }
+    if mode==9u {
+        // Nested logarithmic spirals. Axial torsion rolls the ribs over
+        // one another as the pressure front propagates across the shell.
+        let coil=4.*a+6.3*log(0.18+r)-phase*1.35+2.1*p.z;
+        let whorl=axisFade*sin(coil);
+        let shell=cos(radial*0.72+whorl*(2.2+0.45*mid)-phase);
+        let rib=cos(2.*coil+layer*0.34)*axisFade;
+        return 0.97*shell+0.52*whorl*cos(layer*0.58)+0.28*rib
+               +0.24*cos(layer+4.*r+high);
+    }
+    if mode==10u {
+        let axis=vec3f(rotate(vec2f(0.31+0.042*bass,0.),phase*0.46),0.18*sin(phase*0.73));
+        let sum=length(p-axis)+length(p+axis);
+        let difference=length(p-axis)-length(p+axis);
+        let shell=cos(sum*k*0.38-phase*1.6+0.67*cos(layer*0.4));
+        return shell*(0.91+0.46*cos(difference*k+phase))+0.56*cos(difference*k*0.52+phase*0.3+mid);
+    }
     // Five standing waves at golden-angle spacing never repeat as a square
     // lattice. Alternating depth phases make the sections rotate independently.
     var field=0.;
@@ -137,23 +154,37 @@ fn hologram(screen:vec2f)->vec4f {
         let freq=clamp(distance*95.,0.,95.);
         let band=u32(freq);
         let next=min(95u,band+1u);
-        let signal=mix(f.bands[band/4u][band%4u],f.bands[next/4u][next%4u],fract(freq))*f.motion.y;
-        let value=pressure(pos,phase+signal*0.38,k,drive);
+        var signal=mix(f.bands[band/4u][band%4u],f.bands[next/4u][next%4u],fract(freq))*f.motion.y;
+        // A frequency lies along a latitude. Sound travels outward in
+        // object space so the slices intersect the same moving structure.
+        var echo=0.;
+        if f.axis_x.w>0. {
+            let latitude=clamp(0.5+0.5*pos.y/max(distance,0.15),0.,1.);
+            echo=historyAt(latitude*95.,distance,f.palette.z)*f.motion.y*f.axis_x.w;
+            signal=signal*(1.-0.48*f.axis_x.w)+echo;
+        }
+        let value=pressure(pos,phase+signal*0.38+echo*0.22,k+echo*0.65,drive);
         let magnitude=abs(value);
-        let body=1.-smoothstep(select(0.74,0.65,full),1.,distance);
+        let shell=f.clock.z>=9.;
+        // Thin the far side of the shell so the winding crest stays legible.
+        let transmission=select(1.,mix(0.12,1.,smoothstep(-0.08,0.72,depth)),full && shell);
+        let body=(1.-smoothstep(select(0.74,0.65,full),1.,distance))*transmission;
         let threshold=select(0.38,1.1,full)-width*0.65;
-        let density=smoothstep(threshold-softness,threshold+0.49,magnitude);
+        let ridge=f.axis_y.w*exp(-abs(magnitude-threshold-0.27)*17.);
+        let density=smoothstep(threshold-softness,threshold+0.49,magnitude)+ridge*0.35;
         let glow=f.light.z*0.045*magnitude;
         // Negligible pressure contributes no visible light. Avoid sampling
         // custom gradient stops and evaluating emission for empty regions.
         if (density+glow)*body<0.001 { continue; }
-        let tint=colorAt(0.5+sign(value)*clamp(0.43-magnitude*0.155,0.11,0.45));
+        let hue=select(clamp(0.43-magnitude*0.155,0.11,0.45),clamp(0.395-(magnitude-1.)*0.32,0.085,0.45),shell);
+        let tint=colorAt(0.5+sign(value)*hue);
         let hot=pow(max(0.,magnitude-0.64),3.)*f.color.w;
         // Emission and absorption share the same pressure density. Near-side
         // crests naturally occlude the far side, giving the field actual depth.
         let diffuse=0.42+0.55*magnitude+signal*0.70;
-        let radiance=tint.rgb*tint.rgb*diffuse+vec3f(hot*0.9);
-        let fog=select(1.8,step*4.2,full)*(density+glow)*body*tint.a;
+        let radiance=tint.rgb*tint.rgb*diffuse+vec3f(hot*0.9)
+            +tint.rgb*(ridge*(1.8+echo)+echo*0.36);
+        let fog=select(1.8,step*select(4.2,7.4,shell),full)*(density+glow)*body*tint.a;
         let weight=(1.-exp(-fog))*(1.-coverage);
         rgb+=radiance*weight;
         coverage+=weight;

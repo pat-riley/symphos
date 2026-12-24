@@ -2,8 +2,22 @@ use crate::Frame;
 use wgpu::{self as w, util::DeviceExt};
 const HDR: w::TextureFormat = w::TextureFormat::Rgba16Float;
 
+macro_rules! particle_shader {
+    ($($file:literal),+) => {
+        concat!(include_str!("particle_frame.wgsl"), "\n", $(include_str!($file), "\n",)+
+            include_str!("optics.wgsl"), "\n", include_str!("gradient.wgsl"))
+    };
+}
+pub(crate) const ORBITAL: &str = particle_shader!("orbital.wgsl");
+pub(crate) const POST: &str = particle_shader!("post.wgsl");
+pub(crate) const PATHS: &str = particle_shader!("paths.wgsl");
+pub(crate) const MAGNO: &str = particle_shader!("magno.wgsl");
+pub(crate) const MAGNO_POST: &str = particle_shader!("post.wgsl", "magno_post.wgsl");
+const MAGNO_CELLS: u32 = 48 * 48 * 48;
+
 /// Shared compiled pipelines. Created once per device, independently of scene state.
 pub struct Library {
+    magno: bool,
     layout: w::BindGroupLayout,
     post_layout: w::BindGroupLayout,
     path_layout: w::BindGroupLayout,
@@ -72,6 +86,12 @@ fn pipeline(
 }
 impl Library {
     pub fn new(device: &w::Device, output: w::TextureFormat) -> Self {
+        Self::build(device, output, false)
+    }
+    pub fn magno(device: &w::Device, output: w::TextureFormat) -> Self {
+        Self::build(device, output, true)
+    }
+    fn build(device: &w::Device, output: w::TextureFormat, magno: bool) -> Self {
         let layout = device.create_bind_group_layout(&w::BindGroupLayoutDescriptor {
             label: Some("Orbital simulation"),
             entries: &[
@@ -172,30 +192,12 @@ impl Library {
             ],
         });
         let shader = device.create_shader_module(w::ShaderModuleDescriptor {
-            label: Some("Orbital GPU flocking"),
-            source: w::ShaderSource::Wgsl(
-                concat!(
-                    include_str!("orbital.wgsl"),
-                    "\n",
-                    include_str!("optics.wgsl"),
-                    "\n",
-                    include_str!("gradient.wgsl")
-                )
-                .into(),
-            ),
+            label: Some("Particle dynamics"),
+            source: w::ShaderSource::Wgsl(if magno { MAGNO } else { ORBITAL }.into()),
         });
         let post = device.create_shader_module(w::ShaderModuleDescriptor {
             label: Some("HDR post processing"),
-            source: w::ShaderSource::Wgsl(
-                concat!(
-                    include_str!("post.wgsl"),
-                    "\n",
-                    include_str!("optics.wgsl"),
-                    "\n",
-                    include_str!("gradient.wgsl")
-                )
-                .into(),
-            ),
+            source: w::ShaderSource::Wgsl(if magno { MAGNO_POST } else { POST }.into()),
         });
         let pl = device.create_pipeline_layout(&w::PipelineLayoutDescriptor {
             label: Some("Orbital"),
@@ -214,16 +216,7 @@ impl Library {
         });
         let path_shader = device.create_shader_module(w::ShaderModuleDescriptor {
             label: Some("Particle trajectories"),
-            source: w::ShaderSource::Wgsl(
-                concat!(
-                    include_str!("paths.wgsl"),
-                    "\n",
-                    include_str!("optics.wgsl"),
-                    "\n",
-                    include_str!("gradient.wgsl")
-                )
-                .into(),
-            ),
+            source: w::ShaderSource::Wgsl(PATHS.into()),
         });
         let path_pipeline_layout = device.create_pipeline_layout(&w::PipelineLayoutDescriptor {
             label: Some("Trajectory rendering"),
@@ -246,6 +239,7 @@ impl Library {
             operation: w::BlendOperation::Add,
         };
         Self {
+            magno,
             paths: pipeline(
                 device,
                 &path_pipeline_layout,
@@ -280,7 +274,11 @@ impl Library {
                 device,
                 &pp,
                 &post,
-                "composite",
+                if magno {
+                    "magno_composite"
+                } else {
+                    "composite"
+                },
                 output,
                 Some(w::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
             ),
@@ -426,7 +424,7 @@ fn pass<'a>(encoder: &'a mut w::CommandEncoder, target: &w::TextureView) -> w::R
 }
 impl OrbitalGpu {
     pub fn new(device: &w::Device, lib: &Library, count: u32, size: [u32; 2]) -> Self {
-        let count = count.clamp(128, 131_072);
+        let count = count.clamp(128, if lib.magno { 2_000_000 } else { 131_072 });
         let uniform = device.create_buffer_init(&w::util::BufferInitDescriptor {
             label: Some("Visualizer parameters"),
             contents: bytemuck::bytes_of(&Frame::zeroed()),
@@ -447,7 +445,7 @@ impl OrbitalGpu {
         });
         let grid = device.create_buffer(&w::BufferDescriptor {
             label: Some("Flocking spatial grid"),
-            size: 4096 * 32,
+            size: u64::from(if lib.magno { MAGNO_CELLS } else { 4096 }) * 32,
             usage: w::BufferUsages::STORAGE,
             mapped_at_creation: false,
         });
@@ -640,7 +638,7 @@ impl OrbitalGpu {
             });
             pass.set_bind_group(0, &self.groups[self.current], &[]);
             pass.set_pipeline(&lib.clear);
-            pass.dispatch_workgroups(32, 1, 1);
+            pass.dispatch_workgroups(if lib.magno { MAGNO_CELLS / 128 } else { 32 }, 1, 1);
             pass.set_pipeline(&lib.bin);
             pass.dispatch_workgroups(self.count.div_ceil(128), 1, 1);
             pass.set_pipeline(&lib.simulate);
@@ -655,7 +653,8 @@ impl OrbitalGpu {
             render.draw(0..3, 0..1);
             render.set_pipeline(&lib.particles);
             render.set_bind_group(0, &self.render_groups[self.current], &[]);
-            render.draw(0..6, 0..self.count + frame.orbs[0] as u32);
+            let cores = if lib.magno { 0 } else { frame.orbs[0] as u32 };
+            render.draw(0..6, 0..self.count + cores);
             if paths_enabled && self.path_valid > 1 {
                 render.set_pipeline(&lib.paths);
                 render.set_bind_group(0, &self.path_groups[self.current], &[]);

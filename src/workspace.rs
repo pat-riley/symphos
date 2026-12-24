@@ -368,6 +368,9 @@ pub fn valid_settings(value: &impl Serialize) -> bool {
                         "time_pixels" | "frequency_pixels" => (1.0..=1024.0).contains(&n),
                         "seconds" => (0.1..=30.0).contains(&n),
                         "bar_bands" => (1.0..=96.0).contains(&n),
+                        "band_count" => (12.0..=256.0).contains(&n),
+                        "rise_ms" => (0.0..=2000.0).contains(&n),
+                        "fall_ms" => (0.0..=5000.0).contains(&n),
                         "cell_size" => (1.0..=32.0).contains(&n),
                         "cell_gap" => (0.0..=0.85).contains(&n),
                         "unlit" => (0.0..=0.3).contains(&n),
@@ -531,7 +534,30 @@ impl Session {
                     && (MIN_WINDOW_SIZE[1]..=8192.0).contains(&size[1])
             })
             && self.active_preset.len() <= 120
-            && valid_settings(self)
+            // Panes and scene states are already checked above. Serializing the
+            // entire book into a JSON value again materializes every preview pixel
+            // and revalidates every visualizer, even for a window-position change.
+            && valid_settings(&(
+                &self.background,
+                &self.macros,
+                &self.project_path,
+                &self.signals,
+                &self.appearance,
+                &self.output,
+                &self.layout,
+                &self.analysis,
+                &self.meter_channel,
+                &self.window_position,
+            ))
+            && self.scenes.as_ref().is_none_or(|book| {
+                // Keep the existing numeric bounds on recovery metadata. Preview
+                // dimensions and bytes, and media records, are checked by Book::valid.
+                book.next_scene_id <= 384_000
+                    && book.scenes.iter().all(|scene| {
+                        scene.id <= 384_000
+                            && scene.preset.as_ref().is_none_or(|link| link.id <= 384_000)
+                    })
+            })
     }
     pub fn decode(bytes: &[u8]) -> Option<Self> {
         let mut value: serde_json::Value = serde_json::from_slice(bytes).ok()?;
@@ -727,6 +753,12 @@ pub fn factory_presets() -> Vec<Preset> {
             "Orbital waveforms",
             Tile::Pane(0),
             &[ModuleKind::Rings],
+        ),
+        view(
+            "rings2",
+            "Braided ribbons",
+            Tile::Pane(0),
+            &[ModuleKind::Rings2],
         ),
         view("flux", "Flux currents", Tile::Pane(0), &[ModuleKind::Flux]),
         view(
@@ -1200,6 +1232,13 @@ mod tests {
                     && entry.get("Hologram").is_none()
                     && entry.get("Image").is_none()
                     && entry.get("Video").is_none()
+                    && entry.get("Magno2").is_none()
+                    && entry.get("Aurelia").is_none()
+                    && entry.get("Floraison").is_none()
+                    && entry.get("Plume").is_none()
+                    && entry.get("Caldera").is_none()
+                    && entry.get("Cymatics2").is_none()
+                    && entry.get("Rings2").is_none()
             });
         }
         let decoded = Session::decode(&serde_json::to_vec(&legacy).unwrap()).unwrap();
@@ -1247,6 +1286,13 @@ mod tests {
                     && entry.get("Hologram").is_none()
                     && entry.get("Image").is_none()
                     && entry.get("Video").is_none()
+                    && entry.get("Magno2").is_none()
+                    && entry.get("Aurelia").is_none()
+                    && entry.get("Floraison").is_none()
+                    && entry.get("Plume").is_none()
+                    && entry.get("Caldera").is_none()
+                    && entry.get("Cymatics2").is_none()
+                    && entry.get("Rings2").is_none()
             });
         }
         let decoded = Session::decode(&serde_json::to_vec(&legacy).unwrap()).unwrap();
@@ -1288,6 +1334,13 @@ mod tests {
                     && entry.get("Hologram").is_none()
                     && entry.get("Image").is_none()
                     && entry.get("Video").is_none()
+                    && entry.get("Magno2").is_none()
+                    && entry.get("Aurelia").is_none()
+                    && entry.get("Floraison").is_none()
+                    && entry.get("Plume").is_none()
+                    && entry.get("Caldera").is_none()
+                    && entry.get("Cymatics2").is_none()
+                    && entry.get("Rings2").is_none()
             });
         }
         let decoded = Session::decode(&serde_json::to_vec(&legacy).unwrap()).unwrap();
@@ -1322,6 +1375,13 @@ mod tests {
                     && s.get("Hologram").is_none()
                     && s.get("Image").is_none()
                     && s.get("Video").is_none()
+                    && s.get("Magno2").is_none()
+                    && s.get("Aurelia").is_none()
+                    && s.get("Floraison").is_none()
+                    && s.get("Plume").is_none()
+                    && s.get("Caldera").is_none()
+                    && s.get("Cymatics2").is_none()
+                    && s.get("Rings2").is_none()
             });
             pane["macros"]["banks"].as_array_mut().unwrap().truncate(9);
             pane["macros"]["banks"][8][0]["depth"] = serde_json::json!(-0.75);
@@ -1369,6 +1429,13 @@ mod tests {
                     && s.get("Hologram").is_none()
                     && s.get("Image").is_none()
                     && s.get("Video").is_none()
+                    && s.get("Magno2").is_none()
+                    && s.get("Aurelia").is_none()
+                    && s.get("Floraison").is_none()
+                    && s.get("Plume").is_none()
+                    && s.get("Caldera").is_none()
+                    && s.get("Cymatics2").is_none()
+                    && s.get("Rings2").is_none()
             });
             for settings in pane["settings"].as_array_mut().unwrap() {
                 if let Some(sphere) = settings.get_mut("Sphere") {
@@ -1416,6 +1483,13 @@ mod tests {
                     && s.get("Hologram").is_none()
                     && s.get("Image").is_none()
                     && s.get("Video").is_none()
+                    && s.get("Magno2").is_none()
+                    && s.get("Aurelia").is_none()
+                    && s.get("Floraison").is_none()
+                    && s.get("Plume").is_none()
+                    && s.get("Caldera").is_none()
+                    && s.get("Cymatics2").is_none()
+                    && s.get("Rings2").is_none()
             });
             pane["macros"]["banks"].as_array_mut().unwrap().truncate(12);
             pane["macros"]["banks"][11][0]["depth"] = 0.6.into();
@@ -1465,6 +1539,13 @@ mod tests {
                     && s.get("Hologram").is_none()
                     && s.get("Image").is_none()
                     && s.get("Video").is_none()
+                    && s.get("Magno2").is_none()
+                    && s.get("Aurelia").is_none()
+                    && s.get("Floraison").is_none()
+                    && s.get("Plume").is_none()
+                    && s.get("Caldera").is_none()
+                    && s.get("Cymatics2").is_none()
+                    && s.get("Rings2").is_none()
             });
             pane["macros"]["banks"].as_array_mut().unwrap().truncate(11);
             pane["macros"]["banks"][10][0]["depth"] = 0.7.into();
@@ -1550,6 +1631,27 @@ mod tests {
         }
         saved.window_size = Some([MIN_WINDOW_SIZE[0] - 1.0, MIN_WINDOW_SIZE[1]]);
         assert!(Session::decode(&serde_json::to_vec(&saved).unwrap()).is_none());
+    }
+
+    #[test]
+    fn recovery_checks_inactive_scene_controls_and_local_numeric_bounds() {
+        let mut saved = session();
+        let mut inactive = crate::project::SceneState::capture(saved.clone());
+        let mut settings = serde_json::to_value(&inactive.panes[0].settings).unwrap();
+        settings[0]["Waterfall"]["detail"] = 300.into();
+        inactive.panes[0].settings = serde_json::from_value(settings).unwrap();
+        let mut book = crate::scenes::Book::new(crate::project::SceneState::capture(saved.clone()));
+        book.insert("Inactive".into(), inactive).unwrap();
+        book.switch(1).unwrap();
+        saved.scenes = Some(book);
+        assert!(!saved.validate());
+
+        saved.scenes = None;
+        saved.window_position = Some([400_000.0, 0.0]);
+        assert!(!saved.validate());
+        saved.window_position = None;
+        saved.output.fade_seconds = 400_000.0;
+        assert!(!saved.validate());
     }
 
     #[test]
@@ -1712,6 +1814,14 @@ mod tests {
         );
         assert_eq!(old.appearance.theme, crate::theme::ThemeChoice::Midnight);
         assert_eq!(old.appearance.ui_scale, Some(1.3));
+        value["appearance"].as_object_mut().unwrap().remove("theme");
+        assert_eq!(
+            Session::decode(&serde_json::to_vec(&value).unwrap())
+                .unwrap()
+                .appearance
+                .theme,
+            crate::theme::ThemeChoice::Live
+        );
         value["appearance"]["theme"] = "future_skin".into();
         assert_eq!(
             Session::decode(&serde_json::to_vec(&value).unwrap())

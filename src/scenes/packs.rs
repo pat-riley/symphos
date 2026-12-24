@@ -317,7 +317,7 @@ pub(crate) fn scene_preview(index: usize) -> Option<super::library::Preview> {
     )
 }
 
-fn thumbnail(ui: &egui::Ui, index: usize) -> egui::TextureHandle {
+pub(crate) fn thumbnail(ui: &egui::Ui, index: usize) -> egui::TextureHandle {
     let key = egui::Id::new(("factory-scene-thumbnail", index));
     if let Some(texture) = ui.data(|d| d.get_temp::<egui::TextureHandle>(key)) {
         return texture;

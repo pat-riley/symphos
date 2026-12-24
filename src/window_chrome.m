@@ -2,6 +2,10 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+bool symphos_is_development_bundle(void) {
+    return [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"io.github.riley.Symphos.Dev"];
+}
+
 void symphos_window_chrome(uint8_t red, uint8_t green, uint8_t blue, bool dark, bool presentation) {
     if (![NSThread isMainThread] || !NSApp) return;
     NSWindow *window = NSApp.mainWindow;

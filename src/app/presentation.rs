@@ -20,10 +20,11 @@ impl SymphosApp {
         {
             self.ensure_mix_layers();
         }
-        let editor_visible = ctx.input(|input| {
-            input.viewport().visible().unwrap_or(true)
-                && !input.viewport().minimized.unwrap_or(false)
-        });
+        let editor_visible = !self.project_browser.open
+            && ctx.input(|input| {
+                input.viewport().visible().unwrap_or(true)
+                    && !input.viewport().minimized.unwrap_or(false)
+            });
         let mirrored: std::collections::BTreeSet<_> = self
             .studio
             .pane_views

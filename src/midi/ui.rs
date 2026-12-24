@@ -1,32 +1,30 @@
 use super::*;
 use crate::modules::{property_row, settings_group};
+use crate::workspace_ui::{preference_row as row, preference_section as section};
 use egui::{self, RichText};
 
 impl Runtime {
     pub fn settings(&mut self, ui: &mut egui::Ui) {
         let snapshot = self.snapshot.load_full();
-        ui.strong("MIDI inputs");
-        ui.separator();
-        ui.label("Enable inputs here. Right-click an inspector parameter or assigned macro and choose Learn MIDI controller for direct control. Create a MIDI channel in Signals when you want to shape and smooth MIDI through the signal flow.");
+        section(ui, "MIDI inputs");
+        ui.weak("Enable inputs for MIDI Learn and Signals.");
         if let Some(error) = &snapshot.error {
             ui.colored_label(ui.visuals().warn_fg_color, error);
         }
         let mut changed = false;
         for port in &snapshot.ports {
-            ui.horizontal(|ui| {
+            row(ui, &port.name, |ui| {
                 let mut enabled = self.preferences_value.enabled.contains(&port.id);
-                if ui.checkbox(&mut enabled,&port.name).help_text("Allow this MIDI input to feed Signals and MIDI Learn. This machine preference is independent of projects; it does not create channels automatically.").changed() {
+                if ui.checkbox(&mut enabled,"Enabled").help_text("Allow this MIDI input to feed Signals and MIDI Learn. This machine preference is independent of projects; it does not create channels automatically.").changed() {
                     if enabled { self.preferences_value.enabled.insert(port.id); }
                     else { self.preferences_value.enabled.remove(&port.id); }
                     changed = true;
                 }
-                if enabled { ui.weak("Input on"); }
             });
         }
         for id in self.preferences_value.enabled.clone() {
             if !snapshot.ports.iter().any(|p| p.id == id) {
-                ui.horizontal(|ui| {
-                    ui.weak(format!("Input {id} · disconnected"));
+                row(ui, &format!("Input {id} · disconnected"), |ui| {
                     if ui.small_button("Forget").clicked() {
                         self.preferences_value.enabled.remove(&id);
                         changed = true;
@@ -46,24 +44,25 @@ impl Runtime {
                 format!("Could not save MIDI preferences: {error}"),
             );
         }
-        ui.add_space(12.0);
-        ui.strong("Incoming activity");
-        ui.separator();
+        section(ui, "Incoming activity");
         if let Some(event) = snapshot.events.back() {
-            ui.label(snapshot.port_name(event.port));
-            ui.monospace(event.label());
+            row(ui, "Input", |ui| {
+                ui.add(egui::Label::new(snapshot.port_name(event.port)).truncate());
+            });
+            row(ui, "Last message", |ui| {
+                ui.add(egui::Label::new(RichText::new(event.label()).monospace()).truncate());
+            });
         } else {
             ui.weak("Move a control or play a note on an enabled input.");
         }
-        if ui.button("Reset held MIDI values").help_text("Clear held notes, controller values and sustain if a device stops without sending note-off. Inputs stay connected; the next message resumes control.").clicked() { self.panic.store(true,Ordering::Relaxed); }
+        row(ui, "Held MIDI values", |ui| {
+            if ui.button("Reset values").help_text("Clear held notes, controller values and sustain if a device stops without sending note-off. Inputs stay connected; the next message resumes control.").clicked() { self.panic.store(true,Ordering::Relaxed); }
+        });
         if snapshot.dropped > 0 {
             ui.colored_label(ui.visuals().warn_fg_color,format!("{} packets dropped during overload. Held values were cleared to avoid stuck notes.", snapshot.dropped));
         }
-        ui.add_space(12.0);
-        ui.strong("From Ableton or another DAW");
-        ui.separator();
-        ui.label("Send a MIDI track to “Symphos Input” and choose its MIDI channel (1–16). Enable that output’s Track setting in your DAW if needed. In Signals, select MIDI → Symphos Input and match the channel, then learn a note or controller.");
-        ui.small("CC, notes, pitch bend and aftertouch are supported. This input receives MIDI messages; it does not play instruments, import MIDI files, or synchronize transport/tempo yet.");
+        section(ui, "From a DAW");
+        ui.weak("Send a MIDI track to “Symphos Input” on channel 1–16. In Signals, select that input and channel, then learn a note or controller. Supports CC, notes, pitch bend and aftertouch.");
     }
 }
 

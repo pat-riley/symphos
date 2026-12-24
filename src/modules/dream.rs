@@ -1,6 +1,6 @@
 //! GPU sculptures and spectral fields with bounded work and shared
 //! audio/palette/camera conventions. Settings contain no GPU or simulation state.
-mod gpu;
+pub(super) mod gpu;
 use super::{
     camera,
     frequency::{BANDS, FrequencyData, FrequencySettings},
@@ -77,6 +77,19 @@ impl Kind {
             _ => (label, help),
         }
     }
+    fn quality_options(self) -> &'static [&'static str] {
+        let names = &[
+            "Draft · 640 px",
+            "Balanced · 960 px",
+            "Fine · 1440 px",
+            "Ultra · 2160 px",
+        ];
+        if matches!(self, Self::Tunnel | Self::Hologram) {
+            names
+        } else {
+            &names[..3]
+        }
+    }
     fn forms(self) -> &'static [&'static str] {
         match self {
             Self::Cathedral => &["Resonant nave", "Rose choir", "Crystal basilica"],
@@ -93,14 +106,38 @@ impl Kind {
                 "Crystal lattice",
                 "Twin helices",
                 "Quasicrystal",
+                "Nautilus",
+                "Binary star",
             ],
         }
     }
 }
-#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub(crate) struct Sections {
     pub view: usize,
     pub slice: f32,
+    pub echo: f32,
+    pub relief: f32,
+    pub travel_seconds: f32,
+}
+impl Default for Sections {
+    fn default() -> Self {
+        Self {
+            view: 0,
+            slice: 0.,
+            echo: 0.,
+            relief: 0.,
+            travel_seconds: 1.6,
+        }
+    }
+}
+fn unit(value: f32) -> f32 {
+    if value.is_finite() {
+        value.clamp(0., 1.)
+    } else {
+        0.
+    }
 }
 impl Sections {
     fn hidden(&self) -> bool {
@@ -113,6 +150,8 @@ pub(crate) struct TunnelMotion {
     pub axial: bool,
     pub travel_seconds: f32,
     pub band_detail: f32,
+    pub silk: f32,
+    pub fluting: f32,
 }
 impl Default for TunnelMotion {
     fn default() -> Self {
@@ -120,6 +159,8 @@ impl Default for TunnelMotion {
             axial: false,
             travel_seconds: 1.6,
             band_detail: 0.3,
+            silk: 0.,
+            fluting: 0.,
         }
     }
 }
@@ -136,6 +177,8 @@ impl TunnelMotion {
         }
         self.travel_seconds = self.travel_seconds.clamp(0.4, 4.);
         self.band_detail = self.band_detail.clamp(0., 1.);
+        self.silk = unit(self.silk);
+        self.fluting = unit(self.fluting);
     }
 
     fn controls(&mut self, ui: &mut egui::Ui) {
@@ -147,6 +190,20 @@ impl TunnelMotion {
                     ui.selectable_value(&mut self.axial, true, "Axial ripples");
                 }).response.help_text("Wrapped spectrum updates every gate with live audio. Axial ripples send each sound from the far end toward you.");
         });
+        ui.add(
+            Parameter::new(&mut self.silk, 0.0..=1., 0.)
+                .key("tunnel_motion.silk")
+                .text("Silk gates"),
+        )
+        .help_text(
+            "Blend individual bars into continuous sheets that ripple along their leading edges.",
+        );
+        ui.add(
+            Parameter::new(&mut self.fluting, 0.0..=1., 0.)
+                .key("tunnel_motion.fluting")
+                .text("Fluting"),
+        )
+        .help_text("Carve twisting ribs into the tunnel. Mids bend the folds as they pass.");
         if self.axial {
             ui.small("Live spectrum at the far end. Waves travel toward you.");
             let defaults = Self::default();
@@ -178,7 +235,9 @@ macro_rules! parameters {
     tunnel_motion:TunnelMotion::default(),yaw:0.42,elevation:0.18,roll:0.,zoom:1.,pan_x:0.,pan_y:0.,orthographic:false,auto_orbit:true,orbit_speed:3.,camera_motion:super::camera_motion::Settings::y_up_default(),show_gizmo:false,
  }}}
  impl Settings {
-    fn sanitize(&mut self, kind:Kind) {self.tunnel_motion.sanitize();let d=Self::default();$(self.$field=if self.$field.is_finite(){self.$field.clamp($min,$max)}else{d.$field};)*self.form=self.form.min(kind.forms().len()-1); self.sections.view=self.sections.view.min(3);self.sections.slice=self.sections.slice.clamp(-0.95,0.95);self.quality=self.quality.min(2);
+    fn sanitize(&mut self, kind:Kind) {self.tunnel_motion.sanitize();let d=Self::default();$(self.$field=if self.$field.is_finite(){self.$field.clamp($min,$max)}else{d.$field};)*self.form=self.form.min(kind.forms().len()-1); self.sections.view=self.sections.view.min(3);self.sections.slice=if self.sections.slice.is_finite(){self.sections.slice.clamp(-0.95,0.95)}else{0.};
+      self.sections.travel_seconds=if self.sections.travel_seconds.is_finite(){self.sections.travel_seconds.clamp(0.4,4.)}else{1.6};self.sections.echo=unit(self.sections.echo);self.sections.relief=unit(self.sections.relief);
+      self.quality=self.quality.min(kind.quality_options().len()-1);
       for (v,default,limit) in [(&mut self.yaw,d.yaw,100.),(&mut self.elevation,d.elevation,100.),(&mut self.roll,d.roll,100.),(&mut self.pan_x,0.,3.),(&mut self.pan_y,0.,3.),(&mut self.orbit_speed,3.,90.)] {*v=if v.is_finite(){v.clamp(-limit,limit)}else{default};}
       self.zoom=if self.zoom.is_finite(){self.zoom.clamp(0.25,3.)}else{1.};
     }
@@ -365,15 +424,94 @@ impl super::registered::Instance for RegisteredDream {
     }
 }
 
+/// Shared envelope and spectral clock for the swimming bells and flowers.
+/// The clock advances in silence so old sounds can travel off the surface.
+pub(super) struct SpectralFlow {
+    last: Option<Instant>,
+    epoch: Option<u64>,
+    data: FrequencyData,
+    levels: [f32; BANDS],
+    pub(super) history: RippleHistory,
+}
+impl Default for SpectralFlow {
+    fn default() -> Self {
+        Self {
+            last: None,
+            epoch: None,
+            data: FrequencyData::default(),
+            levels: [0.; BANDS],
+            history: RippleHistory::default(),
+        }
+    }
+}
+impl SpectralFlow {
+    pub(super) fn clear(&mut self) {
+        self.data.clear();
+        self.history = RippleHistory::default();
+        self.levels.fill(0.);
+    }
+    pub(super) fn advance(
+        &mut self,
+        frame: &AnalysisFrame,
+        live: bool,
+        now: Instant,
+        frozen: bool,
+        frequency: &FrequencySettings,
+        memory: f32,
+    ) -> f32 {
+        let dt = self.last.replace(now).map_or(1. / 60., |last| {
+            now.saturating_duration_since(last).as_secs_f32().min(0.1)
+        });
+        if frozen {
+            return 0.;
+        }
+        if self.epoch != Some(frame.capture_epoch) {
+            self.clear();
+            self.epoch = Some(frame.capture_epoch);
+        }
+        self.data.settings.clone_from(frequency);
+        if live && self.data.update(frame, now).1 {
+            self.history = RippleHistory::default();
+            self.levels.fill(0.);
+        }
+        for (v, db) in self.levels.iter_mut().zip(self.data.levels) {
+            let target = if live && db.is_finite() {
+                frequency.intensity(db).powi(2)
+            } else {
+                0.
+            };
+            let tau = if target > *v { 0.026 } else { 0.14 };
+            *v += (target - *v) * (-(-dt / tau).exp_m1());
+        }
+        self.history.advance(&self.levels, dt, memory);
+
+        dt
+    }
+    pub(super) fn octaves(&self) -> [f32; 8] {
+        std::array::from_fn(|i| {
+            self.levels[i * 12..i * 12 + 12]
+                .iter()
+                .copied()
+                .fold(0., f32::max)
+        })
+    }
+    pub(super) fn energies(&self, drive: f32) -> [f32; 3] {
+        [0, 32, 64].map(|start| {
+            let slice = &self.levels[start..start + 32];
+            let peak = slice.iter().copied().fold(0.0_f32, f32::max);
+            ((slice.iter().sum::<f32>() / 32.).sqrt() * 1.05 + peak * 0.5).min(1.) * drive
+        })
+    }
+}
 const GATES: usize = 24;
 type PackedSpectrum = [[u32; 4]; BANDS / 16];
 // Row zero is always live. Peak-hold the interval between launches so a
 // transient shorter than the gate spacing cannot disappear between frames.
-struct RippleHistory {
-    rows: [PackedSpectrum; GATES],
+pub(super) struct RippleHistory {
+    pub(super) rows: [PackedSpectrum; GATES],
     features: [[f32; 4]; GATES],
     peak: [f32; BANDS],
-    phase: f64,
+    pub(super) phase: f64,
 }
 impl Default for RippleHistory {
     fn default() -> Self {
@@ -386,7 +524,7 @@ impl Default for RippleHistory {
     }
 }
 impl RippleHistory {
-    fn advance(&mut self, levels: &[f32; BANDS], dt: f32, seconds: f32) {
+    pub(super) fn advance(&mut self, levels: &[f32; BANDS], dt: f32, seconds: f32) {
         self.phase += f64::from(dt) * (GATES - 1) as f64 / f64::from(seconds);
         let steps = (self.phase as usize).min(GATES);
         self.phase = self.phase.fract();
@@ -497,22 +635,31 @@ impl Dream {
                 s.specular = 1.1;
             }
             Kind::Tunnel => {
-                s.twist = 0.66;
+                s.twist = 0.86;
+                s.tunnel_motion.silk = 0.88;
+                s.tunnel_motion.fluting = 0.58;
+                s.flow = 0.73;
                 s.palette = Palette::BlackLight;
                 s.roughness = 0.25;
                 s.rim = 0.55;
                 s.reactivity = 1.55;
             }
             Kind::Hologram => {
-                s.complexity = 5.4;
+                s.sections.echo = 0.66;
+                s.sections.relief = 0.68;
+                s.form = 9;
+                s.quality = 2;
+                s.complexity = 3.65;
+                s.yaw = 0.14;
+                s.elevation = 0.2;
                 s.reactivity = 1.65;
-                s.thickness = 0.075;
-                s.glow = 0.65;
+                s.thickness = 0.055;
+                s.glow = 0.35;
                 s.rim = 0.25;
-                s.roughness = 0.21;
+                s.roughness = 0.16;
                 s.zoom = 1.02;
-                s.brightness = 2.1;
-                s.specular = 1.15;
+                s.brightness = 1.14;
+                s.specular = 0.25;
             }
         }
     }
@@ -521,7 +668,7 @@ impl Dream {
         Self {
             kind,
             settings: Settings::for_kind(kind),
-            gpu: Default::default(),
+            gpu: gpu::View::dream(kind),
             data: Default::default(),
             bands: [0.; BANDS],
             time: 0.,
@@ -558,7 +705,7 @@ impl Dream {
     pub fn clear(&mut self) {
         self.clear_input_history();
         self.time = 0.;
-        self.gpu = Default::default();
+        self.gpu = gpu::View::dream(self.kind);
     }
     pub fn clear_input_history(&mut self) {
         self.data.clear();
@@ -630,6 +777,21 @@ impl Dream {
                         }
                     }
                     if kind == Kind::Hologram {
+                        ui.add(Parameter::new(&mut s.sections.echo,0.0..=1.,0.).key("sections.echo").text("Spectral echoes"))
+                            .help_text("Let sounds travel from the center to the outer shell over time. Zero uses only live audio.");
+                        if s.sections.echo > 0. {
+                            ui.add(
+                                Parameter::new(&mut s.sections.travel_seconds, 0.4..=4., 1.6)
+                                    .key("sections.travel_seconds")
+                                    .text("Travel time (s)"),
+                            );
+                        }
+                        ui.add(
+                            Parameter::new(&mut s.sections.relief, 0.0..=1., 0.)
+                                .key("sections.relief")
+                                .text("Glass ridges"),
+                        )
+                        .help_text("Trace fine ridges where vibrating regions meet.");
                         let views = ["3D field", "Equator", "Meridian", "Field + sections"];
                         super::property_row(ui, "View", |ui| {
                             super::properties_combo("knot-view", ui.available_width(), views.len())
@@ -718,7 +880,18 @@ impl Dream {
                 s.controls(ui, "Appearance", kind)
             });
             super::property_row(ui, "Render quality", |ui| {
-                super::properties_combo("dream-quality",ui.available_width(),3).selected_text(["Draft · 640 px","Balanced · 960 px","Fine · 1440 px"][s.quality]).show_ui(ui,|ui| {for (i,name) in ["Draft · 640 px","Balanced · 960 px","Fine · 1440 px"].iter().enumerate(){ui.selectable_value(&mut s.quality,i,*name);}}).response.help_text("Internal long-edge render budget. Audience/output canvas keeps its chosen dimensions; the sculpture is upscaled. Fine costs more GPU time.");
+                let choices = kind.quality_options();
+                super::properties_combo("dream-quality", ui.available_width(), choices.len())
+                    .selected_text(choices[s.quality])
+                    .show_ui(ui, |ui| {
+                        for (i, name) in choices.iter().enumerate() {
+                            ui.selectable_value(&mut s.quality, i, *name);
+                        }
+                    })
+                    .response
+                    .help_text(
+                        "Internal long-edge render budget. Higher quality uses more GPU time.",
+                    );
             });
         });
         settings_panel(ui, "Camera", |ui| {
@@ -783,8 +956,10 @@ impl Dream {
         };
         self.time += f64::from(dt) * f64::from(speed);
         self.data.settings = self.settings.frequency.clone();
-        if live {
-            self.data.update(audio, now);
+        if live && self.data.update(audio, now).1 {
+            self.gates = None;
+            self.ripples = None;
+            self.bands.fill(0.);
         }
         for (v, db) in self.bands.iter_mut().zip(self.data.levels) {
             let target = if live && db.is_finite() {
@@ -799,13 +974,20 @@ impl Dream {
             };
             *v += (target - *v) * (-(-dt * 1000. / ms).exp_m1());
         }
-        if self.kind == Kind::Tunnel && self.settings.tunnel_motion.axial {
+        let travel = match self.kind {
+            Kind::Tunnel if self.settings.tunnel_motion.axial => {
+                Some(self.settings.tunnel_motion.travel_seconds)
+            }
+            Kind::Hologram if self.settings.sections.echo > 0. => {
+                Some(self.settings.sections.travel_seconds)
+            }
+            _ => None,
+        };
+        if let Some(seconds) = travel {
             self.gates = None;
-            self.ripples.get_or_insert_with(Default::default).advance(
-                &self.bands,
-                dt,
-                self.settings.tunnel_motion.travel_seconds,
-            );
+            self.ripples
+                .get_or_insert_with(Default::default)
+                .advance(&self.bands, dt, seconds);
         } else {
             self.ripples = None;
         }
@@ -855,8 +1037,21 @@ impl Dream {
             s.camera_motion.wobble = false;
             s.camera_motion.pan = false;
         }
-        let axes = trackball::orientation_axes(s.yaw, s.elevation, s.roll)
+        let mut axes = trackball::orientation_axes(s.yaw, s.elevation, s.roll)
             .map(|v| [v[0] as f32, v[1] as f32, v[2] as f32, 0.]);
+        // Studio shaders use xyz for orientation and the spare components
+        // for material controls. Keep the packaged Season layout unchanged.
+        match self.kind {
+            Kind::Hologram => {
+                axes[0][3] = s.sections.echo;
+                axes[1][3] = s.sections.relief;
+            }
+            Kind::Tunnel => {
+                axes[0][3] = s.tunnel_motion.silk;
+                axes[1][3] = s.tunnel_motion.fluting;
+            }
+            _ => {}
+        }
         let energy = |range: std::ops::Range<usize>| {
             ((self.bands[range].iter().sum::<f32>() / 32.).sqrt() * 2.0).clamp(0.0, 1.0)
         };
@@ -879,7 +1074,9 @@ impl Dream {
         let mut travel = 0.;
         if let Some(ripples) = &self.ripples {
             history = ripples.rows;
-            bands = ripples.features;
+            if self.kind == Kind::Tunnel {
+                bands = ripples.features;
+            }
             travel = ripples.phase as f32;
         } else if self.kind == Kind::Tunnel {
             // Integrate speed, then split position into gate index and fraction.
@@ -903,7 +1100,7 @@ impl Dream {
                     self.time as f32,
                     self.kind as u32 as f32,
                     s.form as f32,
-                    [48., 76., 112.][s.quality],
+                    [48., 76., 112., 152.][s.quality],
                 ],
                 shape: [s.complexity, s.scale, s.thickness, s.twist],
                 motion: [
@@ -976,6 +1173,74 @@ impl camera::Controlled for Dream {
 mod tests {
     use super::*;
     use crate::modules::{ModuleKind, ModulePane, PaneState};
+    #[test]
+    fn studio_materials_are_opt_in_for_legacy_projects_and_survive_mapping() {
+        let old: Sections = serde_json::from_str(r#"{"view":2,"slice":0.2}"#).unwrap();
+        assert_eq!(old.echo, 0.);
+        assert_eq!(old.view, 2);
+        let old: TunnelMotion =
+            serde_json::from_str(r#"{"axial":true,"travel_seconds":0.8,"band_detail":0.6}"#)
+                .unwrap();
+        assert_eq!(old.silk, 0.);
+        assert!(old.axial);
+        for (kind, key) in [
+            (ModuleKind::Hologram, "sections.echo"),
+            (ModuleKind::Tunnel, "tunnel_motion.silk"),
+            (ModuleKind::Rings2, "band_focus"),
+        ] {
+            let mut pane = ModulePane::new_with_palette(kind, Palette::Theme);
+            let mut settings = pane.copy_settings();
+            match &mut settings {
+                crate::modules::ModuleSettings::Tunnel(s) => s.tunnel_motion = Default::default(),
+                crate::modules::ModuleSettings::Hologram(s) => s.sections = Default::default(),
+                _ => {}
+            }
+            assert!(crate::macros::set(&mut settings, key, 0.42));
+            pane.apply_macro_settings(&settings);
+            let saved = serde_json::to_vec(&pane.snapshot()).unwrap();
+            let mut restored = ModulePane::new(kind);
+            restored.restore(&serde_json::from_slice(&saved).unwrap());
+            assert!(
+                (crate::macros::get(&restored.copy_settings(), key).unwrap() - 0.42).abs() < 1e-5
+            );
+        }
+    }
+    #[test]
+    fn hologram_keeps_live_and_delayed_bands_and_resets_on_reroute() {
+        let mut m = Dream::new(Kind::Hologram);
+        m.studio_look();
+        let mut audio = crate::analysis::test_audio_frame(&[(440., 0.25)]);
+        let start = Instant::now();
+        for tick in 0..30 {
+            audio.sequence = tick + 1;
+            m.update(
+                &audio,
+                start + std::time::Duration::from_millis(20 * tick),
+                true,
+            );
+        }
+        let history = m.ripples.as_ref().unwrap();
+        assert!(history.features[4][0] > 0.);
+        assert_eq!(history.rows[0], pack_spectrum(&m.bands));
+        let rows = history.rows;
+        m.update(&audio, m.last.unwrap(), true);
+        assert_eq!(rows, m.ripples.as_ref().unwrap().rows);
+        audio.capture_epoch += 1;
+        m.update(&audio, m.last.unwrap(), false);
+        assert!(
+            m.ripples
+                .as_ref()
+                .unwrap()
+                .rows
+                .iter()
+                .flatten()
+                .flatten()
+                .all(|v| *v == 0)
+        );
+        m.settings.sections.echo = 0.;
+        m.update(&audio, m.last.unwrap(), false);
+        assert!(m.ripples.is_none());
+    }
     #[test]
     fn axial_waves_carry_transients_from_live_source_to_camera() {
         let mut ripples = RippleHistory::default();
@@ -1125,6 +1390,13 @@ mod tests {
                 "Hologram",
                 "Image",
                 "Video",
+                "Magno2",
+                "Aurelia",
+                "Floraison",
+                "Plume",
+                "Caldera",
+                "Cymatics2",
+                "Rings2",
             ]
             .iter()
             .all(|k| v.get(*k).is_none())

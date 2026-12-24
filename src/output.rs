@@ -414,10 +414,11 @@ impl Window {
         rect: Rect,
         target: &str,
         interactive: bool,
+        fill: bool,
     ) -> bool {
         self.render
             .as_mut()
-            .is_some_and(|renderer| renderer.preview_pane(ui, rect, target, interactive))
+            .is_some_and(|renderer| renderer.preview_pane(ui, rect, target, interactive, fill))
     }
     pub fn thumbnail(&self, target: &str) -> Option<egui::TextureId> {
         self.render.as_ref()?.thumbnail(target)
@@ -624,6 +625,11 @@ pub fn fit(rect: Rect, size: [u32; 2]) -> Rect {
         Vec2::new(size[0] as f32 * scale, size[1] as f32 * scale),
     )
 }
+pub(crate) fn fill(rect: Rect, size: [u32; 2]) -> Rect {
+    let size = Vec2::new(size[0].max(1) as f32, size[1].max(1) as f32);
+    let scale = (rect.width() / size.x).max(rect.height() / size.y);
+    Rect::from_center_size(rect.center(), size * scale)
+}
 pub fn paint(ui: &egui::Ui, id: egui::TextureId, dest: Rect) {
     ui.painter().image(
         id,
@@ -635,6 +641,18 @@ pub fn paint(ui: &egui::Ui, id: egui::TextureId, dest: Rect) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn fill_preview_covers_panes_without_stretching() {
+        for size in [[1920, 1080], [1080, 1920]] {
+            let pane = Rect::from_min_size(Pos2::new(20., 40.), Vec2::new(600., 400.));
+            let filled = fill(pane, size);
+            assert!(filled.expand(0.001).contains_rect(pane));
+            assert_eq!(filled.center(), pane.center());
+            assert!(
+                (filled.width() / filled.height() - size[0] as f32 / size[1] as f32).abs() < 0.001
+            );
+        }
+    }
     #[test]
     fn preview_resolution_uses_largest_retina_monitor_and_preserves_aspect() {
         let mut output = Window::new(None);

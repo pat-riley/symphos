@@ -36,7 +36,7 @@ upload feature.
 Allow Symphos when macOS requests system audio recording. The permission is
 managed in **System Settings → Privacy & Security → Screen & System Audio
 Recording**; exact wording varies by OS version. If needed, enable Symphos there
-and choose **Settings → Retry audio capture** inside the app, or quit and reopen
+and choose **Settings → Audio → Retry capture** inside the app, or quit and reopen
 it. Rebuilding an ad-hoc signed app may require granting access again. This occurred
 during local validation: macOS logged a code-requirement mismatch, requested
 audio permission again, and capture resumed after that permission flow completed.

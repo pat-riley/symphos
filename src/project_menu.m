@@ -111,6 +111,13 @@ void symphos_menu_state(int code, bool enabled, bool checked) {
         if (item.state != state) item.state = state;
     }
 }
+void symphos_menu_recent_item(int code, const char *title, bool visible) {
+    NSString *name = [NSString stringWithUTF8String:title];
+    for (NSMenuItem *item in commands[@(code)]) {
+        item.title = name ?: @"";
+        item.hidden = !visible;
+    }
+}
 int symphos_file_menu_take(void) {
     NSNumber *first = requestedActions.firstObject;
     if (!first) return 0;

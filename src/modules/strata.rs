@@ -75,6 +75,13 @@ pub(crate) struct StrataSettings {
     shimmer_amount: f32,
     layers: u32,
     resolution: u32,
+    pub(crate) form: usize,
+    petals: u32,
+    relief: f32,
+    resonance: f32,
+    weave: f32,
+    hue_depth: f32,
+    rim: f32,
     width: f32,
     depth: f32,
     height: f32,
@@ -129,6 +136,13 @@ impl Default for StrataSettings {
             shimmer_amount: 0.25,
             layers: 7,
             resolution: 24,
+            form: 0,
+            petals: 6,
+            relief: 1.24,
+            resonance: 0.9,
+            weave: 0.82,
+            hue_depth: 0.64,
+            rim: 0.85,
             width: 1.8,
             depth: 1.4,
             height: 2.2,
@@ -172,6 +186,8 @@ impl Default for StrataSettings {
 impl StrataSettings {
     fn sanitize(&mut self) {
         self.layers = self.layers.clamp(2, 12);
+        self.form = self.form.min(3);
+        self.petals = self.petals.clamp(2, 14);
         self.resolution = self.resolution.clamp(8, 36);
         self.particles = self.particles.min(900);
         self.grains = self.grains.min(48);
@@ -181,6 +197,7 @@ impl StrataSettings {
             self.$field = if self.$field.is_finite() { self.$field.clamp($lo, $hi) } else { defaults.$field };
         )*}; }
         bound! {
+            relief:0.,3.; resonance:0.,2.; weave:0.,1.; hue_depth:0.,1.; rim:0.,2.;
             brightness: 0.0, 2.0; ripple_amount: 0.0, 2.0; shimmer_amount: 0.0, 2.0;
             width: 0.5, 3.0; depth: 0.5, 3.0; height: 0.5, 3.5;
             sag: 0.0, 1.0; tension: 0.0, 1.0; speed: 0.0, 2.0;
@@ -226,11 +243,24 @@ pub struct Strata {
     layer_energy: [f32; MAX_LAYERS],
     layer_phase: [f64; MAX_LAYERS],
     mapped_layers: u32,
+    impulses: [[f32; 32]; MAX_LAYERS],
+    history_step: f32,
     render_settings: Option<StrataSettings>,
 }
 impl Strata {
     pub(super) fn studio_look(&mut self) {
-        self.settings.zoom = 1.25;
+        self.settings.zoom = 1.07;
+        self.settings.form = 1;
+        self.settings.depth = 2.35;
+        self.settings.width = 2.35;
+        self.settings.height = 1.95;
+        self.settings.weave = 0.17;
+        self.settings.particles = 105;
+        self.settings.grains = 42;
+        self.settings.speed = 1.16;
+        self.settings.tension = 0.18;
+        self.settings.relief = 1.9;
+        self.settings.mesh_opacity = 0.8;
         self.settings.resolution = 32;
         self.settings.twist = 0.42;
         self.settings.ripple_amount = 1.1;
@@ -403,6 +433,8 @@ impl Strata {
         self.layer_energy = [0.0; MAX_LAYERS];
         self.layer_phase = [0.0; MAX_LAYERS];
         self.mapped_layers = 0;
+        self.impulses = Default::default();
+        self.history_step = 0.;
     }
     pub fn reset_settings(&mut self) {
         self.settings = StrataSettings::default();
@@ -433,6 +465,32 @@ impl Strata {
             };
         }
         settings_panel(ui, "Geometry", |ui| {
+            super::property_row(ui, "Surface", |ui| {
+                let forms = ["Membrane", "Iris", "Atoll", "Folded silk"];
+                super::properties_combo("strata-form", ui.available_width(), forms.len())
+                    .selected_text(forms[s.form])
+                    .show_ui(ui, |ui| {
+                        for (index, name) in forms.iter().enumerate() {
+                            ui.selectable_value(&mut s.form, index, *name);
+                        }
+                    });
+            });
+            if s.form != 0 {
+                p!(
+                    ui,
+                    petals,
+                    2..=14,
+                    "Lobes",
+                    "Number of lobes in the rim or folds across the cloth."
+                );
+            }
+            p!(
+                ui,
+                relief,
+                0.0..=3.0,
+                "Relief",
+                "Depth of surface motion within the space between adjacent layers."
+            );
             p!(
                 ui,
                 layers,
@@ -486,6 +544,13 @@ impl Strata {
         settings_panel(ui, "Flow & Motion", |ui| {
             p!(
                 ui,
+                resonance,
+                0.0..=2.0,
+                "Echo wave",
+                "Carry attacks outward through each membrane over one second."
+            );
+            p!(
+                ui,
                 speed,
                 0.0..=2.0,
                 "Motion speed",
@@ -534,8 +599,8 @@ impl Strata {
                 ui,
                 grains,
                 0..=48,
-                "Wire grains",
-                "Slowly tumbling faceted wire spheres. Zero hides them."
+                "Surface sparks",
+                "Points of light that follow each membrane and brighten as its band plays."
             );
             p!(
                 ui,
@@ -562,8 +627,8 @@ impl Strata {
                 ui,
                 grain_size,
                 0.025..=0.18,
-                "Grain radius",
-                "Wire-sphere size relative to the sculpture."
+                "Spark radius",
+                "Size of the highlights traveling across each layer."
             );
             p!(
                 ui,
@@ -581,6 +646,27 @@ impl Strata {
             );
         });
         settings_panel(ui, "Appearance", |ui| {
+            p!(
+                ui,
+                weave,
+                0.0..=1.0,
+                "Cross threads",
+                "Fade from parallel filaments to a woven grid."
+            );
+            p!(
+                ui,
+                hue_depth,
+                0.0..=1.0,
+                "Layer color",
+                "Blend the response color with the layer’s position in the gradient."
+            );
+            p!(
+                ui,
+                rim,
+                0.0..=2.0,
+                "Rim light",
+                "Light the membrane edge on notes in its frequency range."
+            );
             s.palette.controls(ui);
             p!(
                 ui,
@@ -601,7 +687,7 @@ impl Strata {
                 particle_opacity,
                 0.0..=1.0,
                 "Particle opacity",
-                "Visibility of dust and wire grains."
+                "Visibility of dust and sparks."
             );
             p!(
                 ui,
@@ -678,6 +764,8 @@ impl Strata {
             self.layer_energy = [0.0; MAX_LAYERS];
             self.layer_phase = [self.phase; MAX_LAYERS];
             self.mapped_layers = self.settings.layers;
+            self.impulses = Default::default();
+            self.history_step = 0.;
         }
         let dt = self.last_time.map_or(0.0, |last| {
             now.saturating_duration_since(last).as_secs_f32().min(0.05)
@@ -697,12 +785,22 @@ impl Strata {
         let brightness = self.modulator.value(Target::Brightness);
         self.energy = [brightness; 4];
         let ambient = self.settings.modulation.as_ref().unwrap().ambient;
+        self.history_step += dt * 30.;
+        let steps = self.history_step as usize;
+        self.history_step = self.history_step.fract();
+        let speed = self.macro_effective()[1];
         for layer in 0..self.settings.layers as usize {
             let response = self.layer_response(layer as u32);
             self.layer_energy[layer] = response.into_iter().fold(0.0_f32, f32::max);
+            let history = &mut self.impulses[layer];
+            if steps > 0 {
+                let last = history[0];
+                history.rotate_right(steps);
+                history[..steps].fill(last);
+            }
+            history[0] = self.layer_energy[layer];
             self.layer_phase[layer] += f64::from(
-                dt * self.macro_effective()[1]
-                    * (ambient * 0.65 + self.layer_energy[layer] * 0.4).clamp(0.0, 3.0),
+                dt * speed * (ambient * 1.2 + self.layer_energy[layer] * 1.38).clamp(0.0, 3.0),
             );
         }
         self.phase += f64::from(dt * self.macro_effective()[1] * (ambient * 0.65).clamp(0.0, 3.0));
@@ -737,34 +835,71 @@ impl Strata {
         let t = self.layer_phase[layer as usize];
         let l = layer as f32 / (s.layers - 1) as f32;
         let spacing = s.height / (s.layers - 1) as f32;
-        let envelope = ((1.0 - u * u) * (1.0 - v * v))
-            .max(0.0)
-            .powf(0.6 + s.tension * 1.6);
+        let polar = matches!(s.form, 1 | 2);
+        let r = (v + 1.) * 0.5;
+        let theta = u * std::f32::consts::PI;
+        let (sn, cs) = theta.sin_cos();
+        let lobes = s.petals as f32;
+        let angle_time = (t * 0.61) as f32 + l * 3.7;
+        let fluted = if polar {
+            (theta * lobes + angle_time + 2. * r).sin()
+        } else {
+            (u * lobes * 1.7 + v * 2. + angle_time).sin()
+        };
+        let distance = if polar { r } else { u.hypot(v).min(1.) };
+        let age = (distance * 29. + 1. - self.history_step).max(0.);
+        let i = age as usize;
+        let echoes = &self.impulses[layer as usize];
+        let delayed = echoes[i] + (echoes[i + 1] - echoes[i]) * age.fract();
+        let echo = (delayed - echoes[i.saturating_sub(3)]) * s.resonance;
+        let (u, v, mask) = if polar {
+            let radius = if s.form == 2 {
+                0.41 + 0.59 * r
+            } else {
+                0.025 + 0.975 * r
+            };
+            let lip = radius * (0.91 + 0.085 * fluted * (0.23 + 0.77 * r));
+            (lip * cs, lip * sn, (1. - v * v).max(0.))
+        } else {
+            (u, v, (1.0 - u * u) * (1.0 - v * v))
+        };
+        let envelope = mask.max(0.0).powf(0.6 + s.tension * 1.6);
         let wave = (f64::from(u * s.ripple_scale + v * 1.8 + l * 2.4) - t * 1.7).sin() as f32;
         let cross =
             (f64::from(v * s.ripple_scale * 1.4 - u * 2.7 + l * 3.5) + t * 1.2).sin() as f32;
         let shimmer = (f64::from((u + v) * s.ripple_scale * 2.5) - t * 3.1).sin() as f32;
-        let bend = (s.sag + bass).clamp(0.0, 1.0) * 0.3;
-        let ripple = wave * (s.ripple_amount + mid * 2.0).clamp(0.0, 2.0) * 0.1
-            + cross * s.turbulence * 0.13
-            + shimmer * (s.shimmer_amount + high * 2.0).clamp(0.0, 2.0) * 0.08;
-        // A strict fraction of layer spacing bounds motion even at maximum gain.
-        let displacement = (ripple - bend).tanh() * envelope * spacing * 0.44;
+        let bend = s.sag * 0.38 + bass * 0.66;
+        let ridge = if s.form == 0 {
+            0.
+        } else {
+            fluted * (0.11 + 0.31 * mid)
+        };
+        let ripple = wave * (s.ripple_amount + mid * 2.) * 0.23
+            + cross * s.turbulence * 0.25
+            + shimmer * (s.shimmer_amount + high * 2.) * 0.115
+            + ridge
+            + echo * 1.42;
+        let displacement = ((ripple - bend) * s.relief).tanh() * envelope * spacing * 0.44;
         let angle = s.twist * 0.35 * (t * 0.3 + f64::from(l * 3.0)).sin() as f32;
         // Twist an inscribed rectangle, so no layer escapes the volume frame.
-        let fit = 1.0
-            / (angle.cos().abs() + angle.sin().abs() * (s.width / s.depth).max(s.depth / s.width));
-        let x = u * s.width * 0.5 * fit;
-        let z = v * s.depth * 0.5 * fit;
+        let fit = if polar {
+            1.0
+        } else {
+            1.0 / (angle.cos().abs()
+                + angle.sin().abs() * (s.width / s.depth).max(s.depth / s.width))
+        };
+        let x = u * 0.5 * fit;
+        let z = v * 0.5 * fit;
         (
             [
-                x * angle.cos() - z * angle.sin(),
+                (x * angle.cos() - z * angle.sin()) * s.width,
                 (l - 0.5) * s.height + displacement,
-                x * angle.sin() + z * angle.cos(),
+                (x * angle.sin() + z * angle.cos()) * s.depth,
             ],
             (envelope
                 * (0.25
-                    + displacement.abs() / spacing * 1.7
+                    + displacement.abs() / spacing * 0.95
+                    + echo.abs() * 0.7
                     + (bass + mid + high) * 0.4
                     + (mid * wave.abs() + high * shimmer.abs()) * 0.2))
                 .clamp(0.0, 1.0),
@@ -881,8 +1016,12 @@ impl Strata {
         let s = self.render_settings();
         let cool = s.palette.strata(0.0, theme);
         let n = s.resolution as usize;
+        let polar = matches!(s.form, 1 | 2);
+        let segments = if polar { n * 3 } else { n * 2 };
         let mut items = Vec::with_capacity(
-            s.layers as usize * n * (n + 1) * 2 + s.particles as usize * 2 + s.grains as usize * 30,
+            s.layers as usize * (segments + n) * (n + 1)
+                + s.particles as usize * 2
+                + s.grains as usize,
         );
         let add_line = |items: &mut Vec<DrawItem>, a, b, color, width, glow| {
             let (a, da) = camera.project(a);
@@ -895,11 +1034,7 @@ impl Strata {
             });
         };
         if s.show_frame {
-            let corners = corners(
-                s.width * 0.51,
-                s.height * 0.5 + s.grain_size,
-                s.depth * 0.51,
-            );
+            let corners = corners(s.width * 0.51, s.height * 0.5, s.depth * 0.51);
             for i in 0..8 {
                 for bit in [1, 2, 4] {
                     let j = i ^ bit;
@@ -920,40 +1055,58 @@ impl Strata {
             for layer in 0..s.layers {
                 // Per-layer modulation is constant across this entire membrane.
                 let response = self.layer_response(layer);
+
                 let points: Vec<_> = (0..=n)
-                    .flat_map(|z| (0..=n).map(move |x| (x, z)))
+                    .flat_map(|z| (0..=segments).map(move |x| (x, z)))
                     .map(|(x, z)| {
                         self.surface_with_response(
                             layer,
-                            x as f32 / n as f32 * 2.0 - 1.0,
+                            x as f32 / segments as f32 * 2.0 - 1.0,
                             z as f32 / n as f32 * 2.0 - 1.0,
                             response,
                         )
                     })
                     .collect();
                 for z in 0..=n {
-                    for x in 0..=n {
-                        let index = z * (n + 1) + x;
-                        for next in [
-                            if x < n { Some(index + 1) } else { None },
-                            if z < n { Some(index + n + 1) } else { None },
-                        ]
-                        .into_iter()
-                        .flatten()
-                        {
+                    for x in 0..=segments {
+                        let index = z * (segments + 1) + x;
+                        for (along, next) in [(true, index + 1), (false, index + segments + 1)] {
+                            if (along && x == segments)
+                                || (!along
+                                    && (s.weave < 0.01
+                                        || z == n
+                                        || (polar && x == segments)
+                                        || x % (segments / n) != 0))
+                            {
+                                continue;
+                            }
                             let (a, wa) = points[index];
                             let (b, wb) = points[next];
                             let heat = (wa + wb) * 0.5;
-                            let color = s.palette.strata(heat, theme).gamma_multiply(
-                                s.mesh_opacity * (0.40 + heat * 0.60) * s.brightness,
-                            );
+                            let level = layer as f32 / (s.layers - 1) as f32;
+                            let band = self.layer_energy[layer as usize].clamp(0., 1.);
+                            let rim = if along && (z == n || z == 0) {
+                                s.rim * (0.45 + band)
+                            } else {
+                                0.
+                            };
+                            let tone = level * 0.72 + 0.15 * heat + 0.13 * band;
+                            let color = s
+                                .palette
+                                .strata(heat + (tone - heat) * s.hue_depth, theme)
+                                .gamma_multiply(
+                                    s.mesh_opacity
+                                        * (0.32 + 0.48 * heat + rim + 0.25 * band)
+                                        * s.brightness
+                                        * if along { 1. } else { s.weave },
+                                );
                             add_line(
                                 &mut items,
                                 a,
                                 b,
                                 color,
-                                s.line_width,
-                                if heat > 0.5 { s.glow } else { 0.0 },
+                                s.line_width * (0.72 + 0.4 * heat + rim),
+                                s.glow * (heat + rim).min(1.),
                             );
                         }
                     }
@@ -985,31 +1138,28 @@ impl Strata {
                 }
             }
         }
-        let (vertices, edges) = icosahedron();
-        for i in 0..s.grains {
-            let (center, fade) = self.particle(i + 1009, 0.0);
-            let radius = s.grain_size
-                * (0.65 + random(i, 15) * 0.5)
-                * (1.0 + self.modulator.value(Target::Size) * 0.3).max(0.05);
-            let angle = (self.phase * 0.4 + f64::from(random(i, 16) * TAU))
-                .rem_euclid(f64::from(TAU)) as f32;
-            let transformed: Vec<_> = vertices
-                .iter()
-                .map(|p| {
-                    let x = p[0] * angle.cos() - p[2] * angle.sin();
-                    let z = p[0] * angle.sin() + p[2] * angle.cos();
-                    [
-                        center[0] + x * radius,
-                        center[1] + (p[1] * angle.cos() - z * angle.sin()) * radius,
-                        center[2] + (p[1] * angle.sin() + z * angle.cos()) * radius,
-                    ]
-                })
-                .collect();
-            let color = theme
-                .foreground
-                .gamma_multiply(s.particle_opacity * fade * (0.24 * s.brightness).clamp(0.0, 0.75));
-            for &(a, b) in &edges {
-                add_line(&mut items, transformed[a], transformed[b], color, 0.55, 0.0);
+        if s.show_layers {
+            for i in 0..s.grains {
+                let layer = i % s.layers;
+                let t = self.layer_phase[layer as usize] as f32;
+                let id = i + s.seed * 79;
+                let phase = random(id, 16) * TAU + t * (0.16 + random(id, 3) * 0.19);
+                let u = if matches!(s.form, 1 | 2) {
+                    (phase / TAU).fract() * 2. - 1.
+                } else {
+                    phase.cos() * 0.94
+                };
+                let v = (phase * 0.64 + random(id, 7) * TAU).sin() * 0.88;
+                let (p, heat) = self.surface_with_response(layer, u, v, self.layer_response(layer));
+                let (screen, depth) = camera.project(p);
+                let color = s.palette.strata((0.49 + 0.46 * heat).min(1.), theme);
+                items.push(DrawItem {
+                    depth: depth + 0.002,
+                    color: mix(color, theme.foreground, 0.32)
+                        .gamma_multiply(s.particle_opacity * s.brightness * (0.5 + heat)),
+                    glow: s.glow,
+                    shape: Primitive::Dot(screen, s.grain_size * (10. + 16. * heat)),
+                });
             }
         }
         // Positive camera depth is nearer; translucent primitives paint back to front.
@@ -1047,9 +1197,9 @@ impl Camera {
         let elevation = settings.elevation.to_radians();
         let mut projected = Rect::NOTHING;
         for corner in corners(
-            settings.width * 0.5 + settings.grain_size,
-            settings.height * 0.5 + settings.grain_size,
-            settings.depth * 0.5 + settings.grain_size,
+            settings.width * 0.5,
+            settings.height * 0.5,
+            settings.depth * 0.5,
         ) {
             projected.extend_with(Pos2::ZERO + project_direction(yaw, elevation, corner).0);
         }
@@ -1087,33 +1237,6 @@ struct DrawItem {
     shape: Primitive,
 }
 
-fn icosahedron() -> (Vec<[f32; 3]>, Vec<(usize, usize)>) {
-    let phi = (1.0 + 5.0_f32.sqrt()) * 0.5;
-    let mut points = Vec::with_capacity(12);
-    for a in [-1.0, 1.0] {
-        for b in [-phi, phi] {
-            points.extend([[0.0, a, b], [a, b, 0.0], [b, 0.0, a]]);
-        }
-    }
-    let mut edges = Vec::with_capacity(30);
-    for i in 0..points.len() {
-        for j in i + 1..points.len() {
-            let distance: f32 = (0..3)
-                .map(|axis| (points[i][axis] - points[j][axis]).powi(2))
-                .sum();
-            if (distance - 4.0).abs() < 0.001 {
-                edges.push((i, j));
-            }
-        }
-    }
-    let length = (1.0 + phi * phi).sqrt();
-    for p in &mut points {
-        for coordinate in p {
-            *coordinate /= length;
-        }
-    }
-    (points, edges)
-}
 fn mesh_line(mesh: &mut egui::Mesh, a: Pos2, b: Pos2, width: f32, color: Color32) {
     let direction = b - a;
     if direction.length_sq() < 0.0001 {
@@ -1427,10 +1550,21 @@ mod tests {
     }
 
     #[test]
+    fn polar_surfaces_close_at_the_seam() {
+        let mut m = Strata::default();
+        for form in [1, 2] {
+            m.settings.form = form;
+            for v in [-1., -0.7, 0., 0.6, 1.] {
+                let (a, _) = m.surface(1, -1., v);
+                let (b, _) = m.surface(1, 1., v);
+                for (a, b) in a.into_iter().zip(b) {
+                    assert!((a - b).abs() < 0.0001);
+                }
+            }
+        }
+    }
+    #[test]
     fn scene_is_depth_sorted_bounded_and_has_valid_mesh_indices() {
-        let (points, edges) = icosahedron();
-        assert_eq!(points.len(), 12);
-        assert_eq!(edges.len(), 30);
         let mut strata = Strata {
             energy: [1.0; 4],
             layer_energy: [1.0; MAX_LAYERS],
@@ -1441,16 +1575,18 @@ mod tests {
         strata.settings.particles = 900;
         strata.settings.grains = 48;
         let theme = AppTheme::default();
-        for (size, yaw, elevation) in [
-            (Vec2::new(1600.0, 900.0), -32.0, 18.0),
-            (Vec2::new(180.0, 300.0), 90.0, 70.0),
-            (Vec2::splat(20.0), -180.0, -70.0),
+        for (form, size, yaw, elevation) in [
+            (0, Vec2::new(1600.0, 900.0), -32.0, 18.0),
+            (1, Vec2::new(960., 960.), 0., 28.),
+            (2, Vec2::new(180.0, 300.0), 90.0, 70.0),
+            (3, Vec2::splat(20.0), -180.0, -70.0),
         ] {
+            strata.settings.form = form;
             strata.settings.yaw = yaw;
             strata.settings.elevation = elevation;
             let camera = Camera::fit(Rect::from_min_size(Pos2::ZERO, size), &strata.settings, 0.0);
             let scene = strata.scene(&camera, &theme);
-            assert!(scene.len() < 36_000);
+            assert!(scene.len() < 68_000);
             assert!(scene.windows(2).all(|pair| pair[0].depth <= pair[1].depth));
             let mut mesh = egui::Mesh::default();
             for item in scene {
@@ -1462,7 +1598,7 @@ mod tests {
             }
             assert!(mesh.is_valid());
             assert!(mesh.vertices.iter().all(|v| v.pos.is_finite()));
-            assert!(mesh.vertices.len() < 300_000);
+            assert!(mesh.vertices.len() < 550_000);
         }
     }
 
