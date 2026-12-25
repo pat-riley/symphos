@@ -932,6 +932,7 @@ impl Manager {
             let response = egui::Modal::new(egui::Id::new("visual-preset-catalog-dialog"))
                 .area(
                     egui::Modal::default_area(egui::Id::new("visual-preset-catalog-dialog"))
+                        .default_height((ctx.content_rect().height() - 48.).clamp(310., 714.))
                         .fade_in(false),
                 )
                 .frame(
@@ -1126,7 +1127,7 @@ fn preset_card(
     selected: bool,
     favorite: bool,
 ) -> egui::Response {
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 110.0), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 104.0), Sense::hover());
     let response = ui.interact(
         rect,
         ui.id().with(("preset-card", &preset.id)),
@@ -1157,7 +1158,7 @@ fn preset_card(
     );
     let preview = Rect::from_min_max(
         rect.min + Vec2::splat(6.0),
-        egui::pos2(rect.right() - 6.0, rect.top() + 64.0),
+        egui::pos2(rect.right() - 6.0, rect.top() + 58.0),
     );
     ui.painter()
         .rect_filled(preview, 2.0, visuals.extreme_bg_color);
