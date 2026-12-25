@@ -104,7 +104,7 @@ fn render_export_editor() {
 fn render_mixer_editor() {
     render_studio("mixer", workspace_ui::BrowserTab::Layers);
     render_studio("colors", workspace_ui::BrowserTab::Colors);
-    render_studio("scenes", workspace_ui::BrowserTab::Scenes);
+    render_studio("scenes", workspace_ui::BrowserTab::Layers);
 }
 
 #[test]
@@ -296,7 +296,19 @@ fn render_studio(name: &str, tab: workspace_ui::BrowserTab) {
     app.output = crate::output::Window::new(Some(state.clone()));
     app.manager.library_open = true;
     app.manager.browser_tab = tab;
-    if name.starts_with("settings-") || matches!(name, "pane-gaps" | "pane-flat") {
+    if name == "scenes" {
+        app.manager.library_open = false;
+        app.scenes = crate::scenes::Book::new(app.capture_scene());
+        app.toggle_scenes();
+        for (i, pack) in crate::scenes::packs::all().iter().take(6).enumerate() {
+            app.scenes
+                .insert(pack.name.into(), pack.state.clone())
+                .unwrap();
+            app.scenes.current_mut().unwrap().preview = crate::scenes::packs::scene_preview(i);
+        }
+        app.scenes.active_scene = 1;
+        app.theme = crate::theme::ThemeChoice::Live.resolve(&app.theme);
+    } else if name.starts_with("settings-") || matches!(name, "pane-gaps" | "pane-flat") {
         app.appearance.theme = crate::theme::ThemeChoice::Live;
         app.theme = app.appearance.theme.resolve(&app.automatic_theme);
         app.manager.library_open = false;
@@ -396,6 +408,12 @@ fn render_studio(name: &str, tab: workspace_ui::BrowserTab) {
         app.apply_pane_content(2, pane_menu::PaneContent::Master);
         // A pinned audience output must still allow a separate live Master view.
         app.output.follow = false;
+    }
+    if name == "scenes" {
+        let look = app.scenes.scenes[3].clone();
+        app.scenes.active_scene = look.id;
+        app.apply_scene(look.state);
+        app.dock_height = 320.;
     }
     let mut frame = crate::analysis::test_audio_frame(&[(60., 0.2), (440., 0.1), (5400., 0.04)]);
     let mut processor = crate::signals::Processor::default();
@@ -963,9 +981,9 @@ fn master_switch_mixer_faders_and_left_tools_work_together() {
     assert!((app.panes[0].layer.unwrap().opacity - 0.5).abs() < 0.02);
     click(&mut app, egui::Id::new("test-colors-tool"));
     assert!(app.manager.browser_tab == workspace_ui::BrowserTab::Colors);
-    click(&mut app, egui::Id::new("test-scenes-tool"));
-    assert!(app.manager.browser_tab == workspace_ui::BrowserTab::Scenes);
-    assert!(app.studio.mixer && app.studio.master_view);
+    click(&mut app, egui::Id::new(("test-dock-toggle", "Scenes")));
+    assert!(app.manager.browser_tab == workspace_ui::BrowserTab::Colors);
+    assert!(app.studio.scenes && !app.studio.mixer && app.studio.master_view);
     let original = app.tiles.clone();
     app.studio.master_pane = Some(Edge::Right);
     app.studio.master_view = false;
@@ -1325,4 +1343,72 @@ fn mixer_track_colors_use_macro_palette_and_survive_reorder_and_save() {
     assert_eq!(app.panes[0].layer.unwrap().color, None);
     app.undo_edit(false);
     assert_eq!(app.panes[0].layer.unwrap().color, Some([255, 148, 166]));
+}
+
+#[test]
+fn instrument_step_is_local_and_scene_grid_recalls_the_whole_performance() {
+    let mut app = app();
+    app.scenes = crate::scenes::Book::new(app.capture_scene());
+    app.scene_library_command(crate::scenes::library::Command::Factory(0));
+    let active = app.scenes.active_scene;
+    let kind = app.panes[0].kind;
+    app.add_component(kind, 0, Edge::Right);
+    app.selected_pane = 0;
+    app.panes[0].rename_channel("Lead");
+    app.panes[0].layer = Some(Layer {
+        opacity: 0.37,
+        ..Default::default()
+    });
+    app.panes[0].audio_input = input_routing::add_route(
+        &mut app.signal_ui.lock().unwrap().bank,
+        "Low end",
+        crate::signals::inserts::Effect::LowPass { hz: 160. },
+    )
+    .unwrap();
+    let ctx = egui::Context::default();
+    let now = Instant::now();
+    let click = |app: &mut SymphosApp, id: egui::Id| {
+        workspace_frame(app, &ctx, now, vec![]);
+        workspace_frame(app, &ctx, now, vec![]);
+        let pos = ctx.data(|d| d.get_temp::<Rect>(id)).unwrap().center();
+        workspace_frame(
+            app,
+            &ctx,
+            now,
+            vec![egui::Event::PointerMoved(pos), button(pos, true)],
+        );
+        workspace_frame(app, &ctx, now, vec![button(pos, false)]);
+    };
+    workspace_frame(&mut app, &ctx, now, vec![]);
+    let before = app.capture_scene();
+    assert!(app.scene_macros.slots[0].parameter.is_some());
+    click(&mut app, egui::Id::new(("instrument-step", 1isize)));
+    assert_eq!(app.scenes.active_scene, active);
+    let after = app.capture_scene();
+    assert!(before.panes[0].settings != after.panes[0].settings);
+    assert_eq!(before.panes[0].instance_id, after.panes[0].instance_id);
+    assert_eq!(app.panes[0].channel_name(), "Lead");
+    assert!(before.panes[0].audio_input == after.panes[0].audio_input);
+    assert!(before.panes[0].layer == after.panes[0].layer);
+    assert!(before.panes[1] == after.panes[1]);
+    assert!(
+        before.layout == after.layout
+            && before.macros == after.macros
+            && before.signals == after.signals
+    );
+    click(&mut app, egui::Id::new(("test-dock-toggle", "Scenes")));
+    assert!(app.studio.scenes);
+    click(&mut app, egui::Id::new(("launch-rect", 1u64)));
+    assert!(matches!(
+        app.pending_scene,
+        Some(crate::scenes::Action::Switch(1))
+    ));
+    let launch = app.pending_scene.take().unwrap();
+    app.scene_action(launch);
+    assert!(app.studio.scenes && !app.scene_macros.open);
+    assert_eq!(app.scenes.active_scene, 1);
+    app.scene_action(crate::scenes::Action::Switch(active));
+    assert_eq!(app.panes[0].channel_name(), "Lead");
+    assert!(app.capture_scene().panes[0].settings == after.panes[0].settings);
+    assert!(app.scene_macros.slots[0].parameter.is_some());
 }

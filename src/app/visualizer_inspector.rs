@@ -102,7 +102,7 @@ impl SymphosApp {
             self.begin_channel_rename(self.selected_pane);
             ui.close();
         }
-        if ui.button("Browse component presets…").clicked() {
+        if ui.button("Browse instrument presets…").clicked() {
             self.manager.open_presets(Scope::Component);
             ui.close();
         }

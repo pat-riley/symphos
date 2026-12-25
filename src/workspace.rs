@@ -683,6 +683,16 @@ pub struct Preset {
     pub content: PresetContent,
 }
 impl Preset {
+    pub(crate) fn for_instrument(&self, kind: ModuleKind, external_id: Option<&str>) -> bool {
+        let PresetContent::Component(s) = &self.content else {
+            return false;
+        };
+        s.kind() == kind
+            && match &**s {
+                ModuleSettings::External { id, .. } => Some(id.as_str()) == external_id,
+                _ => true,
+            }
+    }
     pub fn factory(&self) -> bool {
         self.id.starts_with("factory:")
     }
@@ -829,15 +839,86 @@ pub fn factory_presets() -> Vec<Preset> {
             content: PresetContent::Layout(layout),
         });
     }
+    static INSTRUMENTS: std::sync::LazyLock<Vec<Preset>> = std::sync::LazyLock::new(|| {
+        use crate::colors::Palette;
+        let mut bank = Vec::new();
+        let mut add = |id: String, name: &str, note: &str, settings: ModuleSettings| {
+            bank.push(Preset {
+                audio_inputs: vec![],
+                signals: vec![],
+                id,
+                name: name.into(),
+                note: note.into(),
+                content: PresetContent::Component(Box::new(settings)),
+            });
+        };
+        for kind in ModuleKind::ALL {
+            if matches!(
+                kind,
+                ModuleKind::Cathedral
+                    | ModuleKind::Image
+                    | ModuleKind::Video
+                    | ModuleKind::Milkdrop
+                    | ModuleKind::External
+            ) {
+                continue;
+            }
+            let mut pane = ModulePane::new_with_palette(kind, Palette::Theme);
+            let studio = pane.copy_settings();
+            add(
+                format!("factory:instrument:{kind:?}:studio"),
+                "Studio",
+                "Studio settings",
+                studio.clone(),
+            );
+            pane.apply_palette(Palette::Aurora);
+            let aurora = pane.copy_settings();
+            if aurora != studio {
+                add(
+                    format!("factory:instrument:{kind:?}:aurora"),
+                    "Aurora",
+                    "Jade, lavender and ice.",
+                    aurora.clone(),
+                );
+            }
+            let mut classic = ModulePane::new(kind);
+            classic.apply_palette(Palette::Ember);
+            let warm = classic.copy_settings();
+            if warm != studio && warm != aurora {
+                add(
+                    format!("factory:instrument:{kind:?}:ember"),
+                    "Ember",
+                    "Classic geometry",
+                    warm,
+                );
+            }
+        }
+        for (index, pack) in crate::scenes::packs::all().iter().enumerate() {
+            let pane = &pack.state.panes[0];
+            if let Some(settings) = pane.settings.iter().find(|s| s.kind() == pane.kind) {
+                add(
+                    format!("factory:pack:{index}"),
+                    pack.name,
+                    pack.collection,
+                    settings.clone(),
+                );
+            }
+        }
+        bank
+    });
+    presets.extend(INSTRUMENTS.iter().cloned());
     presets
 }
 
 #[derive(Serialize, Deserialize)]
 struct UserLibrary {
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    favorites: std::collections::BTreeSet<String>,
     version: u32,
     presets: Vec<Preset>,
 }
 pub struct Storage {
+    pub favorites: std::collections::BTreeSet<String>,
     pub dir: PathBuf,
     pub presets: Vec<Preset>,
     pub notice: Option<String>,
@@ -875,7 +956,23 @@ pub fn directory() -> PathBuf {
     normal_directory()
 }
 impl Storage {
+    pub(crate) fn instrument_presets(
+        &self,
+        kind: ModuleKind,
+        external: Option<&str>,
+    ) -> Vec<&Preset> {
+        let mut list: Vec<_> = self
+            .presets
+            .iter()
+            .filter(|p| p.for_instrument(kind, external))
+            .collect();
+        // The arrows follow the same order as the cards, with user saves first.
+        list.sort_by_key(|p| p.factory());
+        list
+    }
+
     pub fn new(dir: PathBuf) -> Self {
+        let mut favorites = std::collections::BTreeSet::new();
         let mut presets = factory_presets();
         let path = dir.join("presets.json");
         let notice = if path.exists() {
@@ -915,6 +1012,8 @@ impl Storage {
                 });
             if let Some(lib) = library {
                 presets.extend(lib.presets);
+                favorites = lib.favorites;
+                favorites.retain(|id| presets.iter().any(|p| p.id == *id));
                 None
             } else {
                 let _ = std::fs::copy(&path, dir.join("presets.rejected.json"));
@@ -925,6 +1024,7 @@ impl Storage {
         };
         Self {
             dir,
+            favorites,
             presets,
             notice,
             active: default_preset(),
@@ -978,6 +1078,18 @@ impl Storage {
         self.checkpoint_async(session.clone());
         self.finish_checkpoint();
     }
+    pub(crate) fn toggle_favorite(&mut self, id: &str) {
+        let mut next = self.favorites.clone();
+        if !next.remove(id) {
+            next.insert(id.to_owned());
+        }
+        std::mem::swap(&mut self.favorites, &mut next);
+        if let Err(error) = self.write_library(&self.presets) {
+            self.favorites = next;
+            self.notice = Some(error);
+        }
+    }
+
     pub fn save_library(&mut self) {
         match self.write_library(&self.presets) {
             Ok(()) => self.notice = None,
@@ -986,6 +1098,7 @@ impl Storage {
     }
     fn write_library(&self, presets: &[Preset]) -> Result<(), String> {
         let library = UserLibrary {
+            favorites: self.favorites.clone(),
             version: 1,
             presets: presets.iter().filter(|p| !p.factory()).cloned().collect(),
         };
@@ -2105,6 +2218,13 @@ mod tests {
         });
         storage.save_library();
         assert!(storage.notice.is_none());
+        let id = storage.instrument_presets(ModuleKind::Filament, None)[0]
+            .id
+            .clone();
+        storage.toggle_favorite(&id);
+        assert!(Storage::new(dir.clone()).favorites.contains(&id));
+        storage.toggle_favorite(&id);
+        assert!(Storage::new(dir.clone()).favorites.is_empty());
         let mut state = session();
         state.layout = Some(Tile::Pane(0));
         state.active_preset = "user:test".into();

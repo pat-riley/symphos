@@ -28,11 +28,10 @@
   and retry. Opening another project or starting a template prompts to save
   unsaved edits. Saved projects keep one previous valid revision; use File →
   Recover Previous Save to open that revision as an unsaved recovery copy.
-- Shared top scene navigation with a full-screen **Library** for project scenes
-  and reusable scene presets. Select, rename, duplicate, delete, search, and drag
-  scenes into performance order. The Save icon captures a named preset with its
-  signals, mappings, visuals, macros, and a thumbnail. File → Save Project keeps
-  the entire scene collection.
+- Choose an instrument and its preset at the top. The Save icon saves that
+  instrument. **Scenes** in the bottom bar opens a performance grid with
+  one-click launches and drag reordering. **Save scene…** captures the full
+  setup for reuse. **File → Save Project** keeps the entire scene collection.
 
 - Spectrogram/waterfall history continues while panes are hidden or the app window
   is occluded. Returning views catch up from the latest 30 seconds of independently
@@ -498,7 +497,7 @@ individual mono input or stereo pair. Use its routing menu to feed visualizers,
 and choose a response to filter the audio or create a macro modulation signal.
 Click a colored channel header to open its inspector. To keep the final image
 visible alongside sources, drag the Master strip from Mixer to a canvas edge
-or drop it onto an existing pane. Signals, Macros, Mixer, and Export share one dock height.
+or drop it onto an existing pane. Scenes, Signals, Macros, Mixer, and Export share one dock height.
 Drag its top edge to resize it. Pull below its minimum height to close it.
 Reopening any tab restores the last height you set. Clicking a channel
 shows its right inspector; clicking a visual pane returns to component settings.
@@ -507,22 +506,21 @@ visualizer to add it, or drag one into the workspace. Drag the browser’s right
 to resize it; double-click that edge to restore its compact width. The width is
 remembered locally across restarts. FFT size, analysis
 rate and mono/stereo meters live in **Settings → Analysis & Meters**. **File → Save Project** saves signals,
-mappings, layouts and component settings for every scene together. The scene
-selector remains in the top bar, and switching retains edits. Use **Duplicate** to
-copy a setup, or **New scene** to start fresh. **Library**
+mappings, layouts and component settings for every scene together. Switch scenes in the
+bottom **Scenes** tab. Switching retains edits. Use **Duplicate** to
+copy a setup, or **+ New** to start fresh. **Library**
 opens a full-screen manager: select cards without changing the playing scene,
 then use **Load scene** or double-click to recall one and close Library. Switch
 between thumbnail grid and compact list views; the choice is remembered locally.
 Right-click an item or use **More** for rename, duplicate, delete and ordering
 commands. New and duplicated cards stay unloaded
 until you choose them. Drag cards (with search cleared), or use Move earlier / later,
-to change order. The toolbar Save icon opens a naming dialog for a reusable scene
+to change order. **Save scene…** opens a naming dialog for a reusable scene
 preset. Loading one adds a scene to the project and keeps existing scenes intact.
 Scene presets include all channels, mappings, macros, components, and analysis
 settings; MIDI port preferences and GUI preferences stay local. Thumbnails capture the
 active workspace when opening Library or saving; **Refresh preview** updates the
-active scene. Older scenes show a placeholder until captured. The Scene presets
-section also links to the existing visual/component preset collection.
+active scene. Older scenes show a placeholder until captured. Open **View → Layouts & Full Views…** to browse or save pane layouts and full views.
 File → New Project starts a fresh scene collection; older projects become one
 initial scene. GUI and hardware preferences stay local. On macOS, **Settings → MIDI** enables
 hardware and virtual MIDI inputs. MIDI signal channels support Learn, CC, note

@@ -283,13 +283,13 @@ visualizers and modulation targets by stable ID. Version 1 projects open as one
 initial scene, and version 2 projects keep their scene book. Use Save As to
 keep a copy that an older app can open.
 
-The shared top **Scene** selector recalls Signals and Visualize together. Each
+The **Scenes** tab recalls signals and visuals together. Each
 scene stores its own logical input aliases, signal definitions/IDs/order, component
 instance IDs, pane layout, mappings, inline gradient stops, camera/geometry,
 manual macro values, and analysis configuration. A project stores every scene,
 their order, names, and the active scene. Switching retains outgoing edits; saving
-the project captures all scenes, including edits in inactive scenes. **+** duplicates
-the complete current setup; **New empty scene** creates an empty canvas and source
+the project captures all scenes, including edits in inactive scenes. **Duplicate** copies
+the complete current setup; **+ New** creates an empty canvas and source
 bank. Rename, move earlier/later, and delete are in the scene menu. The last scene
 cannot be deleted. Scene recall resets detector/visual runtime while keeping the
 physical audio capture connection running. Scene transitions are immediate.
@@ -317,9 +317,8 @@ Saved component/full-view presets embed referenced signal descriptions. Applying
 one reuses only matching sources already in the project; unavailable dependencies
 are unassigned and disabled. Presets do not import sources. Layout-only presets
 contain geometry only. Opening a project or recalling a scene explicitly restores its saved source
-bank and mappings together. Source edits in one scene do not affect other scenes. Reaction presets preserve the user's source assignments. Existing factory and
-user presets remain in **Scene → Visual preset library…**; component presets are
-also reachable from the component inspector. These are reusable pieces, not scenes.
+bank and mappings together. Source edits in one scene do not affect other scenes. Reaction presets preserve the user's source assignments. Use **View → Layouts & Full Views…** for workspace presets.
+Instrument presets live in the top bar and the component inspector.
 
 The recovery workspace retains every scene and the current project path across
 app restarts. New/Open Project offers Save all scenes, Discard changes, or Cancel

@@ -623,33 +623,12 @@ impl SymphosApp {
                 }
             });
         }
-        if self.panes[selected].layer.is_some() && self.panes[selected].layer_image.is_none() {
-            if ui.button("Save visualizer preset…").clicked() {
-                self.selected_pane = selected;
-                self.manager.begin_save(&self.storage, Scope::Component);
-            }
-            let kind = self.panes[selected].kind;
-            let presets = self
-                .storage
-                .presets
-                .iter()
-                .filter(|p| matches!(&p.content, PresetContent::Component(s) if s.kind()==kind))
-                .collect::<Vec<_>>();
-            if !presets.is_empty() {
-                let mut load = None;
-                ui.menu_button("Apply visualizer preset…", |ui| {
-                    for p in presets {
-                        if ui.button(&p.name).clicked() {
-                            load = Some(p.id.clone());
-                            ui.close();
-                        }
-                    }
-                });
-                if let Some(id) = load {
-                    self.selected_pane = selected;
-                    self.apply_preset(&id);
-                }
-            }
+        if self.panes[selected].layer.is_some()
+            && self.panes[selected].layer_image.is_none()
+            && ui.button("Browse instrument presets…").clicked()
+        {
+            self.selected_pane = selected;
+            self.manager.open_presets(Scope::Component);
         }
         ui.separator();
         self.background.controls(ui);

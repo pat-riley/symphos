@@ -203,7 +203,12 @@ fn render_scene_and_visual_preset_browsers() {
         .insert("My festival preset".into(), app.capture_scene(), None)
         .unwrap();
     app.scene_library.presets = preview;
-    for mode in ["scene-library", "scene-launcher", "visual-presets"] {
+    for mode in [
+        "scene-library",
+        "scene-launcher",
+        "visual-presets",
+        "instrument-presets",
+    ] {
         for [w, h] in [[1440, 900], [900, 680], [640, 510]] {
             let ctx = egui::Context::default();
             apply_style(&ctx, &app.theme);
@@ -232,7 +237,11 @@ fn render_scene_and_visual_preset_browsers() {
             library.open(&app.scenes);
             library.presets = app.scene_library.presets.clone();
             let mut manager = workspace_ui::Manager::default();
-            manager.open_presets(workspace_ui::Scope::View);
+            manager.open_presets(if mode == "instrument-presets" {
+                Scope::Component
+            } else {
+                Scope::View
+            });
             for _ in 0..4 {
                 let out = ctx.run_ui(
                     egui::RawInput {
@@ -251,13 +260,10 @@ fn render_scene_and_visual_preset_browsers() {
                             }
                             "scene-launcher" => {
                                 app.manager.library_open = true;
-                                app.scenes_drawer(
-                                    ui,
-                                    Rect::from_min_size(Pos2::ZERO, Vec2::new(236.0, h as f32)),
-                                );
+                                app.scenes_dock(ui, ui.max_rect());
                             }
                             _ => {
-                                manager.dialogs(ui.ctx(), &app.storage, ModuleKind::Waterfall);
+                                manager.dialogs(ui.ctx(), &app.storage, ModuleKind::Filament);
                             }
                         }
                     },

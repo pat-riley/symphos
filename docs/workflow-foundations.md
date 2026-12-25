@@ -34,17 +34,17 @@ or LFO, or create a new one. The first available macro is proposed automatically
 
 ## Scene launcher and preset browser
 
-Open Scenes in the left toolbar or click the current scene name in the top
-navigation to launch from a grid. A colored outline identifies the active scene.
+Open **Scenes** in the bottom bar to launch from a grid. On wider screens,
+the active scene’s macros remain visible beside the grid. A colored outline identifies the active scene.
 Drag cards to rearrange the scene order. The grid follows the project's scene
 order. Every scene keeps its own identity, visualizers, routed audio and macros.
 Use Library for managing complete scenes and saved scene presets. Preview
 images are used when available; pane-layout diagrams identify uncaptured scenes.
 The Library supports grid and list views, search, rename, duplicate and delete.
 
-Choose **Visual presets…** in the scene menu to browse existing full-view,
-layout and component presets in a compact searchable grid. Click a compatible
-card to apply it. Right-click a saved card to manage its name, note or deletion.
+Choose a channel in the top bar to browse its instrument presets. The arrows
+step through compatible presets. The Save icon creates a new instrument preset.
+Use **View → Layouts & Full Views…** for layouts and full views. Right-click a saved card to manage its name, note or deletion.
 Factory scene packs also show preview cards by collection.
 
 ## MIDI Learn

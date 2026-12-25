@@ -362,6 +362,7 @@ fn fader(ui: &mut egui::Ui, value: &mut f32, height: f32, color: Color32) -> egu
 
 impl SymphosApp {
     pub(super) fn open_mixer(&mut self) {
+        self.studio.scenes = false;
         self.studio.mixer = true;
         self.ensure_mix_layers();
         self.scene_macros.open = false;

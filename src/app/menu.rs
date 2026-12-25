@@ -146,6 +146,11 @@ impl SymphosApp {
                 };
                 true
             }
+            Layouts => !panel_fullscreen,
+            SceneLauncher => {
+                checked = self.studio.scenes;
+                !panel_fullscreen
+            }
             Signals => {
                 checked = signals_open;
                 !panel_fullscreen
@@ -208,7 +213,22 @@ impl SymphosApp {
         }
     }
 
+    pub(super) fn toggle_scenes(&mut self) {
+        self.recording.open = false;
+        self.studio.mixer = false;
+        self.studio.scenes = !self.studio.scenes;
+        if self.studio.scenes {
+            self.panel_fullscreen = None;
+            self.scene_macros.open = false;
+            self.signal_ui
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .show_signals = false;
+            self.inspecting_signal = false;
+        }
+    }
     pub(super) fn toggle_export(&mut self) {
+        self.studio.scenes = false;
         self.studio.mixer = false;
         self.recording.open = !self.recording.open;
         if self.recording.open {
@@ -223,7 +243,8 @@ impl SymphosApp {
     }
     pub(super) fn toggle_macros(&mut self) {
         self.studio.inspecting_mix = false;
-        let switching_docks = self.studio.mixer || self.recording.open;
+        let switching_docks = self.studio.scenes || self.studio.mixer || self.recording.open;
+        self.studio.scenes = false;
         self.studio.mixer = false;
         self.recording.open = false;
         if self.panel_fullscreen.is_some() {
@@ -244,6 +265,7 @@ impl SymphosApp {
     }
     pub(super) fn toggle_signals(&mut self) {
         self.studio.inspecting_mix = false;
+        self.studio.scenes = false;
         self.studio.mixer = false;
         self.recording.open = false;
         let mut panel = self.signal_ui.lock().unwrap_or_else(|e| e.into_inner());
@@ -284,6 +306,7 @@ impl SymphosApp {
             Redo => self.undo_edit(true),
             Performance => self.performance.open = true,
             Recording => {
+                self.studio.scenes = false;
                 self.studio.mixer = false;
                 self.recording.open = false;
                 self.toggle_export();
@@ -335,6 +358,8 @@ impl SymphosApp {
                 .manager
                 .toggle_browser(workspace_ui::BrowserTab::Visualizers),
             Inspector => self.sidebar_open = !self.sidebar_open,
+            SceneLauncher => self.toggle_scenes(),
+            Layouts => self.manager.open_presets(Scope::Layout),
             Macros => self.toggle_macros(),
             Signals => self.toggle_signals(),
             Info => self.help_open = !self.help_open,
@@ -395,6 +420,7 @@ impl SymphosApp {
                 }) {
                     panel.bank.sync_slots();
                     panel.selected = Some(id);
+                    self.studio.scenes = false;
                     self.studio.mixer = false;
                     self.recording.open = false;
                     panel.show_signals = true;

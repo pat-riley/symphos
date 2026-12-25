@@ -174,8 +174,8 @@ gradient to compatible visualizers in this scene. Shaders with fixed colors
 keep their authored palette.
 
 Open **Scenes** to launch a scene, set a cut or fade, or duplicate a look before
-changing it. **Save scene as preset…** stores a reusable scene with an optional
-note. **New scene from preset…** adds a saved or factory scene to the set.
+changing it. **Save scene…** stores a reusable scene with an optional
+note. Open **Library** to add a saved or factory scene to the set.
 Save the project to keep the whole sequence.
 
 The audience display and [Export](live-recording.md) share the composed frame.
@@ -185,7 +185,7 @@ Unused space is letterboxed. Editor controls stay off the canvas.
 
 ## A/B performance looks
 
-Open **Scenes → Performance looks**. Capture A and B with different layer opacities, transforms,
+Open **Scenes → ••• → Performance looks**. Capture A and B with different layer opacities, transforms,
 effects and Master levels. MIDI bindings stay in place. Move **A ↔ B** to interpolate them while performing. For a
 crossfade, keep both layers visible, then reverse their opacity values between
 A and B. Changes to order, visibility and blending remain live. Removing a layer
@@ -212,8 +212,8 @@ Removing a component removes its captured parameter entries too.
 
 ## Original scene packs
 
-Open **Library → Scene packs** and choose **Add scene**. The app adds a project
-scene without replacing your existing ones or writing into Saved presets. Each
+Open **Scenes → Library → Scene packs** and choose **Add scene**. The app adds a project
+scene without replacing your existing ones or writing into Saved scenes. Each
 scene includes four named macros and ready A/B looks. Save an edited scene as a
 personal preset normally; shipped recipes stay unchanged.
 

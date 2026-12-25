@@ -359,6 +359,7 @@ impl ModuleKind {
 }
 
 pub struct ModulePane {
+    pub(crate) instrument_preset: Option<String>,
     pub(crate) gamepad: Vec<crate::controller::Binding>,
     /// Runtime copy of the owning scene background, also used by recording.
     pub background: crate::background::Background,
@@ -449,6 +450,10 @@ pub enum ModuleSettings {
 }
 
 impl ModuleSettings {
+    pub(crate) fn studio_palette(&self) -> Palette {
+        creative::initial_palette(self.kind())
+    }
+
     /// Modulation edits numeric parameters, never portable binary assets. Keep
     /// large image payloads out of the per-frame JSON parameter round-trip.
     pub(crate) fn media_valid(&self) -> bool {
@@ -1222,6 +1227,7 @@ impl ModulePane {
             gamepad: Vec::new(),
             input_revision: None,
             silent_input: None,
+            instrument_preset: None,
             instance_id: new_instance_id(),
             channel_name: String::new(),
             external: Default::default(),

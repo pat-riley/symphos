@@ -1,5 +1,5 @@
 //! Project scene snapshots and the shared scene selector. No audio/device runtime is serialized.
-use crate::help::HoverHelp;
+
 use crate::project::SceneState;
 use serde::{Deserialize, Serialize};
 mod fingerprint;
@@ -238,7 +238,7 @@ pub enum Action {
     Rename(u64, String),
     Move(u64, isize),
     Delete(u64),
-    Presets,
+
     Library,
     SavePreset,
 }
@@ -274,107 +274,6 @@ impl Browser {
         self.rename.is_some() || self.delete.is_some()
     }
 
-    pub fn toolbar(
-        &mut self,
-        ui: &mut egui::Ui,
-        book: &Book,
-        theme: &crate::theme::AppTheme,
-        library: &mut library::Library,
-    ) -> Option<Action> {
-        use crate::workspace_ui::NAV_CONTROL_HEIGHT as H;
-        let mut action = None;
-        let width = ui.available_width().min(590.0);
-        let rect = egui::Rect::from_center_size(ui.max_rect().center(), egui::vec2(width, H));
-        let mut row = ui.new_child(
-            egui::UiBuilder::new()
-                .id_salt("scene-selector")
-                .max_rect(rect),
-        );
-        // One quiet surface, with adjacent segments instead of separate buttons.
-        let base = theme.navigation;
-        let text = base.lerp_to_gamma(theme.foreground, 0.80);
-        let divider = egui::Stroke::new(1.0, base.lerp_to_gamma(theme.foreground, 0.16));
-        row.painter().rect_filled(rect, 2.0, base);
-        row.spacing_mut().item_spacing.x = 0.0;
-        row.spacing_mut().button_padding = egui::vec2(6.0, 3.0);
-        let visuals = row.visuals_mut();
-        visuals.override_text_color = Some(text);
-        visuals.panel_fill = base;
-        visuals.window_fill = base;
-        visuals.window_stroke = divider;
-        visuals.selection.bg_fill = base.lerp_to_gamma(theme.foreground, 0.10);
-        visuals.selection.stroke = egui::Stroke::new(1.0, text);
-        for (widget, amount) in [
-            (&mut visuals.widgets.inactive, 0.0),
-            (&mut visuals.widgets.hovered, 0.055),
-            (&mut visuals.widgets.active, 0.09),
-            (&mut visuals.widgets.open, 0.055),
-        ] {
-            widget.bg_fill = base.lerp_to_gamma(theme.foreground, amount);
-            widget.weak_bg_fill = widget.bg_fill;
-            widget.bg_stroke = egui::Stroke::NONE;
-            widget.fg_stroke.color = text;
-            widget.corner_radius = egui::CornerRadius::ZERO;
-            widget.expansion = 0.0;
-        }
-        let picker_width = (width - H * 3.0 - 64.0).max(1.0);
-        row.horizontal_centered(|ui| {
-            if ui.add_enabled(book.scenes.len()>1, egui::Button::new("‹").min_size(egui::Vec2::splat(H))).help_text("Previous scene · recalls Signals and Visualize together").clicked() { action=Some(Action::Switch(book.cycle(-1))); }
-            let current = book.current();
-            let number = book.scenes.iter().position(|s| s.id == book.active_scene).unwrap_or(0)+1;
-            let label = format!("{number:02} · {}", current.map_or_else(|| "Scene 1".into(), Scene::display_name));
-            let (label_rect, button)=ui.allocate_exact_size(egui::vec2(picker_width,H),egui::Sense::click());
-            if button.hovered(){ui.painter().rect_filled(label_rect,0.0,theme.selection.gamma_multiply(0.6));}
-            let text_rect=egui::Rect::from_min_max(label_rect.min+egui::vec2(8.0,0.0),label_rect.max-egui::vec2(24.0,0.0));
-            let galley=egui::WidgetText::from(label.clone()).into_galley(ui,Some(egui::TextWrapMode::Truncate),text_rect.width(),egui::FontId::proportional(12.0));
-            ui.painter_at(text_rect).galley(text_rect.center()-galley.size()*0.5,galley,text);
-            button.widget_info(||egui::WidgetInfo::labeled(egui::WidgetType::Button,true,&label));
-            let arrow = label_rect.right_center() - egui::vec2(11.0, 0.0);
-            ui.painter().add(egui::Shape::convex_polygon(
-                vec![arrow + egui::vec2(-3.5,-2.0),arrow+egui::vec2(3.5,-2.0),arrow+egui::vec2(0.0,2.5)],text,egui::Stroke::NONE));
-            crate::dropdown::editor_popup(ui,egui::Popup::menu(&button).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside),theme).show(|ui| {
-                crate::workspace_ui::inspector_controls_style(ui,theme);
-                ui.visuals_mut().selection.bg_fill=theme.accent;
-                ui.set_width(420.0_f32.min(ui.ctx().content_rect().width()-32.0));
-                ui.horizontal(|ui| {
-                    ui.strong("Project scenes");
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui| {
-                        if ui.button("Library…").clicked(){action=Some(Action::Library);ui.close();}
-                    });
-                });
-                ui.separator();
-                let columns=((ui.available_width()+6.0)/103.0).floor().clamp(2.0,4.0) as usize;
-                egui::ScrollArea::vertical().max_height(330.0).show(ui,|ui| {
-                    if let Some(launch)=library.launch_grid(ui,book,columns) {
-                        let switch=matches!(launch,Action::Switch(_));
-                        action=Some(launch);
-                        if switch {ui.close();}
-                    }
-                });
-                ui.separator();
-                ui.horizontal_wrapped(|ui| {
-                    for (label,command) in [("+ New scene",Action::New),("Duplicate",Action::Duplicate)] {
-                        if ui.add_enabled(book.scenes.len()<MAX_SCENES,egui::Button::new(label)).clicked(){action=Some(command);ui.close();}
-                    }
-                    if let Some(scene)=current {
-                        if ui.button("Rename…").clicked(){self.rename=Some((scene.id,scene.name.clone()));ui.close();}
-                        if ui.add_enabled(book.scenes.len()>1,egui::Button::new("Delete…")).clicked(){self.delete=Some(scene.id);ui.close();}
-                    }
-                });
-                if ui.button("Visual presets…").help_text("Apply an existing visual preset to the current scene.").clicked(){action=Some(Action::Presets);ui.close();}
-            });
-            if ui.add_enabled(book.scenes.len()>1,egui::Button::new("›").min_size(egui::Vec2::splat(H))).help_text("Next scene").clicked(){action=Some(Action::Switch(book.cycle(1)));}
-            if ui.add_sized([64.0,H],egui::Button::new("Library")).help_text("Manage project scenes and reusable scene presets.").clicked(){action=Some(Action::Library);}
-            if crate::icons::sized_button(ui, crate::icons::Icon::Save, false, H, "Save a new scene preset with a fresh name and optional note, including signals and macros. Earlier saves are kept in Library → Saved presets.").clicked(){action=Some(Action::SavePreset);}
-        });
-        for offset in [H, H + picker_width, H * 2.0 + picker_width, width - H] {
-            row.painter()
-                .vline(rect.left() + offset, rect.y_range(), divider);
-        }
-        row.painter()
-            .rect_stroke(rect, 2.0, divider, egui::StrokeKind::Inside);
-        action
-    }
     pub fn dialogs(&mut self, ctx: &egui::Context, book: &Book) -> Option<Action> {
         let mut action = None;
         let mut close = false;

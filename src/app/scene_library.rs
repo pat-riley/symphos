@@ -261,7 +261,6 @@ impl SymphosApp {
                 }
             }
             Command::Refresh => self.request_scene_preview(CapturePurpose::Refresh),
-            Command::LegacyPresets => self.manager.open_presets(Scope::View),
         }
         if persist {
             if self.scene_library.load_failed {

@@ -3,7 +3,7 @@
 Symphos opens with the default 3D waterfall above three analyzer panes on its
 first launch. Later launches restore the last workspace, including its component
 choices, settings, dividers, sidebar, and every project scene. Choose **Default view**
-in **Scene → Visual preset library…** to apply the original layout and components
+in **View → Layouts & Full Views… → Full views** to apply the original layout and components
 to the current scene.
 
 ## Component inspector
@@ -296,39 +296,30 @@ receive default Flux settings.
 
 ## Scenes and reusable presets
 
-The top bar selects complete project scenes in both Signals and Visualize. Each
-scene owns its signal channels, component configurations, layout, mappings, and
-macros. Previous/next recalls scenes immediately; the + button duplicates the
-current setup. The scene menu also offers a new empty scene, rename, move
-earlier/later, and delete. Switching scenes retains edits, and File → Save Project
-saves every scene. See [projects and scenes](signal-sources.md#projects-and-presets).
+Choose a channel in the top bar or click its pane. The preset name opens the
+**Instrument presets** browser for that visualizer. Use the arrows to step through
+compatible looks. A dot beside the name marks edits. The Save icon captures just
+that instrument. Each save gets a fresh, editable name and optional song note.
 
-The top-bar **Save** icon saves a complete scene preset with a fresh, editable
-three-word name. Add an optional **Note** for a song title, artist or reminder.
-Every successful save creates a separate snapshot, including when editing a
-previously saved preset; earlier saves keep their original settings and notes.
-Find all versions in **Library → Saved presets**. Saving does not create another
-project-scene slot. Notes appear on library cards and in hover help, and the
-search matches both names and notes. Loading a preset restores its note; the
-next save prefills that note so it can be reused or changed.
+Open **Scenes** in the bottom bar to launch a scene in one click. Drag cards to
+reorder them. On wider screens the active scene’s macro bank sits alongside the
+grid. **Duplicate** copies the setup and **+ New** starts an empty scene.
+Open **•••** to rename or delete a scene or access performance looks.
+**Save scene…** captures a reusable copy with signals, mappings, mixer and visuals.
+Find these copies in **Scenes → Library → Saved scenes**. Loading a saved scene
+adds it to the project. **File → Save Project** saves the complete set and order.
 
-Use **Scene → Visual preset library…** for existing full-view, layout, and component
-presets. **Component presets…** in the inspector opens that library in the component
-category. Within the library, click the preset name to search by category; layout
-thumbnails preview the arrangement. An asterisk marks edits to the loaded preset.
-
-Click **Save**, keep or edit its fresh random name, optionally add a note, and
-choose a preset type. This also creates a new entry rather than overwriting the
-loaded preset. The ··· management dialog can edit its name and note. Failed saves
-keep the save dialog open with its fields intact and retain the previous preset.
-
-Preset types:
+Open **View → Layouts & Full Views…** for existing layouts and full views.
+Choose a tab before saving to set the scope. In these browsers and the instrument
+browser, search names or notes and right-click a card to add it to Favorites.
+Right-click a personal preset to rename, annotate or delete it. Failed writes keep
+the save dialog open. Each successful save adds an independent snapshot.
 
 | Type | Saved content | Applying it |
 | --- | --- | --- |
 | Layout only | Pane count, split arrangement, and divider proportions | Keeps existing component choices and settings in visual order |
 | Full view | Layout plus component choices and their settings | Restores the saved component configuration |
-| Component | Settings for the selected visualization | Applies to a selected pane of the same type without changing the layout |
+| Instrument | Settings for the selected visualization | Applies to a selected pane of the same type without changing the layout |
 
 Layout-only presets have no module configuration in their saved data. If the new
 layout needs fewer panes, extra components become hidden slots with their
@@ -340,7 +331,7 @@ Full views and component presets leave shared FFT settings, audio source,
 capture permissions, and routing unchanged. They do not contain audio samples,
 captured histories, frozen frames, or textures.
 
-User presets have a **···** button in the browser for rename and delete. Factory
+Factory
 presets remain available. Deleting a user preset leaves the current workspace
 intact. Names must be unique within their category.
 

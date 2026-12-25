@@ -17,6 +17,7 @@ mod input_routing;
 mod master_pane;
 mod menu;
 mod mixer;
+mod navigation;
 mod pane_menu;
 mod presentation;
 mod project_browser;
@@ -408,6 +409,9 @@ impl SymphosApp {
         self.scene_macros = state.macros.clone().unwrap_or_else(|| {
             crate::macros::scene::SceneMacros::from_legacy(&state.panes, state.selected_pane)
         });
+        if self.studio.scenes {
+            self.scene_macros.open = false;
+        }
         if let Some(ctx) = &self.context {
             crate::macros::clear_clipboard(ctx);
         }
@@ -504,10 +508,6 @@ impl SymphosApp {
             }
             Action::SavePreset => {
                 self.request_scene_preview(crate::scenes::library::CapturePurpose::Save);
-                None
-            }
-            Action::Presets => {
-                self.manager.open_presets(Scope::View);
                 None
             }
         };
@@ -1195,6 +1195,7 @@ impl SymphosApp {
             match outcome {
                 MappingOutcome::Armed => self.inspect_panel(self.selected_pane),
                 MappingOutcome::Assigned(index) | MappingOutcome::Reveal(index) => {
+                    self.studio.scenes = false;
                     self.studio.mixer = false;
                     self.recording.open = false;
                     self.signal_ui
@@ -2048,8 +2049,13 @@ impl SymphosApp {
         );
         match &preset.content {
             PresetContent::Component(settings) => {
-                if self.panes[self.selected_pane].paste_settings(settings) {
-                    self.panes[self.selected_pane].reset();
+                let pane = &mut self.panes[self.selected_pane];
+                if !preset.for_instrument(pane.kind, pane.external.active.as_deref()) {
+                    return;
+                }
+                if pane.paste_settings(settings) {
+                    pane.instrument_preset = Some(id.to_owned());
+                    pane.reset();
                 } else {
                     return;
                 }
@@ -2132,9 +2138,17 @@ impl SymphosApp {
                             content,
                         };
                         match self.storage.insert_preset(preset) {
-                            Ok(()) => self.manager.finish_save(),
+                            Ok(()) => {
+                                if scope == Scope::Component {
+                                    self.panes[self.selected_pane].instrument_preset = Some(id);
+                                }
+                                self.manager.finish_save();
+                            }
                             Err(error) => self.storage.notice = Some(error),
                         }
+                    } else {
+                        self.storage.notice =
+                            Some("Add an instrument before saving a layout or full view.".into());
                     }
                 }
                 workspace_ui::Action::Rename(id, name, note) => {
@@ -2149,7 +2163,9 @@ impl SymphosApp {
                         self.storage.save_library();
                     }
                 }
+                workspace_ui::Action::Favorite(id) => self.storage.toggle_favorite(&id),
                 workspace_ui::Action::Delete(id) => {
+                    self.storage.favorites.remove(&id);
                     self.storage.presets.retain(|p| p.id != id || p.factory());
                     if self.storage.active == id {
                         self.storage.active = "custom".into();
@@ -2384,23 +2400,20 @@ impl SymphosApp {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .show_signals;
-        signals_open &= !self.recording.open && !self.studio.mixer;
-        let macros_open =
-            !self.studio.mixer && !self.recording.open && !signals_open && self.scene_macros.open;
+        signals_open &= !self.studio.scenes && !self.recording.open && !self.studio.mixer;
+        let macros_open = !self.studio.scenes
+            && !self.studio.mixer
+            && !self.recording.open
+            && !signals_open
+            && self.scene_macros.open;
         if signals_open && self.tiles.is_none() {
             self.inspecting_signal = true;
             self.inspecting_macro = None;
         }
         if center.width() > 180.0 {
-            self.pending_scene = self
-                .scene_browser
-                .toolbar(
-                    &mut workspace_ui::navigation_region(ui, center, "scene-toolbar", &self.theme),
-                    &self.scenes,
-                    &self.theme,
-                    &mut self.scene_library,
-                )
-                .or(self.pending_scene.take());
+            let mut toolbar =
+                workspace_ui::navigation_region(ui, center, "instrument-toolbar", &self.theme);
+            self.instrument_toolbar(&mut toolbar);
         }
         let mut nav = workspace_ui::navigation_region(ui, right, "navbar", &self.theme);
         nav.horizontal_centered(|ui| {
@@ -2510,7 +2523,6 @@ impl SymphosApp {
                 tools.visualizers.rect,
             );
             data.insert_temp(egui::Id::new("test-colors-tool"), tools.colors.rect);
-            data.insert_temp(egui::Id::new("test-scenes-tool"), tools.scenes.rect);
             data.insert_temp(egui::Id::new("test-layers-tool"), tools.layers.rect);
             data.insert_temp(egui::Id::new("test-media-tool"), tools.media.rect)
         });
@@ -2525,10 +2537,6 @@ impl SymphosApp {
         if tools.colors.clicked() {
             self.manager
                 .toggle_browser(workspace_ui::BrowserTab::Colors);
-        }
-        if tools.scenes.clicked() {
-            self.manager
-                .toggle_browser(workspace_ui::BrowserTab::Scenes);
         }
         if tools.layers.clicked() {
             self.manager
@@ -2578,7 +2586,6 @@ impl SymphosApp {
                     self.manager_actions(actions);
                 }
                 workspace_ui::BrowserTab::Colors => self.colors_drawer(&mut drawer, library),
-                workspace_ui::BrowserTab::Scenes => self.scenes_drawer(&mut drawer, library),
                 workspace_ui::BrowserTab::Layers => self.layers_drawer(&mut drawer, library),
                 workspace_ui::BrowserTab::Media => {
                     let dropped = drawer.input(|i| {
@@ -2662,8 +2669,19 @@ impl SymphosApp {
         dock.with_layout(Layout::left_to_right(Align::Center), |ui| {
             ui.visuals_mut().selection.stroke.color = self.theme.accent;
             ui.spacing_mut().item_spacing.x = 0.0;
-            let tab_width = dock_rect.width() / 4.0;
+            let tab_width = dock_rect.width() / 5.0;
             ui.visuals_mut().panel_fill = self.theme.navigation;
+            if dock_toggle(
+                ui,
+                self.studio.scenes,
+                "Scenes",
+                "Launch scenes and play their macros",
+                tab_width,
+            )
+            .clicked()
+            {
+                self.toggle_scenes();
+            }
             if dock_toggle(
                 ui,
                 signals_open,
@@ -2733,7 +2751,9 @@ impl SymphosApp {
             self.sidebar_width,
             show_gaps,
         );
-        let active_dock = if self.recording.open {
+        let active_dock = if self.studio.scenes {
+            Some(DockKind::Scenes)
+        } else if self.recording.open {
             Some(DockKind::Export)
         } else if self.studio.mixer {
             Some(DockKind::Mixer)
@@ -2754,6 +2774,8 @@ impl SymphosApp {
                 show_gaps,
             );
             match (kind, dock) {
+                (DockKind::Scenes, Some(dock)) => self.scenes_dock(ui, dock),
+                (DockKind::Scenes, None) => self.toggle_scenes(),
                 (DockKind::Signals, Some(dock)) => self.signals_dock(ui, dock, snapshot),
                 (DockKind::Macros, Some(dock)) => self.scene_macro_bar(ui, dock),
                 (DockKind::Mixer, Some(dock)) => self.mixer_dock(ui, dock),
@@ -2797,6 +2819,7 @@ impl SymphosApp {
                         let mut panel = self.signal_ui.lock().unwrap_or_else(|e| e.into_inner());
                         panel.selected = Some(id);
                         panel.show_signals = true;
+                        self.studio.scenes = false;
                         self.studio.mixer = false;
                         self.recording.open = false;
                         self.scene_macros.open = false;
@@ -3181,6 +3204,9 @@ impl eframe::App for SymphosApp {
             .unwrap_or_else(|e| e.into_inner())
             .show_processor(ui.ctx(), &snapshot);
         self.project_controls(ui.ctx());
+        self.manager
+            .external_id
+            .clone_from(&self.panes[self.selected_pane].external.active);
         let actions =
             self.manager
                 .dialogs(ui.ctx(), &self.storage, self.panes[self.selected_pane].kind);
@@ -5174,7 +5200,9 @@ mod workspace_interaction_tests {
         assert!(signals.center().y > 750.0);
         assert_eq!(signals.size(), macros.size());
         let export = nav("Export");
-        assert!((signals.union(export).center().x - ctx.content_rect().center().x).abs() < 0.1);
+        assert!(
+            (nav("Scenes").union(export).center().x - ctx.content_rect().center().x).abs() < 0.1
+        );
         app.sidebar_open = true;
         settle_drawers(&mut app, &ctx, now);
         assert_eq!(signals, nav("Signals"));
@@ -7337,6 +7365,7 @@ fn dock_toggle(
         );
     }
     let icon = match label {
+        "Scenes" => icons::Icon::GridView,
         "Signals" => icons::Icon::Levels,
         "Mixer" => icons::Icon::Mixer,
         "Export" => icons::Icon::Export,
@@ -7623,6 +7652,7 @@ fn workspace_layout_animated(
 
 #[derive(Clone, Copy)]
 enum DockKind {
+    Scenes,
     Signals,
     Macros,
     Mixer,
@@ -7631,6 +7661,7 @@ enum DockKind {
 impl DockKind {
     fn id(self) -> &'static str {
         match self {
+            Self::Scenes => "scenes-resize",
             Self::Signals => "signals-resize",
             Self::Macros => "macros-resize",
             Self::Export => "export-resize",
@@ -7639,6 +7670,7 @@ impl DockKind {
     }
     fn label(self) -> &'static str {
         match self {
+            Self::Scenes => "Scenes",
             Self::Signals => "Signals",
             Self::Macros => "Macros",
             Self::Export => "Export",

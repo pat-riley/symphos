@@ -272,9 +272,9 @@ Existing projects and custom insert chains retain their behavior.
   audience-window controls; Export owns the movie settings.
 - Added a Master preview and a Mixer with per-layer and Master effects, MIDI
   faders and A/B morphing. Dock the preview beside the scene by dragging it
-  to a canvas edge. A/B controls live under **Scenes → Performance looks**.
+  to a canvas edge. A/B controls live under **Scenes → ••• → Performance looks**.
   The Colors drawer lists factory and saved gradients in rows with a direct
-  stop editor, nonuniform positions and opacity. The Scenes drawer supports
+  stop editor, nonuniform positions and opacity. The Scenes tab supports
   scene launches, transitions and reusable presets.
 - Added repeatable landscape and portrait tests using eight seconds of stereo
   audio through the analyzer, GPU renderer and H.264/AAC encoder. The controlled
@@ -442,9 +442,20 @@ writing code.
 - **Perform:** fullscreen output, scene switching, and a compact set of live
   controls.
 
-Add scene templates and a scene preset library after scene files and mappings
-have stable versioning. Analyzer workspace and component presets are available
-in the current app.
+### Instrument navigation
+
+- Phase 1 separates instrument presets, scene launches, and workspace layouts.
+  The top bar targets one channel. Its browser searches saved and factory presets
+  by name or note, with local favorites and independent saves. The Scenes tab
+  launches and reorders project scenes, with the current macro bank alongside
+  the grid when space allows. View → Layouts & Full Views keeps the existing
+  layout and full-view libraries accessible. See the [navigation guide](workspace-layouts.md#scenes-and-reusable-presets).
+- Next, explore mapping a macro to multiple destinations and showing the signal
+  and range for each mapping.
+- Later, prototype controller banks, cueing, and named editor workspaces that can
+  change monitor and panel arrangements during a show without recalling a scene.
+
+### Other workspace ideas
 
 - Extend the shipped tiled workspace, resizing, and pane expansion into
   multi-display workflows when required. Detached/floating panes are outside the

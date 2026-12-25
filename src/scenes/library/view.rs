@@ -73,7 +73,7 @@ impl Library {
         page.spacing_mut().interact_size.y = CONTROL_HEIGHT;
         page.spacing_mut().button_padding = Vec2::new(7.0, 4.0);
         page.horizontal(|ui| {
-            ui.label(RichText::new("Library").size(15.0).strong());
+            ui.label(RichText::new("Scene library").size(15.0).strong());
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui
                     .button("Back to workspace")
@@ -100,7 +100,7 @@ impl Library {
             if ui
                 .selectable_label(
                     !self.factory_tab && self.preset_tab,
-                    format!("Saved presets  {}", self.presets.entries.len()),
+                    format!("Saved scenes  {}", self.presets.entries.len()),
                 )
                 .clicked()
             {
@@ -193,20 +193,13 @@ impl Library {
                 .map(|(i, s)| (key, i, s))
         });
         page.horizontal(|ui| {
-            if self.preset_tab {
-                if ui
-                    .button("Visual presets…")
-                    .help_text("Browse the existing visual and component preset collection.")
+            if !self.preset_tab
+                && ui
+                    .add_enabled(
+                        book.scenes.len() < super::super::MAX_SCENES,
+                        egui::Button::new("+ New scene"),
+                    )
                     .clicked()
-                {
-                    command = Some(Command::LegacyPresets);
-                }
-            } else if ui
-                .add_enabled(
-                    book.scenes.len() < super::super::MAX_SCENES,
-                    egui::Button::new("+ New scene"),
-                )
-                .clicked()
             {
                 command = Some(Command::New);
             }
@@ -907,14 +900,14 @@ fn empty_state(ui: &mut egui::Ui, preset: bool, search: bool) {
         ui.label(if search {
             "Try another name or clear your search."
         } else if preset {
-            "Use the Save icon in the workspace to capture a scene and all its mappings."
+            "Choose Save scene in the Scenes tab to capture a scene and all its mappings."
         } else {
             "Create a scene to get started."
         });
     });
 }
 
-/// Scene launcher used by both the left drawer and the quick navbar menu.
+/// Performance grid in the Scenes dock.
 /// Positions are derived from the ordered scene book; click addresses always use IDs.
 impl Library {
     pub(crate) fn launch_grid(
@@ -931,7 +924,8 @@ impl Library {
             .max(1.0) as usize;
         let columns = columns.clamp(1, max_columns);
         let width = ((ui.available_width() - gap * (columns - 1) as f32) / columns as f32).max(1.0);
-        let height = (width * 0.58).clamp(48.0, 100.0) + 31.0;
+        let two_rows = ((ui.clip_rect().height() - gap) / 2.).floor().max(70.);
+        let height = ((width * 0.58).clamp(48.0, 100.0) + 31.0).min(two_rows);
         let mut action = None;
         for (row_index, row) in book.scenes.chunks(columns).enumerate() {
             ui.horizontal_top(|ui| {

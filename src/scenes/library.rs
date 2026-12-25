@@ -168,7 +168,6 @@ pub enum Command {
     Reorder(Selection, usize),
     Save(String, String),
     Refresh,
-    LegacyPresets,
 }
 enum Dialog {
     Save(String, String),
@@ -310,7 +309,7 @@ impl Library {
                 Dialog::Save(_, _) | Dialog::Rename(_, _) => {
                     ui.heading(title);
                     if matches!(dialog, Dialog::Save(_, _)) {
-                        ui.small("Creates a new preset. Earlier saves stay in Saved presets.");
+                        ui.small("Creates a new preset. Earlier saves stay in Saved scenes.");
                     }
                     let name = match dialog {
                         Dialog::Save(name, _) | Dialog::Rename(_, name) => name,
