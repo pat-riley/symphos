@@ -396,11 +396,6 @@ impl FrequencyData {
         if sequence == self.sequence || count == 0 {
             return (false, reset);
         }
-        let dt = self
-            .last_update
-            .map_or(1.0 / 60.0, |last| now.duration_since(last).as_secs_f32())
-            .min(0.25);
-        let attack = 1.0 - self.settings.smoothing.powf(dt * 60.0);
         let mut targets = [-120.0; BANDS];
         sample_bands(
             &self.settings,
@@ -412,16 +407,38 @@ impl FrequencyData {
             BandAggregation::Peak,
             &mut targets,
         );
-        for (i, db) in targets.into_iter().enumerate() {
-            self.levels[i] = if db > self.levels[i] {
-                self.levels[i] + (db - self.levels[i]) * attack
-            } else {
-                (self.levels[i] - self.settings.decay * dt).max(db)
-            };
-        }
+        advance_bands(
+            &self.settings,
+            &mut self.levels,
+            &targets,
+            self.last_update,
+            now,
+        );
         self.sequence = sequence;
         self.last_update = Some(now);
         (true, reset)
+    }
+}
+
+pub(super) fn advance_bands(
+    settings: &FrequencySettings,
+    levels: &mut [f32],
+    targets: &[f32],
+    last: Option<Instant>,
+    now: Instant,
+) {
+    let dt = last
+        .map_or(1.0 / 60.0, |last| {
+            now.saturating_duration_since(last).as_secs_f32()
+        })
+        .min(0.25);
+    let attack = 1.0 - settings.smoothing.powf(dt * 60.0);
+    for (level, &db) in levels.iter_mut().zip(targets) {
+        *level = if db > *level {
+            *level + (db - *level) * attack
+        } else {
+            (*level - settings.decay * dt).max(db)
+        };
     }
 }
 
@@ -436,7 +453,7 @@ pub struct HistoryRow {
 pub struct History {
     pub data: FrequencyData,
     pub rows: VecDeque<HistoryRow>,
-    format: Option<(u32, usize)>,
+    pub(super) format: Option<(u32, usize)>,
     applied_settings: Option<FrequencySettings>,
     last_sequence: u64,
 }
@@ -547,6 +564,10 @@ impl History {
     }
 
     pub fn sample_row(&self, now: Instant, age: f32) -> Option<&HistoryRow> {
+        self.rows.get(self.sample_index(now, age)?)
+    }
+
+    pub(super) fn sample_index(&self, now: Instant, age: f32) -> Option<usize> {
         let target = now.checked_sub(std::time::Duration::from_secs_f32(age.max(0.0)))?;
         let index = self.rows.partition_point(|row| row.time <= target);
         let row = self.rows.get(index.saturating_sub(1))?;
@@ -556,7 +577,7 @@ impl History {
         } else {
             row.time.duration_since(target)
         };
-        (distance.as_secs_f32() < 0.12).then_some(row)
+        (distance.as_secs_f32() < 0.12).then_some(index.saturating_sub(1))
     }
 }
 

@@ -1412,6 +1412,25 @@ pub(crate) mod tests {
             [(9, 960, 960), (10, 960, 960), (0, 1280, 720), (5, 720, 960)],
         );
     }
+    #[test]
+    #[ignore = "requires Metal for visual review"]
+    fn lotus_surface_readback() {
+        surface_readback(
+            crate::modules::ModuleKind::Resonance,
+            [(0, 960, 960), (1, 1280, 720), (2, 720, 960)],
+        );
+    }
+    #[test]
+    #[ignore = "requires Metal for visual review"]
+    fn ripple_surface_readback() {
+        for kind in [
+            crate::modules::ModuleKind::Sphere,
+            crate::modules::ModuleKind::Cylinder,
+        ] {
+            surface_readback(kind, [(0, 768, 768)]);
+        }
+    }
+
     fn surface_readback<const N: usize>(
         kind: crate::modules::ModuleKind,
         cases: [(usize, u32, u32); N],
@@ -1438,9 +1457,11 @@ pub(crate) mod tests {
             let mut pane = ModulePane::new_with_palette(kind, crate::colors::Palette::Theme);
             let mut settings = pane.copy_settings();
             match &mut settings {
+                ModuleSettings::Sphere(s) | ModuleSettings::Cylinder(s) => s.preview_ripples(false),
                 ModuleSettings::Aurelia(s) => s.count = count,
                 ModuleSettings::Floraison(s) => s.stems = count,
                 ModuleSettings::Cymatics2(s) => s.apply_look(count),
+                ModuleSettings::Resonance(s) => s.apply_look(count),
                 ModuleSettings::Strata(s) => s.form = count,
                 ModuleSettings::Rings(s) | ModuleSettings::Rings2(s) => s.rings = count,
                 ModuleSettings::Tunnel(s) => {
@@ -1482,10 +1503,27 @@ pub(crate) mod tests {
                     ])
                 };
                 audio.sequence = tick + 1;
+                if matches!(
+                    settings,
+                    ModuleSettings::Sphere(_) | ModuleSettings::Cylinder(_)
+                ) && tick % 2 == 0
+                {
+                    pane.ingest(&[Arc::new(crate::capture_history::SpectralFrame {
+                        sequence: audio.sequence,
+                        time: start + std::time::Duration::from_secs_f64(tick as f64 / 60.),
+                        sample_rate: audio.sample_rate,
+                        fft_size: audio.fft_size,
+                        magnitudes: audio.bins.iter().map(|bin| bin.magnitude).collect(),
+                    })]);
+                }
                 if tick == end - 1 {
                     pane.toggle_freeze(&audio, std::time::Instant::now());
                 }
                 match &mut settings {
+                    ModuleSettings::Sphere(s) | ModuleSettings::Cylinder(s) if tick == end => {
+                        s.preview_ripples(true);
+                        pane.apply_macro_settings(&settings);
+                    }
                     ModuleSettings::Aurelia(s)
                         if tick == end || (movie.is_some() && tick == 300) =>
                     {
@@ -1512,6 +1550,16 @@ pub(crate) mod tests {
                         if tick == end || movie.is_some() && tick == 300 =>
                     {
                         s.form = if s.form == 9 { 10 } else { 9 };
+                        pane.apply_macro_settings(&settings);
+                    }
+                    ModuleSettings::Resonance(s)
+                        if tick == end || (movie.is_some() && matches!(tick, 200 | 400)) =>
+                    {
+                        s.apply_look(if tick == end {
+                            (count + 1) % 3
+                        } else {
+                            tick as usize / 200
+                        });
                         pane.apply_macro_settings(&settings);
                     }
                     ModuleSettings::Cymatics2(s)

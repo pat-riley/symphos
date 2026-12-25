@@ -89,21 +89,24 @@ pub(super) fn bars(
         }
         if appearance.finish == Finish::Solid {
             if level > 0.0 {
-                quad(
-                    &mut mesh,
-                    [
-                        Pos2::new(left, top),
-                        Pos2::new(left + width, top),
-                        Pos2::new(left + width, plot.bottom()),
-                        Pos2::new(left, plot.bottom()),
-                    ],
-                    [
-                        color(level, level, frequency),
-                        color(level, level, frequency),
-                        color(level, 0.0, frequency),
-                        color(level, 0.0, frequency),
-                    ],
-                );
+                let inset = width * 0.46 * appearance.taper.clamp(0.0, 1.0);
+                let tip = color(level, level, frequency);
+                let base = color(level, 0.0, frequency)
+                    .gamma_multiply(1.0 - appearance.base_fade.clamp(0.0, 1.0));
+                let edge = |y, dx| [Pos2::new(left + dx, y), Pos2::new(left + width - dx, y)];
+                let [a, b] = edge(top, inset);
+                let [d, c] = edge(plot.bottom(), 0.0);
+                quad(&mut mesh, [a, b, c, d], [tip, tip, base, base]);
+                if appearance.cap > 0.0 {
+                    let height = plot.bottom() - top;
+                    let cap = appearance.cap.min(height);
+                    let [f, e] = edge(top + cap, inset * (1.0 - cap / height.max(f32::EPSILON)));
+                    quad(
+                        &mut mesh,
+                        [a, b, e, f],
+                        [crate::modules::mix(tip, egui::Color32::WHITE, 0.72); 4],
+                    );
+                }
             }
             continue;
         }
