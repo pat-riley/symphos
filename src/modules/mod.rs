@@ -313,7 +313,7 @@ impl ModuleKind {
                 "Audio-reactive orbs spring toward the center, collide and release GPU particle trails. Choose Gravity cluster for elastic motion or Geometric orbit for arranged paths. Shape forces, lighting, bloom and trails. Drag to rotate freely; Shift/right-drag pans. Parameters can be assigned to scene macros and driven by Signals."
             }
             Self::Resonance => {
-                "Translucent lotus petals driven by the selected audio spectrum. Map bass to treble across layers, from pole to pole, or around petals; add spectral movement, attack accents and frequency-driven light. The resting flower remains an artistic form, not a calibrated spectrum plot. Drag to rotate; Shift/right-drag to pan."
+                "Each translucent petal opens and curls with its own frequency band. Try Echo bloom to watch recent sound travel from the center to the outer petals. Drag to rotate or Shift-drag to pan."
             }
             Self::Rings => {
                 "Live waveforms flow around configurable orbital, concentric, or stacked rings. Choose stereo or Mid/Side input, shape the audio displacement, and rotate freely in 3D."
@@ -3111,7 +3111,14 @@ mod tests {
         };
         draw(&mut pane, false);
         let visual = draw(&mut pane, false);
-        for label in ["Peak marker style", "Note labels", "Reference"] {
+        for label in [
+            "Peak marker style",
+            "Note labels",
+            "Reference",
+            "Bar taper",
+            "Tip light px",
+            "Base fade",
+        ] {
             assert!(visual.iter().any(|text| text == label), "missing {label}");
         }
         assert!(
@@ -3125,8 +3132,8 @@ mod tests {
         for label in [
             "Frequency bands",
             "Band measurement",
-            "Time smooth",
-            "Decay dB/s",
+            "Rise ms",
+            "Fall ms",
             "Freq. smooth",
             "Gain dB",
             "Peak behavior",
@@ -3136,7 +3143,7 @@ mod tests {
         }
         let signal = draw(&mut pane, true);
         assert!(signal.iter().any(|text| text == "Gain dB"));
-        assert!(signal.iter().any(|text| text == "Time smooth"));
+        assert!(signal.iter().any(|text| text == "Rise ms"));
         assert!(
             !signal
                 .iter()

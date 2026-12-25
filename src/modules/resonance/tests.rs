@@ -443,3 +443,51 @@ fn attack_accent_survives_display_gain_changes_without_pulsing_on_noise() {
     );
     assert_eq!(quiet.transient, 0.0);
 }
+
+#[test]
+fn silk_lotus_opens_individual_bands_without_a_whole_flower_jump() {
+    let now = Instant::now();
+    let mut flower = Resonance::default();
+    flower.studio_look();
+    let mut frame = tone_frame(75.0, 1);
+    flower.update(&frame, now, true);
+    assert!(flower.expansion() < 1.02);
+    for tick in 1..=60 {
+        frame.sequence += 1;
+        flower.update(&frame, now + Duration::from_millis(16 * tick), true);
+    }
+    let levels = flower.petal_levels(0);
+    assert!(levels[1] > 0.4 && levels[5] < 0.01);
+    assert_eq!(flower.petal_at(&levels, 0.0), flower.petal_at(&levels, 1.0));
+    assert!(flower.expansion() < 1.08);
+    let later = now + Duration::from_millis(976);
+    flower.update(&frame, later, false);
+    let relaxed = flower.petal_levels(0);
+    assert!(relaxed[1] > 0.85 * levels[1] && relaxed[1] < levels[1]);
+    let len = flower.history.len();
+    flower.update(&frame, later, false);
+    assert_eq!(relaxed, flower.petal_levels(0));
+    assert_eq!(len, flower.history.len());
+}
+
+#[test]
+fn echo_bloom_carries_old_bands_outward_and_clears_on_source_change() {
+    let mut flower = Resonance::default();
+    flower.settings.apply_look(1);
+    flower.settings.trail_seconds = 1.0;
+    let start = Instant::now();
+    let mut bass = tone_frame(75.0, 1);
+    let mut treble = tone_frame(12000.0, 2);
+    for i in 0..=70 {
+        let frame = if i < 35 { &mut bass } else { &mut treble };
+        frame.sequence = i + 1;
+        flower.update(frame, start + Duration::from_millis(20 * i), true);
+    }
+    let inner = flower.petal_levels(0);
+    let outer = flower.petal_levels(flower.settings.layers - 1);
+    assert!(inner[7] > inner[1] && outer[1] > outer[7]);
+    treble.capture_epoch += 1;
+    flower.update(&treble, start + Duration::from_millis(1420), true);
+    assert_eq!(flower.history.len(), 1);
+    assert_eq!(flower.petal_levels(12), [0.0; 8]);
+}

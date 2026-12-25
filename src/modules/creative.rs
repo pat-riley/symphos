@@ -7,8 +7,8 @@ pub(super) fn initial_palette(kind: ModuleKind) -> Palette {
     match kind {
         Waterfall | Filament => Palette::CopperPatina,
         Sphere | Cymatics | Undertow => Palette::Bioluminescence,
-        Cylinder | Cathedral | Resonance => Palette::LiquidMetal,
-        Rings | Rings2 | Strata => Palette::Alpenglow,
+        Cylinder | Cathedral => Palette::LiquidMetal,
+        Rings | Rings2 | Strata | Resonance => Palette::Alpenglow,
         Flux | Orbital | SpectralBloom => Palette::CoralReef,
         Asterion | ParticleWaves => Palette::BlackLight,
         _ => kind.studio_palette(),

@@ -324,6 +324,8 @@ fn lotus_motion_and_lighting_controls_are_in_the_visual_inspector() {
             SettingsSection::Geometry,
             vec![
                 "spectrum_depth",
+                "curl",
+                "release_ms",
                 "spectrum_visibility",
                 "attack_accent",
                 "audio_expand",
@@ -333,7 +335,7 @@ fn lotus_motion_and_lighting_controls_are_in_the_visual_inspector() {
         ),
         (
             SettingsSection::Appearance,
-            vec!["audio_light", "spectrum_light"],
+            vec!["audio_light", "spectrum_light", "veins"],
         ),
     ] {
         let ctx = egui::Context::default();

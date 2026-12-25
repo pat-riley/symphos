@@ -178,12 +178,17 @@ Parameters are grouped into tabs and collapsible sections. The fullscreen icon
 in the pane header fills the app window with that visualization and hides its
 header. Escape returns to the workspace. F11 toggles native application fullscreen.
 
-A new **3D Waterfall** starts with 128 time slices, light frequency smoothing
+A new **3D Waterfall** starts with 144 time slices, light frequency smoothing
 and the surface mesh overlay hidden. **Appearance → Smooth surface** interpolates
 the 96 measured bands into 191 points per row and blends adjacent captures in
 time. This adds display detail without changing the FFT. Existing projects keep
 their saved detail. To update an older pane, enable **Smooth surface** and set
-**Geometry → Time & detail → Time slices** to 128.
+**Geometry → Time & detail → Time slices** to 144.
+
+Under **Geometry → Crests**, try **Height curve** to lift quieter ridges,
+**Trail falloff** to flatten older rows, and **Peak lean** to tilt the crests
+toward bass or treble. **Frequency tint** moves the palette from level to
+frequency when using a gradient. All four controls start at zero.
 
 Drag the waterfall to orbit fully around either axis, including over and under
 the grid. Right-drag, middle-drag, or Shift + left-drag pans the view. Rotation
@@ -307,7 +312,11 @@ history and leaving global settings and other panes alone.
   frequency ranges, display gain and dB limits, frequency smoothing, classic dB/s
   decay, independent rise/fall times, instant response, and optional between-frame
   smoothing. Peak behavior includes timed or indefinite hold and independent marker
-  falloff. The default peak-bin response retains the original FFT and level ballistics.
+  falloff. New panes use **Smooth** with a 42 ms rise and 210 ms fall. Choose
+  **Fast** for a tighter response or **Classic** for the original peak and decay.
+  These controls leave the source FFT and the peak-bin measurement unchanged.
+  Try **Appearance → Look → Prism** for tapered bars with a fading base and
+  a bright tip. All three controls are adjustable on solid bars.
   Appearance adds palettes, heatmap contrast, and independent grid/axis-label switches.
   Capture a live spectrum as a comparison overlay; frozen panes allow a frequency,
   note, and dBFS measurement to be pinned.
@@ -326,8 +335,10 @@ history and leaving global settings and other panes alone.
   Trigger, auto scale, peak history, and Loop default off; the travel span defaults
   to 250 ms.
 - **Spectrogram:** 0.1–30 seconds of visible history (8 seconds by default), newest
-  at right or bottom, smooth or pixelated rendering, 64–1024 time cells and 24–96
-  frequency cells. Lower frequency display resolution preserves the loudest band
+  at right or bottom, smooth or pixelated rendering, 64–1024 time cells and 24–256
+  frequency cells. **Geometry → Layout & detail** offers Standard (240 × 96),
+  High (480 × 192) and Ultra (1024 × 256). Higher detail samples the retained
+  FFT bins again, including when paused. Lower frequency display resolution preserves the loudest band
   in each cell. Display detail does not increase FFT resolution or the 30 Hz history
   capture rate. Palettes, contrast, levels, grid, and labels are independently
   adjustable without clearing history. Frozen panes allow a frequency, note,
@@ -335,7 +346,7 @@ history and leaving global settings and other panes alone.
 - **Stereometer:** Scaled, one-to-one rotated Linear, and unrotated Lissajous
   views of the recent full-rate stereo signal. Static color, frequency-balanced
   RGB dots, and separate red/green/blue low/mid/high overlays are available.
-  The side meter shows overall phase correlation alone or alongside the three
+  Turn on **Correlation meter** to show the optional sidebar. It shows overall phase correlation alone or alongside the three
   bands, from −1 through 0 to +1. Persistence, dot size/intensity, guides,
   labels, and the Left/Right RMS balance indicator are independent per pane.
   The display-only crossovers are 200 Hz and 2 kHz and do not alter capture or
@@ -540,11 +551,25 @@ labels can be dragged onto the twelve empty macro slots, including scientific
 processing controls. Project and view presets preserve settings and macro banks;
 older projects gain a default Sphere bank without altering existing components.
 
-Sphere’s **Geometry → Surface motion** picker also offers **Pole ripples**. Audio
-energy and rising hits launch circular crests and troughs that travel from the top
-pole toward the bottom pole. Adjust Travel speed, Ripple rate Hz, Damping, and
-Hit emphasis; Displacement controls their depth. Reverse history flow starts
-from the opposite pole. **Launch ripple** sends a manual wave, including in
+On both Sphere and Cylinder, choose **Geometry → Surface motion → Flowing
+spectrogram** to paint the level of each frequency onto the surface. New sound
+starts at the top by default. **History s** sets the travel time. Turn on
+**Reverse history flow** to start at the bottom. **Relief** raises the loudest
+bands, and **Surface grid** adds a wire overlay. Switch back to Wrapped spectrum
+to restore your previous rendering style. Both modes offer **Live mix** for
+immediate movement across the shape and **Trail falloff** to fade old rings.
+Try **Crisp**, **Classic** or **Silk** under **History & resolution** to adjust
+the rise and decay of the measured levels.
+
+Under **Geometry → Surface motion**, choose **Pole ripples** on Sphere or
+**Axial ripples** on Cylinder. Audio energy and rising hits launch circular
+waves that travel from top to bottom. Adjust Travel speed, Ripple rate Hz,
+Damping, Hit emphasis and Displacement to shape the wave. Both modes start
+at 1.6 Hz with 200 ms of **Wave smoothing**. Lower smoothing for percussion
+or raise it for gentler changes in height and color. **Reset ripple motion**
+applies the new motion defaults to a saved pane while keeping its history
+length, shape, palette and flow direction. Reverse history flow starts
+from the opposite end. **Launch ripple** sends a manual wave, including in
 silence. The numeric ripple controls can be assigned to macros.
 
 Sphere rotation uses a free trackball: drag near the center to tilt, or around
@@ -611,28 +636,23 @@ primitives. Numeric controls can be dragged onto twelve initially empty macro
 slots. Project and view presets save settings and assignments; adding Rings does
 not create signal channels or alter existing components.
 
-### 3D Resonance
+### Lotus Flower
 
-Add **3D Resonance** for layered, petal-shaped wavefronts inspired by radiation
-and merging-black-hole artwork. Start with **Radiation petals**, **Solar waves**,
-or **Bloom** in Geometry. Adjust one to sixteen layers, one to eight petals,
-spacing, depth, flattening, waist, sharpness, twist, and shell opening. This is
-an artistic primitive rather than a physical simulation.
+Start with **Silk lotus** for a slowly turning flower. Each petal follows
+a slice of the selected frequency range, from bass to treble around the
+flower. In **Geometry → Audio motion**, lower **Opening ms** for faster
+movement or increase **Settling ms** to let the petals close gradually.
+**Audio expansion** and **Attack accent** move the whole flower.
 
-Flow controls layer expansion and recycling, with independent spin, traveling
-ripples, phase spread, and optional alternating rotation. Audio can expand the
-shells, displace their surfaces, and brighten them; frequency range, input gain,
-and response smoothing control the reaction. Membranes, wireframe, contours,
-and points share palettes and layer/petal/energy/position coloring, transparency,
-rim light, and optional wire overlays. Detail is bounded to keep geometry costs
-predictable as layers increase.
+Choose **Geometry → Starting form → Echo bloom** for a petal spectrogram.
+The innermost petals show the latest levels. Older levels travel outward
+over the selected **History s**. Try **Night orchid** for five deeper petals
+with a reversed curl. **Map spectrum** switches the mapping independently
+of the form. The original layer, pole and mirrored petal modes remain available.
 
-Free trackball rotation, roll, pan, zoom, and axis views match the other 3D
-components. Numeric controls support scene macro assignment. Projects and
-presets save the configuration; the **Resonance petals** view preset provides
-another starting point. Existing projects gain default Resonance settings
-without changing their components, macros, or signal channels.
-
+Drag **Petal curl**, **Spectrum movement** or **Vein light** onto a macro
+to perform the shape and lighting. The flow, spin and camera controls remain
+independent of the audio. Existing projects retain their saved forms.
 
 ### Caldera
 

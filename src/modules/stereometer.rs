@@ -104,7 +104,7 @@ impl Default for Stereometer {
             intensity: 0.9,
             guides: true,
             labels: true,
-            show_correlation: true,
+            show_correlation: false,
             show_balance: true,
         }
     }

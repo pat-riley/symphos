@@ -702,7 +702,14 @@ pub fn factory_presets() -> Vec<Preset> {
             layout,
             panes: kinds
                 .iter()
-                .map(|kind| ModulePane::new(*kind).snapshot())
+                .map(|kind| {
+                    if *kind == ModuleKind::Resonance {
+                        ModulePane::new_with_palette(*kind, crate::colors::Palette::Theme)
+                            .snapshot()
+                    } else {
+                        ModulePane::new(*kind).snapshot()
+                    }
+                })
                 .collect(),
         },
     };
@@ -769,7 +776,7 @@ pub fn factory_presets() -> Vec<Preset> {
         ),
         view(
             "resonance",
-            "Resonance petals",
+            "Lotus Flower · Silk lotus",
             Tile::Pane(0),
             &[ModuleKind::Resonance],
         ),

@@ -17,15 +17,61 @@ impl Resonance {
             };
         }
         settings_panel(ui, "Geometry", |ui| {
+            settings_group(ui, "Starting form", |ui| {
+                property_row(ui, "Form", |ui| {
+                    properties_combo("resonance-form",ui.available_width(),6).selected_text("Choose a starting form…").show_ui(ui,|ui| {
+                        for (i,name) in ["Silk lotus","Echo bloom","Night orchid"].iter().enumerate() {
+                            if ui.selectable_label(false,*name).clicked() {
+                                s.apply_look(i);
+                                ui.close();
+                            }
+                        }
+                        ui.separator();
+                        for (i,name) in ["Radiation petals","Solar waves","Bloom"].iter().enumerate() {
+                            if ui.selectable_label(false,*name).clicked() {
+                                s.curl=0.0;
+                                s.veins=0.0;
+                                s.reverse=false;
+                                s.spectrum_layout=SpectrumLayout::Layers;
+                                s.layers=if i==1 {12} else {9}; s.petals=if i==2 {5} else {2};
+                                s.radius=0.28; s.spacing=0.13; s.waist=0.18; s.sharpness=0.7;
+                                s.flattening=if i==1 {0.65} else {0.24}; s.layer_depth=if i==2 {0.7} else {0.3};
+                                s.twist=if i==1 {16.0} else if i==2 {8.0} else {4.0};
+                                s.opening=if i==2 {0.55} else {1.0};
+                                s.palette=if i==1 {Palette::Ember} else if i==2 {Palette::Aurora} else {ResonanceSettings::default().palette};
+                                ui.close();
+                            }
+                        }
+                    }).response.help_text("Silk lotus and Night orchid open a petal per frequency band. Echo bloom sends spectral history outward. These forms change motion, geometry and palette while preserving camera placement and routing.");
+                });
+            });
             settings_group(ui, "Spectrum response", |ui| {
                 property_row(ui, "Map spectrum", |ui| {
-                    properties_combo("lotus-spectrum-layout", ui.available_width(), 3)
+                    properties_combo("lotus-spectrum-layout", ui.available_width(), 5)
                         .selected_text(s.spectrum_layout.label()).show_ui(ui, |ui| {
-                            for mode in [SpectrumLayout::Layers, SpectrumLayout::PoleToPole, SpectrumLayout::AroundPetals] {
+                            for mode in [SpectrumLayout::PetalBands, SpectrumLayout::Spectrogram, SpectrumLayout::Layers, SpectrumLayout::PoleToPole, SpectrumLayout::AroundPetals] {
                                 ui.selectable_value(&mut s.spectrum_layout, mode, mode.label());
                             }
-                        }).response.help_text("By layer assigns contiguous bass-to-treble bands from the first layer to the last, retaining each petal's silhouette. Layer flow carries each assigned band along with its shell. Pole to pole follows frequencies along the shell; Around petals mirrors the spectrum around each petal. These are artistic mappings, not a calibrated spectrum plot.");
+                        }).response.help_text("One band per petal runs bass to treble around the flower. Petal spectrogram carries those levels from the center to the outer layers. By layer assigns contiguous bass-to-treble bands from the first layer to the last, retaining each petal's silhouette. Layer flow carries each assigned band along with its shell. Pole to pole follows frequencies along the shell; Around petals mirrors the spectrum around each petal. These are artistic mappings, not a calibrated spectrum plot.");
                 });
+                if s.spectrum_layout == SpectrumLayout::Spectrogram {
+                    p!(
+                        trail_seconds,
+                        0.1..=5.0,
+                        2.4,
+                        "History s",
+                        "Time for a frequency change to reach the outer petals.",
+                        ui
+                    );
+                }
+                p!(
+                    curl,
+                    -1.0..=1.0,
+                    0.56,
+                    "Petal curl",
+                    "Roll the tips forward or backward. Louder bands bend their own petals further.",
+                    ui
+                );
                 p!(
                     spectrum_depth,
                     0.0..=1.0,
@@ -71,28 +117,19 @@ impl Resonance {
                 p!(
                     response_ms,
                     0.0..=1000.0,
-                    90.0,
-                    "Motion smoothing ms",
-                    "Visual interpolation time for spectrum and level changes. This does not filter the shared audio signal. Attack accents retain a fast onset; disconnected input fades while ambient motion continues.",
+                    125.0,
+                    "Opening ms",
+                    "Visual interpolation time for spectrum and level changes. This does not filter the shared audio signal. Higher values slow opening. Disconnected input fades while ambient motion continues.",
                     ui
                 );
-            });
-            settings_group(ui, "Starting form", |ui| {
-                property_row(ui, "Form", |ui| {
-                    properties_combo("resonance-form",ui.available_width(),3).selected_text("Choose a starting form…").show_ui(ui,|ui| {
-                        for (i,name) in ["Radiation petals","Solar waves","Bloom"].iter().enumerate() {
-                            if ui.selectable_label(false,*name).clicked() {
-                                s.layers=if i==1 {12} else {9}; s.petals=if i==2 {5} else {2};
-                                s.radius=0.28; s.spacing=0.13; s.waist=0.18; s.sharpness=0.7;
-                                s.flattening=if i==1 {0.65} else {0.24}; s.layer_depth=if i==2 {0.7} else {0.3};
-                                s.twist=if i==1 {16.0} else if i==2 {8.0} else {4.0};
-                                s.opening=if i==2 {0.55} else {1.0};
-                                s.palette=if i==1 {Palette::Ember} else if i==2 {Palette::Aurora} else {ResonanceSettings::default().palette};
-                                ui.close();
-                            }
-                        }
-                    }).response.help_text("Choose layered radiation petals, warm twisting solar waves, or an open flower. This changes geometry and palette; capture, camera, motion, and macro assignments are retained.");
-                });
+                p!(
+                    release_ms,
+                    0.0..=1500.0,
+                    320.0,
+                    "Settling ms",
+                    "How long petals take to relax after a peak. Zero follows the opening time.",
+                    ui
+                );
             });
             settings_group(ui, "Layers", |ui| {
                 p!(
@@ -337,6 +374,14 @@ impl Resonance {
             });
             settings_group(ui, "Color", |ui| {
                 s.palette.controls(ui);
+                p!(
+                    veins,
+                    0.0..=1.0,
+                    0.65,
+                    "Vein light",
+                    "Light the center of each petal along its curved spine.",
+                    ui
+                );
                 property_row(ui, "Color by", |ui| {
                     properties_combo("resonance-color",ui.available_width(),4).selected_text(match s.color_by {ColorBy::Layer=>"Layer",ColorBy::Petal=>"Petal",ColorBy::Energy=>"Audio energy",ColorBy::Position=>"Pole to pole"}).show_ui(ui,|ui| {
                     for (mode,name) in [(ColorBy::Layer,"Layer"),(ColorBy::Petal,"Petal"),(ColorBy::Energy,"Audio energy"),(ColorBy::Position,"Pole to pole")] {ui.selectable_value(&mut s.color_by,mode,name);}
