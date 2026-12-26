@@ -282,14 +282,7 @@ impl SymphosApp {
 
     pub(super) fn scenes_dock(&mut self, ui: &mut egui::Ui, rect: Rect) {
         let gaps = self.appearance.show_panel_gaps;
-        let mut left = rect;
-        if rect.width() >= 760. {
-            left.set_width((rect.width() * 0.5).clamp(390., 610.));
-            let mut right = rect;
-            right.min.x = left.right() + if gaps { 8. } else { 1. };
-            self.scene_macro_bar(ui, right);
-        }
-        let panel = left.shrink2(Vec2::new(0., workspace_ui::dock_inset(gaps)));
+        let panel = rect.shrink2(Vec2::new(0., workspace_ui::dock_inset(gaps)));
         ui.painter()
             .rect_filled(panel, if gaps { 7. } else { 0. }, self.theme.navigation);
         let content = panel.shrink(9.);
@@ -305,30 +298,28 @@ impl SymphosApp {
         self.scene_library.ensure_loaded(&self.storage.dir);
         let room = self.scenes.scenes.len() < crate::scenes::MAX_SCENES;
         let mut action = None;
-        body.horizontal_wrapped(|ui| {
-            ui.strong("Scenes");
-            if ui.add_enabled(room, egui::Button::new("+ New")).clicked() {
-                action = Some(Action::New);
-            }
-            if ui
-                .add_enabled(room, egui::Button::new("Duplicate"))
-                .clicked()
-            {
-                action = Some(Action::Duplicate);
-            }
-            if ui
-                .button("Save scene…")
-                .on_hover_text("Save the whole scene to your scene library")
-                .clicked()
-            {
-                action = Some(Action::SavePreset);
-            }
-            if ui.button("Library").clicked() {
-                action = Some(Action::Library);
-            }
+        body.horizontal(|ui| {
             ui.menu_button("•••", |ui| {
+                if ui
+                    .add_enabled(room, egui::Button::new("New scene"))
+                    .clicked()
+                {
+                    action = Some(Action::New);
+                    ui.close();
+                }
+                if ui
+                    .add_enabled(room, egui::Button::new("Duplicate scene"))
+                    .clicked()
+                {
+                    action = Some(Action::Duplicate);
+                    ui.close();
+                }
                 if ui.button("Rename scene…").clicked() {
                     self.scene_browser.rename_current(&self.scenes);
+                    ui.close();
+                }
+                if ui.button("Save to library…").clicked() {
+                    action = Some(Action::SavePreset);
                     ui.close();
                 }
                 if ui
@@ -343,51 +334,65 @@ impl SymphosApp {
                 }
                 ui.separator();
                 ui.menu_button("Performance looks", |ui| self.performance_looks(ui));
+            })
+            .response
+            .on_hover_text("Scene actions");
+            if ui
+                .button("Library")
+                .on_hover_text("Browse saved scenes")
+                .clicked()
+            {
+                action = Some(Action::Library);
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if self.output.follow {
+                    let label = |s: f32| {
+                        if s == 0. {
+                            "Cut".to_owned()
+                        } else {
+                            format!("Fade · {s} s")
+                        }
+                    };
+                    crate::dropdown::ComboBox::from_id_salt("launch-transition")
+                        .width(106.)
+                        .selected_text(label(self.output.fade_seconds))
+                        .show_ui(ui, |ui| {
+                            for s in [0., 0.25, 0.5, 1., 2.] {
+                                ui.selectable_value(&mut self.output.fade_seconds, s, label(s));
+                            }
+                        });
+                    if ui.available_width() > 54.
+                        && let Some(scene) = self.scenes.current()
+                    {
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(scene.display_name()).color(self.theme.accent),
+                            )
+                            .truncate(),
+                        );
+                    }
+                } else {
+                    if ui
+                        .add_enabled(!self.recording.active(), egui::Button::new("Follow scene"))
+                        .on_hover_text(
+                            "Pinned output stops on scene change. Follow the active scene instead.",
+                        )
+                        .clicked()
+                    {
+                        self.output.follow = true;
+                    }
+                    ui.add(
+                        egui::Label::new(RichText::new("Output pinned").color(self.theme.warning))
+                            .truncate(),
+                    )
+                    .on_hover_text("Pinned output stops on scene change.");
+                }
             });
         });
-        body.horizontal_wrapped(|ui| {
-            if self.output.follow {
-                let label = |s: f32| {
-                    if s == 0. {
-                        "Cut".to_owned()
-                    } else {
-                        format!("Fade · {s} s")
-                    }
-                };
-                crate::dropdown::ComboBox::from_id_salt("launch-transition")
-                    .width(106.)
-                    .selected_text(label(self.output.fade_seconds))
-                    .show_ui(ui, |ui| {
-                        for s in [0., 0.25, 0.5, 1., 2.] {
-                            ui.selectable_value(&mut self.output.fade_seconds, s, label(s));
-                        }
-                    });
-                if let Some(scene) = self.scenes.current() {
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(scene.display_name()).color(self.theme.accent),
-                        )
-                        .truncate(),
-                    );
-                }
-            } else {
-                ui.colored_label(self.theme.warning, "Pinned output stops on scene change.");
-                if ui
-                    .add_enabled(
-                        !self.recording.active(),
-                        egui::Button::new("Follow active scene"),
-                    )
-                    .clicked()
-                {
-                    self.output.follow = true;
-                }
-            }
-        });
-        body.separator();
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(&mut body, |ui| {
-                let cols = ((ui.available_width() + 6.) / 96.).floor().clamp(2., 4.) as usize;
+                let cols = ((ui.available_width() + 1.) / 126.).round().clamp(2., 8.) as usize;
                 if let Some(launch) = self.scene_library.launch_grid(ui, &self.scenes, cols) {
                     action = Some(launch);
                 }

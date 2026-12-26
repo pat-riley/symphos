@@ -302,10 +302,11 @@ compatible looks. A dot beside the name marks edits. The Save icon captures just
 that instrument. Each save gets a fresh, editable name and optional song note.
 
 Open **Scenes** in the bottom bar to launch a scene in one click. Drag cards to
-reorder them. On wider screens the active scene’s macro bank sits alongside the
-grid. **Duplicate** copies the setup and **+ New** starts an empty scene.
-Open **•••** to rename or delete a scene or access performance looks.
-**Save scene…** captures a reusable copy with signals, mappings, mixer and visuals.
+reorder them. The grid fills the dock. Select a pane and open **Macros**
+to see that instrument’s controls. The **New scene** pad starts an empty scene. The active scene has a
+highlighted header and a play icon. Use **•••** to duplicate, rename or delete
+the current scene or access performance looks. **••• → Save to library…**
+captures a reusable copy with signals, mappings, mixer and visuals.
 Find these copies in **Scenes → Library → Saved scenes**. Loading a saved scene
 adds it to the project. **File → Save Project** saves the complete set and order.
 

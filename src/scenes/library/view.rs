@@ -537,7 +537,7 @@ fn edit_menu(
 }
 fn macro_count(scene: &Scene) -> usize {
     scene.state.macros.as_ref().map_or(0, |m| {
-        m.slots.iter().filter(|s| s.parameter.is_some()).count()
+        m.all_slots().filter(|s| s.parameter.is_some()).count()
     })
 }
 fn component_names(scene: &Scene) -> String {
@@ -918,20 +918,83 @@ impl Library {
     ) -> Option<super::super::Action> {
         use super::super::Action;
         self.prune_textures(book);
-        let gap = 6.0;
-        let max_columns = ((ui.available_width() + gap) / (48.0 + gap))
+        let gap = 1.;
+        let columns = columns.clamp(1, (ui.available_width() / 64.).floor().max(1.) as usize);
+        let width = ((ui.available_width() + gap) / columns as f32 - gap).max(1.);
+        let available = ui.clip_rect().bottom() - ui.cursor().top();
+        let visible_rows = ((available + gap) / 98.).round().clamp(2., 5.) as usize;
+        let height = ((available + gap) / visible_rows as f32 - gap)
             .floor()
-            .max(1.0) as usize;
-        let columns = columns.clamp(1, max_columns);
-        let width = ((ui.available_width() - gap * (columns - 1) as f32) / columns as f32).max(1.0);
-        let two_rows = ((ui.clip_rect().height() - gap) / 2.).floor().max(70.);
-        let height = ((width * 0.58).clamp(48.0, 100.0) + 31.0).min(two_rows);
+            .clamp(68., 142.);
+        let count = (book.scenes.len() + 1).min(crate::scenes::MAX_SCENES);
+        let rows = visible_rows.max(count.div_ceil(columns));
         let mut action = None;
-        for (row_index, row) in book.scenes.chunks(columns).enumerate() {
+        ui.spacing_mut().item_spacing.y = gap;
+        for row_index in 0..rows {
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = gap;
-                for (column, scene) in row.iter().enumerate() {
+                for column in 0..columns {
                     let index = row_index * columns + column;
+                    let Some(scene) = book.scenes.get(index) else {
+                        let new = index == book.scenes.len() && index < crate::scenes::MAX_SCENES;
+                        let (rect, response) = ui.allocate_exact_size(
+                            Vec2::new(width, height),
+                            if new { Sense::click() } else { Sense::hover() },
+                        );
+                        ui.painter().rect_filled(
+                            rect,
+                            0.,
+                            if new && response.hovered() {
+                                ui.visuals().widgets.hovered.bg_fill
+                            } else {
+                                ui.visuals().extreme_bg_color
+                            },
+                        );
+                        if new {
+                            #[cfg(test)]
+                            ui.data_mut(|d| d.insert_temp(egui::Id::new("new-scene-pad"), rect));
+                            let color = if response.hovered() {
+                                ui.visuals().selection.bg_fill
+                            } else {
+                                ui.visuals().text_color()
+                            };
+                            icons::paint(
+                                ui,
+                                Rect::from_center_size(
+                                    rect.center() - egui::vec2(0., 9.),
+                                    Vec2::splat(18.),
+                                ),
+                                Icon::Plus,
+                                color,
+                            );
+                            ui.painter().text(
+                                rect.center() + egui::vec2(0., 11.),
+                                egui::Align2::CENTER_CENTER,
+                                "New scene",
+                                FontId::proportional(11.),
+                                color,
+                            );
+                            response.widget_info(|| {
+                                egui::WidgetInfo::labeled(
+                                    egui::WidgetType::Button,
+                                    true,
+                                    "New scene",
+                                )
+                            });
+                            if response.clicked() {
+                                action = Some(Action::New);
+                            }
+                        } else if index < crate::scenes::MAX_SCENES {
+                            ui.painter().text(
+                                rect.min + Vec2::splat(8.),
+                                egui::Align2::LEFT_TOP,
+                                format!("{:02}", index + 1),
+                                FontId::monospace(10.),
+                                ui.visuals().weak_text_color().gamma_multiply(0.55),
+                            );
+                        }
+                        continue;
+                    };
                     let key = Selection::Scene(scene.id);
                     let active = scene.id == book.active_scene;
                     let (rect, _) =
@@ -943,60 +1006,57 @@ impl Library {
                     );
                     if ui.is_rect_visible(rect) {
                         let visuals = ui.visuals();
-                        let border = if active {
-                            visuals.selection.bg_fill
-                        } else {
-                            visuals.widgets.inactive.bg_stroke.color
-                        };
-                        let fill = if active {
-                            visuals.panel_fill.lerp_to_gamma(border, 0.14)
+                        let accent = visuals.selection.bg_fill;
+                        let color = if active {
+                            accent
                         } else if response.hovered() {
                             visuals.widgets.hovered.bg_fill
                         } else {
-                            visuals.widgets.noninteractive.bg_fill
+                            visuals.widgets.inactive.bg_fill
                         };
-                        ui.painter().rect_filled(rect, 3.0, fill);
-                        let preview = Rect::from_min_max(
-                            rect.min + Vec2::splat(4.0),
-                            egui::pos2(rect.right() - 4.0, rect.bottom() - 29.0),
-                        );
+                        let ink = if active && color.intensity() > 0.5 {
+                            Color32::BLACK
+                        } else if active {
+                            Color32::WHITE
+                        } else {
+                            visuals.text_color()
+                        };
+                        let mut header = rect;
+                        header.set_height(26.);
+                        let mut preview = rect;
+                        preview.min.y = header.bottom();
                         paint_preview(ui, preview, scene, key, &mut self.textures);
-                        let index_rect = Rect::from_min_size(
-                            preview.min + Vec2::splat(3.0),
-                            egui::vec2(23.0, 17.0),
-                        );
-                        ui.painter()
-                            .rect_filled(index_rect, 2.0, Color32::from_black_alpha(195));
+                        ui.painter().rect_filled(header, 0., color);
                         ui.painter().text(
-                            index_rect.center(),
-                            egui::Align2::CENTER_CENTER,
+                            header.left_center() + egui::vec2(6., 0.),
+                            egui::Align2::LEFT_CENTER,
                             format!("{:02}", index + 1),
-                            FontId::monospace(10.0),
-                            Color32::WHITE,
+                            FontId::monospace(10.),
+                            ink,
                         );
+                        let mut title = header;
+                        title.min.x += 24.;
+                        title.max.x -= if active { 21. } else { 5. };
+                        paint_text(ui, title, &scene.display_name(), 12., ink);
                         if active {
-                            ui.painter().circle_filled(
-                                preview.right_top() + egui::vec2(-8.0, 8.0),
-                                3.5,
-                                border,
+                            icons::paint(
+                                ui,
+                                Rect::from_center_size(
+                                    header.right_center() - egui::vec2(11., 0.),
+                                    Vec2::splat(12.),
+                                ),
+                                Icon::Play,
+                                ink,
                             );
                         }
-                        paint_text(
-                            ui,
-                            Rect::from_min_max(
-                                egui::pos2(rect.left() + 6.0, rect.bottom() - 24.0),
-                                rect.right_bottom() - Vec2::new(6.0, 4.0),
-                            ),
-                            &scene.display_name(),
-                            12.0,
-                            ui.visuals().text_color(),
-                        );
-                        ui.painter().rect_stroke(
-                            rect,
-                            3.0,
-                            Stroke::new(if active { 1.5 } else { 1.0 }, border),
-                            egui::StrokeKind::Inside,
-                        );
+                        if active || response.hovered() {
+                            ui.painter().rect_stroke(
+                                rect,
+                                0.,
+                                Stroke::new(if active { 1.5 } else { 1. }, accent),
+                                egui::StrokeKind::Inside,
+                            );
+                        }
                     }
                     #[cfg(test)]
                     ui.data_mut(|d| d.insert_temp(egui::Id::new(("launch-rect", scene.id)), rect));
@@ -1116,6 +1176,18 @@ mod grid_tests {
             assert!(second.left() > first.right());
             assert!(next.top() > first.bottom());
             assert!(second.right() <= width + 1.0);
+            let plus = ctx
+                .data(|d| d.get_temp::<Rect>(egui::Id::new("new-scene-pad")))
+                .unwrap()
+                .center();
+            render(
+                &mut library,
+                vec![egui::Event::PointerMoved(plus), button(plus, true)],
+            );
+            assert!(matches!(
+                render(&mut library, vec![button(plus, false)]),
+                Some(super::super::super::Action::New)
+            ));
             let to = second.center();
             render(
                 &mut library,

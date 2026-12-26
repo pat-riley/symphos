@@ -93,7 +93,7 @@ pub(super) fn tabs(ui: &mut egui::Ui, pane: &mut ModulePane) -> egui::Response {
     }
     // Separate the pinned identity/source header from the property tabs.
     ui.painter().hline(row.x_range(), row.top() + 0.5, divider);
-    menu.help_text("Component actions · presets, copy, paste and reset")
+    menu.help_text("Component actions · presets, starter macros, copy, paste and reset")
 }
 
 impl SymphosApp {
@@ -123,6 +123,17 @@ impl SymphosApp {
             ui.close();
         }
         ui.separator();
+        if !matches!(self.panes[self.selected_pane].kind, ModuleKind::External | ModuleKind::Cathedral)
+            && ui.button("Add starter macros")
+                .help_text("Fill unused slots with this instrument’s starter macros. Existing mappings are preserved.")
+                .clicked()
+        {
+            self.scene_macros.add_starters(&self.panes, self.selected_pane);
+            if !self.scene_macros.open {
+                self.toggle_macros();
+            }
+            ui.close();
+        }
         if ui
             .button("Reset component")
             .help_text("Restore component defaults. Undo is available from Edit.")

@@ -313,7 +313,7 @@ pub fn dependencies(content: &PresetContent, bank: &Bank) -> Vec<Definition> {
     });
     if let PresetContent::View { panes, macros, .. } = content {
         if let Some(macros) = macros {
-            for slot in &macros.slots {
+            for slot in macros.all_slots() {
                 if let Some(id) = slot.signal {
                     ids.insert(id);
                 }
@@ -371,7 +371,7 @@ pub fn bind_preset_sources(content: &mut PresetContent, definitions: &[Definitio
     };
     if let PresetContent::View { panes, macros, .. } = content {
         if let Some(macros) = macros {
-            for slot in &mut macros.slots {
+            for slot in macros.all_slots_mut() {
                 if let Some(id) = slot.signal {
                     slot.signal = resolve(id);
                 }

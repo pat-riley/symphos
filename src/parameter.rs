@@ -111,6 +111,13 @@ impl<T: Numeric + Display> Parameter<'_, T> {
                 },
             ))
         });
+        #[cfg(test)]
+        if let Some((_, spec)) = &descriptor {
+            ui.data_mut(|d| {
+                d.get_temp_mut_or_default::<TestSpecs>(egui::Id::new("macro-test-specs"))
+                    .insert(spec.field.clone(), spec.clone())
+            });
+        }
         let midi_mapped = descriptor.as_ref().is_some_and(|(target, spec)| {
             crate::midi::mapping::mapped(ui.ctx(), target, &spec.field)
         });
@@ -165,7 +172,7 @@ impl<T: Numeric + Display> Parameter<'_, T> {
                 let mapping = crate::macros::armed_slot(ui.ctx());
                 let drag=label_ui.interact(label_rect,label_ui.id().with("macro-parameter-drag"),egui::Sense::click_and_drag())
                     .help_text(modulation.as_ref().map_or_else(|| "Drag this parameter label onto a macro slot".into(), |m| {
-                        format!("Macro {} · {}\n{} · depth {:+.0}%\nBase {:.3} · current {:.3}\nDrag this label onto a macro slot to reassign it.",
+                        format!("Macro {} · {}\n{} · depth {:+.0}%\nBase {:.3} · current {:.3}\nDrop this label on another macro to add a mapping.",
                             m.macro_index,m.source,if m.enabled {"Modulating"} else {"Bypassed"},m.depth*100.0,before,m.current)
                     }));
                 if mapping.is_some() {
@@ -382,6 +389,9 @@ impl<T: Numeric + Display> Parameter<'_, T> {
         response
     }
 }
+
+#[cfg(test)]
+pub(crate) type TestSpecs = std::collections::BTreeMap<String, schema::ParameterSpec>;
 
 #[cfg(test)]
 mod tests {

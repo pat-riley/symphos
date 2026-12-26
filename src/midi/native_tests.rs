@@ -132,7 +132,7 @@ fn virtual_coremidi_packets_drive_absolute_parameter_mapping() {
             );
             std::thread::sleep(Duration::from_millis(2));
         }
-        controller.update(&ctx, &engine.snapshot, &mut mappings, &mut panes);
+        controller.update(&ctx, &engine.snapshot, &mut mappings, &mut [], &mut panes);
         let actual = crate::macros::get(&panes[0].copy_settings(), "height").unwrap();
         assert!((actual - f64::from(value) / 127.0 * 2.0).abs() < 1e-6);
     }

@@ -101,10 +101,17 @@ fn render_export_editor() {
 
 #[test]
 #[ignore = "requires Metal or Vulkan"]
+fn render_linked_macros() {
+    render_studio("linked-macros", workspace_ui::BrowserTab::Layers);
+}
+
+#[test]
+#[ignore = "requires Metal or Vulkan"]
 fn render_mixer_editor() {
     render_studio("mixer", workspace_ui::BrowserTab::Layers);
     render_studio("colors", workspace_ui::BrowserTab::Colors);
     render_studio("scenes", workspace_ui::BrowserTab::Layers);
+    render_studio("starters", workspace_ui::BrowserTab::Layers);
 }
 
 #[test]
@@ -296,7 +303,7 @@ fn render_studio(name: &str, tab: workspace_ui::BrowserTab) {
     app.output = crate::output::Window::new(Some(state.clone()));
     app.manager.library_open = true;
     app.manager.browser_tab = tab;
-    if name == "scenes" {
+    if matches!(name, "scenes" | "linked-macros") {
         app.manager.library_open = false;
         app.scenes = crate::scenes::Book::new(app.capture_scene());
         app.toggle_scenes();
@@ -329,7 +336,13 @@ fn render_studio(name: &str, tab: workspace_ui::BrowserTab) {
         app.scene_macros.open = false;
     } else if matches!(
         name,
-        "signals" | "signals-mixed" | "macros" | "macros-flat" | "docked" | "master-inspector"
+        "starters"
+            | "signals"
+            | "signals-mixed"
+            | "macros"
+            | "macros-flat"
+            | "docked"
+            | "master-inspector"
     ) {
         app.manager.library_open = false;
         app.appearance.show_panel_gaps = name != "macros-flat";
@@ -409,10 +422,48 @@ fn render_studio(name: &str, tab: workspace_ui::BrowserTab) {
         // A pinned audience output must still allow a separate live Master view.
         app.output.follow = false;
     }
-    if name == "scenes" {
+    if name == "starters" {
+        app.scene_macros.slots = Default::default();
+        for i in app.open_panes() {
+            app.scene_macros.add_starters(&app.panes, i);
+        }
+        if !app.scene_macros.open {
+            app.toggle_macros();
+        }
+        app.dock_height = 320.;
+    }
+    if matches!(name, "scenes" | "linked-macros") {
         let look = app.scenes.scenes[3].clone();
         app.scenes.active_scene = look.id;
         app.apply_scene(look.state);
+        if name == "linked-macros" {
+            app.toggle_macros();
+            app.inspecting_macro = Some(0);
+            let slots = &mut app.scene_macros.slots;
+            for i in 1..=2 {
+                let source = std::mem::take(&mut slots[i]);
+                slots[0].destinations.push(crate::macros::Destination {
+                    target: source.target.unwrap(),
+                    parameter: source.parameter.unwrap(),
+                    travel: if i == 1 {
+                        crate::macros::Travel {
+                            start: 0.85,
+                            end: 0.15,
+                        }
+                    } else {
+                        Default::default()
+                    },
+                });
+            }
+            slots[1] = std::mem::take(&mut slots[3]);
+            slots[0].signal = app
+                .signal_ui
+                .lock()
+                .unwrap()
+                .bank
+                .add_source(crate::signals::Input::Lfo);
+            slots[0].name = Some("Unfurl".into());
+        }
         app.dock_height = 320.;
     }
     let mut frame = crate::analysis::test_audio_frame(&[(60., 0.2), (440., 0.1), (5400., 0.04)]);
@@ -430,7 +481,15 @@ fn render_studio(name: &str, tab: workspace_ui::BrowserTab) {
         let ctx = egui::Context::default();
         apply_style(&ctx, &app.theme);
         ctx.data_mut(|d| d.insert_temp(egui::Id::new("visual-output-format"), state.target_format));
-        app.sidebar_open = size[0] >= 1200;
+        if matches!(name, "linked-macros" | "starters" | "scenes") {
+            ctx.data_mut(|d| {
+                d.insert_temp(
+                    egui::Id::new(crate::signals::ui::CONTEXT_KEY),
+                    app.signal_ui.clone(),
+                )
+            });
+        }
+        app.sidebar_open = size[0] >= 1200 || name == "linked-macros";
         let screen = egui_wgpu::ScreenDescriptor {
             size_in_pixels: size,
             pixels_per_point: 1.,
@@ -454,7 +513,7 @@ fn render_studio(name: &str, tab: workspace_ui::BrowserTab) {
         let view = texture.create_view(&Default::default());
         for tick in 0..6 {
             frame.sequence += 1;
-            if name == "signals" || name == "signals-mixed" {
+            if matches!(name, "signals" | "signals-mixed" | "linked-macros") {
                 frame.signals = None;
                 frame.signals = Some(
                     processor
@@ -1398,6 +1457,8 @@ fn instrument_step_is_local_and_scene_grid_recalls_the_whole_performance() {
     );
     click(&mut app, egui::Id::new(("test-dock-toggle", "Scenes")));
     assert!(app.studio.scenes);
+    let frame = workspace_frame(&mut app, &ctx, now, vec![]);
+    assert!(!frame.shapes.iter().any(|s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.job.text == "+ Map parameter" || t.galley.job.text == "Connect…")));
     click(&mut app, egui::Id::new(("launch-rect", 1u64)));
     assert!(matches!(
         app.pending_scene,

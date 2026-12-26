@@ -447,11 +447,15 @@ writing code.
 - Phase 1 separates instrument presets, scene launches, and workspace layouts.
   The top bar targets one channel. Its browser searches saved and factory presets
   by name or note, with local favorites and independent saves. The Scenes tab
-  launches and reorders project scenes, with the current macro bank alongside
-  the grid when space allows. View → Layouts & Full Views keeps the existing
-  layout and full-view libraries accessible. See the [navigation guide](workspace-layouts.md#scenes-and-reusable-presets).
-- Next, explore mapping a macro to multiple destinations and showing the signal
-  and range for each mapping.
+  launches and reorders project scenes in a full-width grid.
+  View → Layouts & Full Views keeps the existing layout and full-view libraries accessible. See the [navigation guide](workspace-layouts.md#scenes-and-reusable-presets).
+- Phase 2 adds up to 32 destinations per macro within one instrument.
+  Each destination shows its source, reversible range and live result.
+  Project saves, snapshots and undo preserve the links.
+  Each pane starts with four to six instrument-specific controls.
+  Each control offers an optional audio response. MIDI Learn controls the full knob. The numbered scene grid
+  puts creation on the next free pad and groups management in one menu.
+  See the [macro guide](performance-modulation.md#playing-the-starter-macros).
 - Later, prototype controller banks, cueing, and named editor workspaces that can
   change monitor and panel arrangements during a show without recalling a scene.
 

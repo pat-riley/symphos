@@ -270,6 +270,7 @@ impl SymphosApp {
             app.global_bar.stereo = state.meter_stereo;
             app.global_bar.channel = state.meter_channel;
         }
+        app.scene_macros.localize(&app.panes, &app.open_panes());
         app.scenes.store(app.capture_scene());
         if !app.recovered_workspace
             || (app.project_browser.first_launch && app.project_dialog.current_path.is_none())
@@ -425,6 +426,7 @@ impl SymphosApp {
             })
             .collect();
         self.tiles = state.layout;
+        self.scene_macros.localize(&self.panes, &self.open_panes());
         self.selected_pane = state.selected_pane;
         self.pane_highlighted = true;
         self.signal_ui
@@ -590,6 +592,7 @@ impl SymphosApp {
             scene.preview = preview;
         }
         self.apply_scene(state);
+        self.scenes.store(self.capture_scene());
         self.project_dialog = Default::default();
         self.recovered_workspace = false;
         self.finish_project_browser();
@@ -1184,12 +1187,30 @@ impl SymphosApp {
         self.panel_fullscreen = None;
     }
 
+    fn macro_scope(&self) -> (u64, u64) {
+        let pane = &self.panes[self.selected_pane];
+        (
+            egui::Id::new((
+                self.media_browser.scope,
+                pane.instance_id(),
+                pane.kind as usize,
+                &pane.external.active,
+            ))
+            .value(),
+            self.scenes.active_scene,
+        )
+    }
+
     fn process_macro_mapping(&mut self, ctx: &egui::Context) {
+        if self.tiles.is_none() {
+            return;
+        }
         if let Some(outcome) = crate::macros::process_mapping_request(
             ctx,
-            (self.media_browser.scope, self.scenes.active_scene),
-            &mut self.scene_macros,
-            &self.panes,
+            self.macro_scope(),
+            self.scene_macros
+                .slots_for_mut(&self.panes[self.selected_pane].target_context()),
+            std::slice::from_ref(&self.panes[self.selected_pane]),
         ) {
             use crate::macros::MappingOutcome;
             match outcome {
@@ -1304,8 +1325,9 @@ impl SymphosApp {
             if let Some(index) = self.inspecting_macro {
                 crate::macros::delete_scene_slot(
                     ctx,
-                    &format!("scene-{}", self.scenes.active_scene),
-                    &mut self.scene_macros.slots,
+                    &format!("instrument-{:?}", self.macro_scope()),
+                    self.scene_macros
+                        .slots_for_mut(&self.panes[self.selected_pane].target_context()),
                     index,
                 );
                 for pane in &mut self.panes {
@@ -1673,6 +1695,9 @@ impl SymphosApp {
             self.tiles = tree.remove(id);
         }
         self.panes[id].reset();
+        if self.selected_pane == id {
+            self.inspecting_macro = None;
+        }
         self.studio.learn = None;
         self.panes[id].layer = None;
         self.panes[id].layer_image = None;
@@ -1693,6 +1718,8 @@ impl SymphosApp {
         let ids = self.open_panes();
         let slot = (0..self.panes.len()).find(|id| !ids.contains(id));
         if let Some(id) = slot {
+            self.scene_macros
+                .remove_component(self.panes[id].instance_id());
             self.panes[id] = ModulePane::new_with_palette(kind, self.appearance.default_palette);
             Some(id)
         } else if self.panes.len() < MAX_PANES {
@@ -1723,6 +1750,7 @@ impl SymphosApp {
                 self.panes[target].audio_input = crate::signals::audio::Connection::Off;
             }
             self.panes[target].start_look(self.appearance.default_palette);
+            self.scene_macros.ensure_instrument(&self.panes, target);
             self.panes[target].reset();
             self.selected_pane = target;
             self.pane_highlighted = true;
@@ -1741,6 +1769,7 @@ impl SymphosApp {
             }
             self.selected_pane = id;
             self.pane_highlighted = true;
+            self.scene_macros.add_starters(&self.panes, id);
             if self.studio.mixer || self.panes.iter().any(|pane| pane.layer.is_some()) {
                 self.ensure_mix_layers();
                 if let Some(layer) = &mut self.panes[id].layer {
@@ -2080,14 +2109,19 @@ impl SymphosApp {
                     })
                     .collect();
                 self.tiles = Some(layout.clone());
+                self.scene_macros.localize(&self.panes, &self.open_panes());
                 self.selected_pane = 0;
             }
             PresetContent::Layout(layout) => {
+                let old_len = self.panes.len();
                 self.tiles = Some(workspace::apply_layout(
                     &mut self.panes,
                     self.tiles.as_ref(),
                     layout,
                 ));
+                for i in old_len..self.panes.len() {
+                    self.scene_macros.add_starters(&self.panes, i);
+                }
                 if !self.open_panes().contains(&self.selected_pane) {
                     self.selected_pane = self.open_panes()[0];
                 }
@@ -2238,8 +2272,9 @@ impl SymphosApp {
         }
         crate::macros::publish_mapping(
             ui.ctx(),
-            (self.media_browser.scope, self.scenes.active_scene),
-            &self.scene_macros.slots,
+            self.macro_scope(),
+            self.scene_macros
+                .slots_for(&self.panes[self.selected_pane].target_context()),
         );
         for pane in &mut self.panes {
             pane.set_scene_macros(&self.scene_macros);
@@ -2297,6 +2332,20 @@ impl SymphosApp {
     }
 
     fn scene_macro_bar(&mut self, ui: &mut egui::Ui, rect: Rect) {
+        if self.tiles.is_none() || (self.studio.inspecting_mix && self.studio.fx_target.is_none()) {
+            ui.painter().text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                if self.tiles.is_none() {
+                    "Add an instrument to use macros"
+                } else {
+                    "Select an instrument to edit its macros"
+                },
+                egui::FontId::proportional(13.),
+                ui.visuals().weak_text_color(),
+            );
+            return;
+        }
         ui.data_mut(|d| {
             let key = egui::Id::new(crate::macros::INSPECT_SELECTION);
             if let Some(index) = self.inspecting_macro.filter(|_| self.sidebar_open) {
@@ -2309,8 +2358,8 @@ impl SymphosApp {
             ui,
             rect,
             &self.theme,
-            &format!("scene-{}", self.scenes.active_scene),
-            &mut self.panes,
+            &format!("instrument-{:?}", self.macro_scope()),
+            std::slice::from_mut(&mut self.panes[self.selected_pane]),
             self.appearance.show_panel_gaps,
         );
         if let Some(index) =
@@ -2675,7 +2724,7 @@ impl SymphosApp {
                 ui,
                 self.studio.scenes,
                 "Scenes",
-                "Launch scenes and play their macros",
+                "Launch and arrange scenes",
                 tab_width,
             )
             .clicked()
@@ -2810,7 +2859,7 @@ impl SymphosApp {
                     &mut sidebar,
                     index,
                     &self.theme,
-                    &mut self.panes,
+                    std::slice::from_mut(&mut self.panes[self.selected_pane]),
                     &self.signal_ui,
                 );
                 match action {
@@ -3070,10 +3119,12 @@ impl eframe::App for SymphosApp {
                     ));
                 }
             }
-            for (index, slot) in self.scene_macros.slots.iter().enumerate() {
-                if let (Some(id), Some(parameter), Some(target)) =
-                    (slot.signal, &slot.parameter, &slot.target)
-                {
+            for (index, slot) in self.scene_macros.all_slots().enumerate() {
+                let index = index % 12;
+                let Some(id) = slot.signal else {
+                    continue;
+                };
+                for (target, parameter, _) in slot.routes() {
                     panel.consumers.entry(id).or_default().push(format!(
                         "Macro {} · {} · {}",
                         index + 1,
@@ -3244,17 +3295,26 @@ impl eframe::App for SymphosApp {
             }
             self.finish_edit();
         }
-        if let Some(snapshot) = self.midi_runtime.as_ref().map(|m| m.snapshot.load_full()) {
+        if self.tiles.is_some()
+            && let Some(snapshot) = self.midi_runtime.as_ref().map(|m| m.snapshot.load_full())
+        {
             let binding_edit = self.midi_controller.pending_change(ui.ctx(), &snapshot);
             if binding_edit {
                 self.begin_edit(true);
             }
-            if self.midi_controller.update(
-                ui.ctx(),
-                &snapshot,
-                &mut self.scene_macros.midi,
-                &mut self.panes,
-            ) {
+            let (midi, slots) = self
+                .scene_macros
+                .midi_and_slots(&self.panes[self.selected_pane].target_context());
+            let active_slots: &mut [_] =
+                if self.studio.inspecting_mix && self.studio.fx_target.is_none() {
+                    &mut []
+                } else {
+                    slots
+                };
+            if self
+                .midi_controller
+                .update(ui.ctx(), &snapshot, midi, active_slots, &mut self.panes)
+            {
                 self.finish_edit();
             }
         }
@@ -4050,6 +4110,46 @@ mod workspace_interaction_tests {
     }
 
     #[test]
+    fn instruments_keep_independent_macros_and_recall_preserves_deliberate_edits() {
+        use crate::scenes::Action;
+        let mut app = app();
+        app.scene_action(Action::New);
+        app.add_component(ModuleKind::Filament, 0, Edge::Right);
+        let first = app.panes[app.selected_pane].target_context();
+        app.add_component(ModuleKind::Sphere, 0, Edge::Right);
+        let second = app.panes[app.selected_pane].target_context();
+        assert_eq!(
+            app.scene_macros.slots_for(&first)[0].name.as_deref(),
+            Some("Reach")
+        );
+        assert_eq!(
+            app.scene_macros.slots_for(&second)[0].name.as_deref(),
+            Some("Displacement")
+        );
+        app.scene_macros.slots_for_mut(&second)[3] = Default::default();
+        app.add_component(ModuleKind::Tunnel, 0, Edge::Center);
+        let third = app.panes[app.selected_pane].target_context();
+        assert_eq!(
+            app.scene_macros.slots_for(&third)[1].name.as_deref(),
+            Some("Flight speed")
+        );
+        for target in [first, second, third] {
+            assert!(
+                app.scene_macros
+                    .slots_for(&target)
+                    .iter()
+                    .flat_map(|s| s.routes())
+                    .all(|(t, _, _)| *t == target)
+            );
+        }
+        let before = app.scene_macros.clone();
+        let id = app.scenes.active_scene;
+        app.scene_action(Action::New);
+        app.scene_action(Action::Switch(id));
+        assert_eq!(app.scene_macros, before);
+    }
+
+    #[test]
     fn unknown_visualizer_survives_editor_save_and_install() {
         use crate::visualizer_catalog::contours;
         let dir =
@@ -4076,7 +4176,17 @@ mod workspace_interaction_tests {
         app.open_project(&copy);
         assert_eq!(app.scenes.current().unwrap().name, "Second rehearsal");
         assert_eq!(app.panes[1].kind, ModuleKind::Oscilloscope);
-        assert_eq!(app.scene_macros, bindings);
+        let mut original = app.scene_macros.clone();
+        assert_eq!(
+            original
+                .slots_for(&app.panes[1].target_context())
+                .iter()
+                .filter(|s| s.starter.is_some())
+                .count(),
+            6
+        );
+        original.remove_component(app.panes[1].instance_id());
+        assert_eq!(original, bindings);
         assert_eq!(app.panes[0].external.active_record().unwrap(), &record);
         assert!(contours::install(&pack, &dir, Some((id, 2))).is_err());
         assert!(record.package().is_none());
@@ -5568,7 +5678,7 @@ mod workspace_interaction_tests {
     }
 
     #[test]
-    fn scene_macros_bind_across_components_and_survive_selection_and_scene_recall() {
+    fn macro_dock_follows_pane_selection_and_preserves_both_banks_on_recall() {
         let mut app = app();
         let ctx = egui::Context::default();
         let now = Instant::now();
@@ -5610,9 +5720,20 @@ mod workspace_interaction_tests {
             first.target.as_ref().unwrap().pane,
             app.panes[0].instance_id()
         );
-        app.selected_pane = 1;
+        app.panes[1].kind = ModuleKind::Filament;
+        app.scene_macros.add_starters(&app.panes, 1);
+        app.inspect_panel(1);
         let out = workspace_frame(&mut app, &ctx, now, vec![]);
+        let shows = |out: &egui::FullOutput, label: &str| {
+            out.shapes
+                .iter()
+                .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.job.text == label))
+        };
+        assert!(shows(&out, "Reach"));
         assert_eq!(app.scene_macros.slots[0], first);
+        app.inspect_panel(0);
+        let out = workspace_frame(&mut app, &ctx, now, vec![]);
+        assert!(!shows(&out, "Reach"));
         let dock_top = ctx
             .read_response(egui::Id::new("macros-resize"))
             .unwrap()
@@ -5653,26 +5774,10 @@ mod workspace_interaction_tests {
         );
         assert!(crate::macros::get(&app.panes[0].copy_settings(), "height").unwrap() > target_base);
         assert_eq!(app.panes[1].copy_settings(), other_settings);
-        let spec = crate::macros::ParameterSpec {
-            field: "height".into(),
-            label: "Height".into(),
-            min: 0.0,
-            max: 10.0,
-            safe_min: 0.0,
-            safe_max: 10.0,
-            default: 1.0,
-            integer: false,
-            logarithmic: false,
-            scale: 1.0,
-        };
-        app.panes[1].kind = ModuleKind::Waterfall;
-        app.scene_macros.slots[1].parameter = Some(spec);
-        app.scene_macros.slots[1].target = Some(crate::macros::ParameterContext {
-            external_id: None,
-            pane: app.panes[1].instance_id().to_owned(),
-            kind: ModuleKind::Waterfall,
-        });
-        app.scene_macros.slots[1].name = Some("Second panel lift".into());
+        app.scene_macros.localize(&app.panes, &app.open_panes());
+        app.scene_macros
+            .slots_for_mut(&app.panes[1].target_context())[1]
+            .name = Some("Second panel lift".into());
         let bank = app.scene_macros.clone();
         app.scenes.store(app.capture_scene());
         app.scene_action(crate::scenes::Action::New);
@@ -5701,11 +5806,17 @@ mod workspace_interaction_tests {
         assert!(macros.as_ref().unwrap().valid(panes));
         let target = app.scene_macros.slots[0].target.clone().unwrap();
         app.close_pane(0);
-        assert!(app.scene_macros.slots[0].parameter.is_none());
-        assert!(app.scene_macros.slots[1].parameter.is_some());
-        assert_ne!(
-            app.scene_macros.slots[1].target.as_ref().unwrap().pane,
-            target.pane
+        assert!(
+            app.scene_macros
+                .slots_for(&target)
+                .iter()
+                .all(|s| s.parameter.is_none())
+        );
+        assert_eq!(
+            app.scene_macros.slots_for(&app.panes[1].target_context())[1]
+                .name
+                .as_deref(),
+            Some("Second panel lift")
         );
     }
 
@@ -6362,7 +6473,7 @@ mod workspace_interaction_tests {
         let copied_id = app.panes[new].instance_id().to_owned();
         assert!(
             app.scene_macros
-                .slots
+                .slots_for(&app.panes[new].target_context())
                 .iter()
                 .any(|s| s.target.as_ref().is_some_and(|t| t.pane == copied_id))
         );
@@ -6503,6 +6614,7 @@ mod workspace_interaction_tests {
     fn scene_library_saves_full_setups_and_loads_without_overwriting_project_scenes() {
         use crate::scenes::library::{Command, Selection};
         let mut app = app();
+        app.scene_macros.localize(&app.panes, &app.open_panes());
         let dir =
             std::env::temp_dir().join(format!("symphos-scene-library-app-{}", std::process::id()));
         app.storage.dir = dir.clone();
@@ -6580,6 +6692,7 @@ mod workspace_interaction_tests {
     fn saving_presets_activates_names_tracks_real_edits_and_keeps_every_library_version() {
         use crate::scenes::library::{Command, Presets, Selection};
         let mut app = app();
+        app.scene_macros.localize(&app.panes, &app.open_panes());
         let dir = std::env::temp_dir().join(format!(
             "symphos-preset-versions-{}",
             std::time::SystemTime::now()
@@ -6684,7 +6797,10 @@ mod workspace_interaction_tests {
             app.scenes.current().unwrap().display_name(),
             "Velvet Lunar Drift"
         );
-        assert_eq!(app.scene_macros.slots[0].name, None);
+        assert_eq!(
+            app.scene_macros.slots[0].name.as_deref(),
+            Some("Peak height")
+        );
         assert_eq!(app.scenes.current().unwrap().note, "Artist — First song");
         app.scene_library_command(Command::Save("Soft River Bloom".into(), String::new()));
         assert_eq!(

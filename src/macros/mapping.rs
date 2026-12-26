@@ -1,5 +1,5 @@
 //! Click-to-map consumes the same validated parameter contract as drag and MIDI.
-use super::{ParameterDrag, Slot, scene::SceneMacros, slot_title};
+use super::{ParameterDrag, Slot, slot_title};
 use crate::{help::HoverHelp, modules::ModulePane};
 use egui::{Context, Id, Ui};
 use std::sync::Arc;
@@ -127,10 +127,10 @@ pub(crate) fn mapped_slot(
     target: &super::ParameterContext,
     field: &str,
 ) -> Option<usize> {
-    context(ctx)?.slots.iter().position(|slot| {
-        slot.target.as_ref() == Some(target)
-            && slot.parameter.as_ref().is_some_and(|p| p.field == field)
-    })
+    context(ctx)?
+        .slots
+        .iter()
+        .position(|slot| slot.contains(target, field))
 }
 
 /// Called by every numeric inspector context menu. An opening click never edits a slot.
@@ -138,13 +138,10 @@ pub(crate) fn parameter_menu(ui: &mut Ui, payload: &ParameterDrag) {
     let Some(state) = context(ui.ctx()) else {
         return;
     };
-    let mapped = state.slots.iter().position(|slot| {
-        slot.target.as_ref() == Some(&payload.context)
-            && slot
-                .parameter
-                .as_ref()
-                .is_some_and(|p| p.field == payload.spec.field)
-    });
+    let mapped = state
+        .slots
+        .iter()
+        .position(|slot| slot.contains(&payload.context, &payload.spec.field));
     if let Some(index) = mapped
         && ui.button(format!("Show Macro {}", index + 1)).clicked()
     {
@@ -169,9 +166,15 @@ pub(crate) fn parameter_menu(ui: &mut Ui, payload: &ParameterDrag) {
                 format!("{} · Empty", index + 1)
             };
             if ui
-                .selectable_label(mapped == Some(index), title)
+                .add_enabled(
+                    !slot.full() && !slot.contains(&payload.context, &payload.spec.field),
+                    egui::Button::selectable(
+                        slot.contains(&payload.context, &payload.spec.field),
+                        title,
+                    ),
+                )
                 .help_text(if slot.parameter.is_some() {
-                    "Replace the parameter while retaining the slot's modulation and color."
+                    "Add this destination to the macro and share its modulation source."
                 } else {
                     "Assign to this slot."
                 })
@@ -201,7 +204,7 @@ pub(crate) fn cancel_mapping_shortcut(ctx: &Context) -> bool {
 pub(crate) fn process_mapping_request(
     ctx: &Context,
     scene: (u64, u64),
-    macros: &mut SceneMacros,
+    slots: &mut [Slot; 12],
     panes: &[ModulePane],
 ) -> Option<MappingOutcome> {
     let message = ctx.data_mut(|d| {
@@ -215,7 +218,7 @@ pub(crate) fn process_mapping_request(
     }
     let command = message.filter(|m| m.scene == scene)?.request;
     let result = match command {
-        Request::Arm(index) if index < macros.slots.len() => {
+        Request::Arm(index) if index < slots.len() => {
             if state.armed == Some(index) {
                 state.armed = None;
                 MappingOutcome::Cancelled
@@ -224,7 +227,7 @@ pub(crate) fn process_mapping_request(
                 MappingOutcome::Armed
             }
         }
-        Request::Assign(index, payload) if index < macros.slots.len() => {
+        Request::Assign(index, payload) if index < slots.len() => {
             let pane = panes
                 .iter()
                 .find(|pane| pane.target_context() == payload.context)?;
@@ -232,14 +235,23 @@ pub(crate) fn process_mapping_request(
             if !payload.spec.valid() || super::get(&settings, &payload.spec.field).is_none() {
                 return None;
             }
-            let slot = &mut macros.slots[index];
-            slot.parameter = Some(payload.spec);
-            slot.target = Some(payload.context);
+            let slot = &mut slots[index];
+            if slot.full() {
+                return None;
+            }
+            let travel = slot.initial_travel(&payload, |target, spec| {
+                let settings = panes
+                    .iter()
+                    .find(|p| p.instance_id() == target.pane)?
+                    .target_settings(target)?;
+                super::get(&settings, &spec.field)
+            });
+            slot.add_destination(&payload, travel);
             state.armed = None;
-            state.slots = Arc::new(macros.slots.clone());
+            state.slots = Arc::new(slots.clone());
             MappingOutcome::Assigned(index)
         }
-        Request::Reveal(index) if index < macros.slots.len() => {
+        Request::Reveal(index) if index < slots.len() => {
             state.armed = None;
             MappingOutcome::Reveal(index)
         }
@@ -260,7 +272,7 @@ mod tests {
     #[test]
     fn stale_mapping_requests_never_change_a_new_scene_and_cancel_keeps_slot() {
         let ctx = Context::default();
-        let mut macros = SceneMacros::default();
+        let mut macros = crate::macros::scene::SceneMacros::default();
         let pane = ModulePane::new(ModuleKind::Waterfall);
         let payload = ParameterDrag {
             context: pane.target_context(),
@@ -282,27 +294,27 @@ mod tests {
         publish_mapping(&ctx, (1, 1), &macros.slots);
         arm(&ctx, 0);
         assert!(matches!(
-            process_mapping_request(&ctx, (1, 1), &mut macros, std::slice::from_ref(&pane)),
+            process_mapping_request(&ctx, (1, 1), &mut macros.slots, std::slice::from_ref(&pane)),
             Some(MappingOutcome::Armed)
         ));
         map_clicked_parameter(&ctx, payload.clone());
         publish_mapping(&ctx, (1, 2), &macros.slots);
         assert!(
-            process_mapping_request(&ctx, (1, 2), &mut macros, std::slice::from_ref(&pane))
+            process_mapping_request(&ctx, (1, 2), &mut macros.slots, std::slice::from_ref(&pane))
                 .is_none()
         );
         assert!(macros.slots[0].parameter.is_none());
         arm(&ctx, 0);
-        process_mapping_request(&ctx, (1, 2), &mut macros, std::slice::from_ref(&pane));
+        process_mapping_request(&ctx, (1, 2), &mut macros.slots, std::slice::from_ref(&pane));
         request(&ctx, Request::Cancel);
         assert!(matches!(
-            process_mapping_request(&ctx, (1, 2), &mut macros, std::slice::from_ref(&pane)),
+            process_mapping_request(&ctx, (1, 2), &mut macros.slots, std::slice::from_ref(&pane)),
             Some(MappingOutcome::Cancelled)
         ));
         assert!(armed_slot(&ctx).is_none());
         request(&ctx, Request::Assign(0, payload));
         assert!(matches!(
-            process_mapping_request(&ctx, (1, 2), &mut macros, std::slice::from_ref(&pane)),
+            process_mapping_request(&ctx, (1, 2), &mut macros.slots, std::slice::from_ref(&pane)),
             Some(MappingOutcome::Assigned(0))
         ));
         assert_eq!(macros.slots[0].signal, Some(42));

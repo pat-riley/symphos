@@ -37,7 +37,7 @@ const BINDINGS: &[Binding] = &[
         key: Key::B,
         modifiers: Modifiers::COMMAND,
         label: "Ctrl + B",
-        description: "Show / hide scene macros",
+        description: "Show / hide instrument macros",
     },
     Binding {
         action: Action::CopySettings,

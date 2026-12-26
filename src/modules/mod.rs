@@ -1517,29 +1517,22 @@ impl ModulePane {
     pub(crate) fn set_scene_macros(&mut self, macros: &crate::macros::scene::SceneMacros) {
         if self.kind == ModuleKind::External {
             self.scene_macros = Some(crate::macros::scene::state_for(
-                &macros.slots,
+                macros.slots_for(&self.target_context()),
                 &self.target_context(),
             ));
             return;
         }
+        let slots = macros.slots_for(&self.target_context());
         let state = self
             .scene_macros
             .get_or_insert_with(crate::macros::State::default);
         // Only the active visualizer's bank can be consumed by drawing. Reuse
         // the allocated state and synchronize its twelve slots in one pass.
         let bank = &mut state.banks[self.kind as usize];
-        for (destination, source) in bank.iter_mut().zip(&macros.slots) {
-            if source
-                .target
-                .as_ref()
-                .is_some_and(|target| target.pane == self.instance_id && target.kind == self.kind)
-            {
-                if destination != source {
-                    destination.clone_from(source);
-                }
-            } else if destination.parameter.is_some() || destination.target.is_some() {
-                *destination = crate::macros::Slot::default();
-            }
+        for (destination, source) in bank.iter_mut().zip(slots) {
+            source.project_into(destination, |t| {
+                t.pane == self.instance_id && t.kind == self.kind && t.external_id.is_none()
+            });
         }
     }
     fn performance_state(&self) -> &crate::macros::State {

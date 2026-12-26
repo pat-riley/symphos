@@ -431,18 +431,6 @@ impl SymphosApp {
         // Copies always have a distinct identity; replacement retains its destination
         // identity so Undo, MIDI targets, and other panes never alias the source.
         let destination_id = self.panes[id].instance_id().to_owned();
-        let reusable: Vec<_> = self
-            .scene_macros
-            .slots
-            .iter()
-            .enumerate()
-            .filter(|(_, slot)| {
-                slot.target
-                    .as_ref()
-                    .is_some_and(|t| t.pane == destination_id)
-            })
-            .map(|(i, _)| i)
-            .collect();
         self.scene_macros.remove_component(&destination_id);
         state.instance_id = destination_id.clone();
         if edge == Edge::Center {
@@ -482,29 +470,11 @@ impl SymphosApp {
         }
         let mut skipped = 0;
         if let Some(macros) = macros {
-            for mut slot in macros
-                .slots
-                .into_iter()
-                .filter(|s| s.target.as_ref().is_some_and(|t| t.pane == original_id))
-            {
-                let free = self
-                    .scene_macros
-                    .slots
-                    .iter()
-                    .enumerate()
-                    .position(|(i, s)| {
-                        s == &crate::macros::Slot::default()
-                            || (reusable.contains(&i) && s.target.is_none())
-                    });
-                if let Some(free) = free {
-                    slot.target.as_mut().unwrap().pane = destination_id.clone();
-                    self.scene_macros.slots[free] = slot;
-                } else {
-                    skipped += 1;
-                }
-            }
-            for mut mapping in macros
-                .midi
+            let mut macros = macros;
+            let mappings = std::mem::take(&mut macros.midi);
+            self.scene_macros
+                .paste_instruments(*macros, &destination_id);
+            for mut mapping in mappings
                 .into_iter()
                 .filter(|m| m.target.pane == original_id)
             {

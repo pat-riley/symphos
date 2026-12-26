@@ -74,6 +74,28 @@ fn macro_click_to_map_preserves_sources_and_undo_cross_scene_identity() {
     );
     assert_eq!(app.panes[0].copy_settings(), manual);
     assert!(app.capture_scene().validate());
+    settle_drawers(&mut app, &ctx, now);
+    let out = frame(&mut app, vec![]);
+    click(&mut app, text_pos(&out, "+ Add destination"));
+    assert_eq!(macros::armed_slot(&ctx), Some(0));
+    for _ in 0..5 {
+        frame(&mut app, vec![]);
+    }
+    let out = frame(&mut app, vec![]);
+    click(&mut app, text_pos(&out, "Length X"));
+    assert_eq!(
+        app.scene_macros.slots[0].destinations[0].parameter.field,
+        "length_x"
+    );
+    assert_eq!(
+        macros::mapped_slot(&ctx, &app.panes[0].target_context(), "length_x"),
+        Some(0)
+    );
+    assert_eq!(app.panes[0].copy_settings(), manual);
+    assert_eq!(app.scene_macros.slots[0].signal, Some(signal));
+    assert!(app.capture_scene().validate());
+    app.undo_edit(false);
+    assert!(app.scene_macros.slots[0].destinations.is_empty());
     app.undo_edit(false);
     assert!(app.scene_macros.slots[0].parameter.is_none());
     assert_eq!(app.scene_macros.slots[0].signal, Some(signal));
@@ -82,6 +104,8 @@ fn macro_click_to_map_preserves_sources_and_undo_cross_scene_identity() {
         app.scene_macros.slots[0].parameter.as_ref().unwrap().field,
         "height"
     );
+    app.undo_edit(true);
+    assert_eq!(app.scene_macros.slots[0].destinations.len(), 1);
     app.scene_action(crate::scenes::Action::New);
     assert!(
         app.scene_macros
@@ -95,6 +119,7 @@ fn macro_click_to_map_preserves_sources_and_undo_cross_scene_identity() {
         "height"
     );
     assert_eq!(app.scene_macros.slots[0].signal, Some(signal));
+    assert_eq!(app.scene_macros.slots[0].destinations.len(), 1);
 }
 
 #[test]

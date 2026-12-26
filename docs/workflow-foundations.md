@@ -18,6 +18,10 @@ state. Deleting and recreating a component necessarily recreates that runtime.
 
 ## Assigning macros
 
+Open **Macros** after adding an instrument. Try **+ Bass** on Particle Waves’ Scatter for
+audio modulation, or use **Connect…** to choose a source. See the
+[starter controls](performance-modulation.md#playing-the-starter-macros).
+
 Click **+ Map parameter** in an empty macro strip. The selected visualizer's
 inspector opens with eligible numeric labels highlighted. Click the parameter
 label to assign it, then choose its modulation source from the macro strip.
@@ -34,8 +38,9 @@ or LFO, or create a new one. The first available macro is proposed automatically
 
 ## Scene launcher and preset browser
 
-Open **Scenes** in the bottom bar to launch from a grid. On wider screens,
-the active scene’s macros remain visible beside the grid. A colored outline identifies the active scene.
+Open **Scenes** in the bottom bar to launch from a grid. The grid uses the full dock.
+Switch to **Macros** to play the selected pane. A colored header and play icon identify the active scene.
+The **New scene** pad creates a blank scene. Open **•••** for scene actions.
 Drag cards to rearrange the scene order. The grid follows the project's scene
 order. Every scene keeps its own identity, visualizers, routed audio and macros.
 Use Library for managing complete scenes and saved scene presets. Preview
@@ -52,7 +57,8 @@ Factory scene packs also show preview cards by collection.
 Enable the desired input under **Settings > MIDI**. Right-click a numeric
 component parameter or an assigned macro and choose **Learn MIDI controller**.
 Move an absolute knob, fader, or pad. The next supported message from an enabled
-input binds that component parameter; it does not create a signal channel.
+input binds that parameter or the entire knob. A learned knob maps the controller
+through each destination’s range and keeps its modulation source.
 
 Mappings are saved with the scene, address components by stable identity, and
 appear under Settings > MIDI. Mapped inspector fields display a small **M**.
@@ -66,10 +72,11 @@ zero. A controller that has not sent a new value does not continuously overwrite
 a manual edit. Relative encoders, pickup/soft takeover, scene launch bindings, and
 MIDI feedback to hardware remain future work.
 
-Learning from a macro currently binds its assigned parameter. Replacing that
-macro's target does not move an existing direct parameter binding. For a MIDI
-source that should pass through normalization, smoothing, and modulation strength,
-create a MIDI signal channel instead and connect it to the macro.
+MIDI Learn from a macro's menu follows the knob as you reorder it. Each
+destination also has its own Learn action under **Details**. Direct bindings
+stay on their parameter when you unlink it. To drive the entire group with
+normalization, smoothing and modulation strength, connect a MIDI signal
+channel to the macro.
 
 ## Visual signal processing
 
