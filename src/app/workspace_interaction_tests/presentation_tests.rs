@@ -56,7 +56,7 @@ fn mix_survives_portable_save_undo_and_layer_removal() {
 }
 
 #[test]
-fn layers_and_export_coexist_and_leave_other_docks_reachable() {
+fn browser_and_export_coexist_and_leave_other_docks_reachable() {
     let mut app = app();
     let ctx = egui::Context::default();
     app.output = crate::output::Window::new(None);
@@ -73,9 +73,11 @@ fn layers_and_export_coexist_and_leave_other_docks_reachable() {
         );
         workspace_frame(app, &ctx, now, vec![button(pos, false)]);
     };
-    click(&mut app, egui::Id::new("test-layers-tool"));
+    app.manager.library_open = true;
+    settle_drawers(&mut app, &ctx, now);
     assert!(
-        app.manager.browser_tab == workspace_ui::BrowserTab::Layers && app.manager.library_open
+        app.manager.browser_tab == workspace_ui::BrowserTab::Visualizers
+            && app.manager.library_open
     );
     click(&mut app, egui::Id::new(("test-dock-toggle", "Export")));
     assert!(app.recording.open);
@@ -96,22 +98,23 @@ fn layers_and_export_coexist_and_leave_other_docks_reachable() {
 #[test]
 #[ignore = "requires Metal or Vulkan to render the editor and both previews"]
 fn render_export_editor() {
-    render_studio("export", workspace_ui::BrowserTab::Layers);
+    render_studio("export", workspace_ui::BrowserTab::Visualizers);
 }
 
 #[test]
 #[ignore = "requires Metal or Vulkan"]
 fn render_linked_macros() {
-    render_studio("linked-macros", workspace_ui::BrowserTab::Layers);
+    render_studio("linked-macros", workspace_ui::BrowserTab::Visualizers);
 }
 
 #[test]
 #[ignore = "requires Metal or Vulkan"]
 fn render_mixer_editor() {
-    render_studio("mixer", workspace_ui::BrowserTab::Layers);
+    render_studio("browser", workspace_ui::BrowserTab::Visualizers);
+    render_studio("mixer", workspace_ui::BrowserTab::Visualizers);
     render_studio("colors", workspace_ui::BrowserTab::Colors);
-    render_studio("scenes", workspace_ui::BrowserTab::Layers);
-    render_studio("starters", workspace_ui::BrowserTab::Layers);
+    render_studio("scenes", workspace_ui::BrowserTab::Visualizers);
+    render_studio("starters", workspace_ui::BrowserTab::Visualizers);
 }
 
 #[test]
@@ -125,14 +128,14 @@ fn render_pane_audio_editor() {
         "docked",
         "master-inspector",
     ] {
-        render_studio(name, workspace_ui::BrowserTab::Layers);
+        render_studio(name, workspace_ui::BrowserTab::Visualizers);
     }
 }
 
 #[test]
 #[ignore = "requires Metal or Vulkan"]
 fn render_pane_source_views() {
-    render_studio("pane-source-views", workspace_ui::BrowserTab::Layers);
+    render_studio("pane-source-views", workspace_ui::BrowserTab::Visualizers);
 }
 
 #[test]
@@ -380,6 +383,9 @@ fn render_studio(name: &str, tab: workspace_ui::BrowserTab) {
         } else {
             app.scene_macros.open = true;
         }
+    } else if name == "browser" {
+        app.theme = crate::theme::ThemeChoice::Live.resolve(&app.theme);
+        app.manager.reveal_instrument(ModuleKind::Spectrum);
     } else if name == "export" {
         app.toggle_export();
     } else {
@@ -422,7 +428,7 @@ fn render_studio(name: &str, tab: workspace_ui::BrowserTab) {
         // A pinned audience output must still allow a separate live Master view.
         app.output.follow = false;
     }
-    if name == "starters" {
+    if matches!(name, "starters" | "browser") {
         app.scene_macros.slots = Default::default();
         for i in app.open_panes() {
             app.scene_macros.add_starters(&app.panes, i);
@@ -481,7 +487,7 @@ fn render_studio(name: &str, tab: workspace_ui::BrowserTab) {
         let ctx = egui::Context::default();
         apply_style(&ctx, &app.theme);
         ctx.data_mut(|d| d.insert_temp(egui::Id::new("visual-output-format"), state.target_format));
-        if matches!(name, "linked-macros" | "starters" | "scenes") {
+        if matches!(name, "linked-macros" | "starters" | "scenes" | "browser") {
             ctx.data_mut(|d| {
                 d.insert_temp(
                     egui::Id::new(crate::signals::ui::CONTEXT_KEY),
@@ -1038,6 +1044,8 @@ fn master_switch_mixer_faders_and_left_tools_work_together() {
     assert_eq!(app.panes[0].layer.unwrap().opacity, 1.);
     click(&mut app, egui::Id::new(("mix-fader", Some(0usize))));
     assert!((app.panes[0].layer.unwrap().opacity - 0.5).abs() < 0.02);
+    app.manager.library_open = true;
+    settle_drawers(&mut app, &ctx, now);
     click(&mut app, egui::Id::new("test-colors-tool"));
     assert!(app.manager.browser_tab == workspace_ui::BrowserTab::Colors);
     click(&mut app, egui::Id::new(("test-dock-toggle", "Scenes")));
@@ -1441,7 +1449,10 @@ fn instrument_step_is_local_and_scene_grid_recalls_the_whole_performance() {
     workspace_frame(&mut app, &ctx, now, vec![]);
     let before = app.capture_scene();
     assert!(app.scene_macros.slots[0].parameter.is_some());
+    app.manager.library_open = true;
+    settle_drawers(&mut app, &ctx, now);
     click(&mut app, egui::Id::new(("instrument-step", 1isize)));
+    app.manager.library_open = false;
     assert_eq!(app.scenes.active_scene, active);
     let after = app.capture_scene();
     assert!(before.panes[0].settings != after.panes[0].settings);

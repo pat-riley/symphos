@@ -141,18 +141,6 @@ impl Asset {
             egui::TextureOptions::LINEAR,
         )
     }
-    pub(crate) fn thumbnail(&self) -> egui::ColorImage {
-        let [width, height] = self.size();
-        let scale = (96.0 / width.max(height) as f32).min(1.0);
-        let w = (width as f32 * scale).round().max(1.0) as usize;
-        let h = (height as f32 * scale).round().max(1.0) as usize;
-        let pixels = (0..h)
-            .flat_map(|y| {
-                (0..w).map(move |x| self.0.pixels.pixels[(y * height / h) * width + x * width / w])
-            })
-            .collect();
-        egui::ColorImage::new([w, h], pixels)
-    }
     pub(crate) fn starter() -> Self {
         static STARTER: OnceLock<Asset> = OnceLock::new();
         STARTER

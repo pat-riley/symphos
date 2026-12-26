@@ -861,6 +861,7 @@ mod tests {
         let mut content = PresetContent::Component(Box::new(settings));
         let deps = dependencies(&content, &project.signals);
         let preset = crate::workspace::Preset {
+            performance: None,
             audio_inputs: Vec::new(),
             id: "user:test".into(),
             name: "Test".into(),

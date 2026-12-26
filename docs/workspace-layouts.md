@@ -76,38 +76,16 @@ and the drag grip first, keeping fullscreen and close accessible; Inspect is alw
 
 ## Add components
 
-A slim tool rail stays along the left edge of the editor. Its **+** button opens
-or closes the visualizer browser beside it; the separate left-drawer icon in the
-top-left navigation opens or closes the current drawer. Beneath **+**, the
-picture icon opens **Media** for the current project. The tools share the same
-resizable drawer; selecting another tool switches its contents. Signals and
-Macros remain in the footer.
-The rail is hidden during pane fullscreen, and returns with the editor.
-
-The browser slides out beside the rail and retains its remembered resize width.
-Its header X closes the drawer while leaving the rail available. Every component
-is organized into one of these groups:
-
-- **Primitives:** Frequency spectrum, Waveform, Spectrogram, Stereometer and
-  Oscilloscope.
-- **3D Visualizations:** 3D Waterfall, 3D Sphere, 3D Cylinder, 3D Rings, 3D Rings 2, Lotus Flower
-  and Strata.
-- **Particles & Flow:** Flux, Orbital, Particle Waves and Spectral Bloom.
-- **Surfaces & Patterns:** Veroni, Cymatics and Cymatics 2.
-- **Shader Visuals:** MilkDrop.
-
-Each category header can be collapsed or expanded and remembers its state while
-using the editor. Dividers separate categories; individual visualizer rows have
-no divider lines. Each single-line row shows an icon, name and six-dot drag grip,
-with the same surfaces as the inspector. Descriptions remain available on
-hover. Categories organize the browser without changing saved component IDs,
-settings or layout order.
+Use the top-left sidebar icon to open the resizable [Browser](library.md).
+Under **Visualizers**, expand a category and click an instrument to reveal its
+presets. Use **All Presets** to browse across instruments. Press **⌘F** on
+macOS or **Ctrl+F** elsewhere to search the current section.
 
 Veroni, Strata, and Flux share the [Audio mappings inspector](audio-modulation.md)
 for selecting frequency bands, routing them to specific movements or appearance,
 and editing graphical attack/decay/sustain/release envelopes.
 
-- Click a component row to add that visualization beside the selected pane.
+- Double-click an instrument or preset to add it beside the selected pane.
 - Drag a row to a pane edge to add a new split there.
 - Drag a row to a pane center to replace its visualization.
 
@@ -119,27 +97,13 @@ histories.
 
 ## Project media
 
-**Media** is a generic project asset browser. It starts with the bundled starter
-image in every project and lists uploaded images with thumbnails, filenames,
-dimensions and the scenes referencing them. Embedded texture files and other
-registered project files are listed with their names, types and sizes, including
-GIFs and videos. Browsing never assigns media to a visualization.
+Open **Media** to see project assets and reusable library files together.
+Double-click an image or video to create a pane. Right-click a shared file
+and choose **Add to current project** to collect it without changing the layout.
 
-In an inspector, **Choose image…** opens Media in image-picking mode. Click an
-image to assign it to the inspector that requested it; the browser itself does
-not name the visualizer. Press **Esc**, close the drawer or click a rail tool to
-cancel picking. **Upload image…** remains the inspector's route for importing a
-new file from the computer. Image selection uses the formats supported by that
-inspector; listing GIF/video files does not add playback to a visualizer.
-
-The starter stays available without embedding another copy in the project.
-Uploaded images remain available when replaced, disconnected or undone, and
-across scene switches. Unreferenced imports are stored in the project catalog;
-referenced images retain their existing scene storage, avoiding another catalog
-copy. New/Open Project resets the browser and scopes pending imports to their
-original project. Thumbnail textures are small, cached and generated only for
-visible images. Existing projects default to an empty import catalog and recover
-their images from scene settings. Project document size limits still apply.
+In an inspector, **Choose image…** opens the browser in image-picking mode.
+Click an image to assign it to that inspector. Press **Esc** or close the
+browser to cancel. See [Project media](media.md) for file storage and playback.
 
 ## Veroni visualizer
 
@@ -296,8 +260,8 @@ receive default Flux settings.
 
 ## Scenes and reusable presets
 
-Choose a channel in the top bar or click its pane. The preset name opens the
-**Instrument presets** browser for that visualizer. Use the arrows to step through
+Select a pane and open the [Browser](library.md). Click its preset name to
+reveal that instrument’s presets. Use the arrows to step through
 compatible looks. A dot beside the name marks edits. The Save icon captures just
 that instrument. Each save gets a fresh, editable name and optional song note.
 

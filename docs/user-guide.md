@@ -28,7 +28,7 @@
   and retry. Opening another project or starting a template prompts to save
   unsaved edits. Saved projects keep one previous valid revision; use File →
   Recover Previous Save to open that revision as an unsaved recovery copy.
-- Choose an instrument and its preset at the top. The Save icon saves that
+- Select a pane and open the [Browser](library.md). The Save icon saves that
   instrument. **Scenes** in the bottom bar opens a performance grid with
   one-click launches and drag reordering. **Save scene…** captures the full
   setup for reuse. **File → Save Project** keeps the entire scene collection.
@@ -45,7 +45,7 @@
 - [Creative Undo/Redo, MIDI Learn, and visual signal processing](workflow-foundations.md)
   support grouped edits, absolute controller mappings, and a floating signal editor.
 - [Export](live-recording.md) records the clean output with stereo audio as MP4
-  on macOS at a 30, 60 or 120 FPS target. Use [Layers](output-performance.md#layers)
+  on macOS at a 30, 60 or 120 FPS target. Use [Mixer](output-performance.md#build-a-composition)
   to mix scene visualizers and keep one take running through scene changes.
 - **Fine-tune response** in the artistic sketch inspector shows two seconds of
   input and visual drive. Auto sensitivity follows recording level; choose Punch,
@@ -165,7 +165,7 @@ pane. Turn off **View → Pane Headers on Hover**, or **Settings → Display & L
 → Pane titles and controls → Show only on hover**, to keep them visible. This
 preference is saved on this computer. Hovering does not resize the visualization.
 
-Use **+** in the left rail to browse visualizers. Click to add beside the selected
+Open the [Browser](library.md) at the top left. Double-click a row to add beside the selected
 pane, or drag to an edge to split and to the center to replace. Drag any divider
 to resize its neighboring sections; double-click a divider to equalize that split.
 Close a pane with its header X and its neighbor fills the space. Drag a pane's
@@ -369,7 +369,7 @@ Level bars show RMS with live and retained peak markers. Left, Right, and Mix
 maxima are held independently, clipping latches visibly, and both can be reset
 from Settings → Analysis & Meters or by restarting capture. Mixed levels are measured from the
 summed signal, including phase cancellation. Waveform time
-windows are independent of the FFT capture window. The borderless plus button at the top left toggles the component browser;
+windows are independent of the FFT capture window. The top-left sidebar icon toggles the Browser and
 the outline icon at the top right toggles the inspector. Audio source selection is in **Settings → Audio**.
 
 **Symphos → Settings…** (Cmd+, on macOS; File → Settings… on other desktops) opens

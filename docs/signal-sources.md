@@ -318,13 +318,11 @@ one reuses only matching sources already in the project; unavailable dependencie
 are unassigned and disabled. Presets do not import sources. Layout-only presets
 contain geometry only. Opening a project or recalling a scene explicitly restores its saved source
 bank and mappings together. Source edits in one scene do not affect other scenes. Reaction presets preserve the user's source assignments. Use **View → Layouts & Full Views…** for workspace presets.
-Instrument presets live in the top bar and the component inspector.
+Instrument presets live in the [Browser](library.md).
 
 The recovery workspace retains every scene and the current project path across
 app restarts. New/Open Project offers Save all scenes, Discard changes, or Cancel
-when the current project has edits. Future project media will be owned by the
-project and referenced by scenes; media import/collection and crossfades are not
-implemented in this pass.
+when the current project has edits. See [Project media](media.md) for collection and storage.
 
 ## Validation
 

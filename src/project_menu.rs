@@ -483,6 +483,7 @@ unsafe extern "C" {
     fn symphos_project_choose(
         save: std::ffi::c_int,
         initial: *const std::ffi::c_char,
+        preset: std::ffi::c_int,
     ) -> *mut std::ffi::c_char;
     fn symphos_project_path_free(path: *mut std::ffi::c_char);
 }
@@ -655,10 +656,15 @@ pub fn show(
 }
 #[cfg(target_os = "macos")]
 pub fn choose(save: bool, initial: &str) -> Option<std::path::PathBuf> {
+    choose_json(save, initial, false)
+}
+#[cfg(target_os = "macos")]
+pub fn choose_json(save: bool, initial: &str, preset: bool) -> Option<std::path::PathBuf> {
     let path = std::ffi::CString::new(initial).ok()?;
     // SAFETY: called on the main thread; input lives across the call. The bridge
     // returns null on cancel or an owned NUL-terminated UTF-8 allocation.
-    let selected = unsafe { symphos_project_choose(i32::from(save), path.as_ptr()) };
+    let selected =
+        unsafe { symphos_project_choose(i32::from(save), path.as_ptr(), i32::from(preset)) };
     if selected.is_null() {
         return None;
     }

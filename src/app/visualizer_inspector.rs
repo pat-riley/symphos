@@ -103,7 +103,8 @@ impl SymphosApp {
             ui.close();
         }
         if ui.button("Browse instrument presets…").clicked() {
-            self.manager.open_presets(Scope::Component);
+            self.manager
+                .reveal_instrument(self.panes[self.selected_pane].kind);
             ui.close();
         }
         ui.separator();

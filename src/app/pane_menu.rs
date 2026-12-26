@@ -550,8 +550,6 @@ impl SymphosApp {
                 } else {
                     self.toggle_layer(index);
                 }
-                self.manager.browser_tab = workspace_ui::BrowserTab::Layers;
-                self.manager.library_open = true;
             }
             Action::Delete => self.close_pane(index),
             Action::Reset => self.panes[index].reset_settings(),

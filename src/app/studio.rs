@@ -214,7 +214,7 @@ impl SymphosApp {
     }
 
     pub(super) fn colors_drawer(&mut self, ui: &mut egui::Ui, rect: Rect) {
-        let (mut body, close) = workspace_ui::browser_frame(ui, rect, &self.theme, "Colors");
+        let (mut body, close) = workspace_ui::browser_frame(ui, rect, &self.theme, "Gradients");
         if close {
             self.manager.library_open = false;
         }

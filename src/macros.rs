@@ -136,6 +136,24 @@ fn bank_index(kind: ModuleKind) -> usize {
     }
 }
 impl Slot {
+    pub(crate) fn valid_for_preset(&self, settings: &ModuleSettings) -> bool {
+        let mut seen = std::collections::HashSet::new();
+        self.controller.is_none()
+            && self.signal.is_none()
+            && self.controls_valid()
+            && self.parameter.is_some() == self.target.is_some()
+            && (self.parameter.is_some() || self.destinations.is_empty())
+            && self.destinations.len() < destinations::LIMIT
+            && self.routes().all(|(t, p, travel)| {
+                t.pane == "self"
+                    && t.kind == settings.kind()
+                    && t.external_id.is_none()
+                    && travel.valid()
+                    && p.valid()
+                    && seen.insert(&p.field)
+                    && get(settings, &p.field).is_some()
+            })
+    }
     fn controls_valid(&self) -> bool {
         self.starter.is_none_or(|role| role < 6)
             && self

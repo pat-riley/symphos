@@ -59,15 +59,15 @@ other visualizers, or use **View Master** in Mixer to enlarge the composed frame
 Use the restore icon or Escape to return to the editable layout. The separate
 output window can remain open while editing.
 
-Open **Layers** on the left or use **Mixer** at the bottom.
+Open **Mixer** at the bottom.
 Every scene visualizer appears automatically as a mixer channel. Double-click
-a mixer header or right-click a pane, layer or mixer header and choose **Rename
+a mixer header or right-click a pane or mixer header and choose **Rename
 channel…**. Channel names appear alongside the visualizer type in routing and
 preview menus. Names are saved with the scene. Existing
 compositions keep their saved visibility and blend settings. Use the eye
 control or the mixer channel’s **Visible** button to include a visualizer in Master.
 
-The Layers drawer shows the frontmost layer at the top. In Mixer, layers are
+In Mixer, layers are
 composited left to right. Drag their headers horizontally to reorder them, or
 drag a channel onto a pane to show its existing visualizer. Drop at a pane edge
 to move that channel to the new position. Click the channel header to inspect

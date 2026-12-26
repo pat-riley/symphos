@@ -14,10 +14,10 @@ use crate::theme::{AppTheme, AppearancePreferences};
 
 mod history;
 mod input_routing;
+mod library;
 mod master_pane;
 mod menu;
 mod mixer;
-mod navigation;
 mod pane_menu;
 mod presentation;
 mod project_browser;
@@ -248,7 +248,11 @@ impl SymphosApp {
             app.selected_pane = state.selected_pane;
             app.sidebar_open = state.sidebar_open;
             app.sidebar_width = state.sidebar_width;
-            app.library_width = state.library_width;
+            app.library_width = if state.library_width == 236. {
+                workspace_ui::LIBRARY_WIDTH
+            } else {
+                state.library_width
+            };
             // Older sessions can have independently resized Signals and Macros.
             let saved_dock_height = if state.macros_height == workspace::default_macros_height()
                 && state.signals_height != workspace::default_signals_height()
@@ -1893,6 +1897,7 @@ impl SymphosApp {
             if let Some(payload) = response.dnd_release_payload::<DragPayload>() {
                 match payload.as_ref() {
                     DragPayload::Component(kind) => self.add_component(*kind, 0, Edge::Right),
+                    DragPayload::Preset(id) => self.place_preset(id, 0, Edge::Right),
                     DragPayload::Media(media) => self.add_media(media.clone(), 0, Edge::Right),
                     _ => {}
                 }
@@ -1924,14 +1929,22 @@ impl SymphosApp {
                 let can_drop = !matches!(*payload, DragPayload::Mixer(None))
                     && !matches!(*payload, DragPayload::Pane(source) if source == id)
                     && (edge == Edge::Center
-                        || !matches!(*payload, DragPayload::Component(_) | DragPayload::Media(_))
+                        || !matches!(
+                            *payload,
+                            DragPayload::Component(_)
+                                | DragPayload::Preset(_)
+                                | DragPayload::Media(_)
+                        )
                         || self.open_panes().len() < MAX_PANES);
                 if can_drop {
                     let message = match (payload.as_ref(), edge) {
                         (DragPayload::Pane(_), Edge::Center) => "Swap panes",
-                        (DragPayload::Component(_) | DragPayload::Media(_), Edge::Center) => {
-                            "Replace component"
-                        }
+                        (
+                            DragPayload::Component(_)
+                            | DragPayload::Preset(_)
+                            | DragPayload::Media(_),
+                            Edge::Center,
+                        ) => "Replace component",
                         (DragPayload::Mixer(Some(_)), Edge::Center) => "Show channel here",
                         (DragPayload::Mixer(Some(_)), _) => "Move channel here",
                         (DragPayload::Mixer(None), _) => "Show Master here",
@@ -1990,6 +2003,7 @@ impl SymphosApp {
         if let Some((payload, target, edge)) = drop {
             match payload {
                 DragPayload::Component(kind) => self.add_component(kind, target, edge),
+                DragPayload::Preset(id) => self.place_preset(&id, target, edge),
                 DragPayload::Media(media) => self.add_media(media, target, edge),
                 DragPayload::Mixer(Some(source)) => {
                     if self.open_panes().contains(&source) {
@@ -2083,6 +2097,9 @@ impl SymphosApp {
                     return;
                 }
                 if pane.paste_settings(settings) {
+                    if let Some(bank) = preset.performance.take() {
+                        bank.apply(&mut self.scene_macros, pane);
+                    }
                     pane.instrument_preset = Some(id.to_owned());
                     pane.reset();
                 } else {
@@ -2134,7 +2151,35 @@ impl SymphosApp {
     fn manager_actions(&mut self, actions: Vec<workspace_ui::Action>) {
         for action in actions {
             match action {
+                workspace_ui::Action::ExportInstrument(id) => self.share_instrument(Some(&id)),
                 workspace_ui::Action::Apply(id) => self.apply_preset(&id),
+                workspace_ui::Action::NewPresetPane(id) => {
+                    self.place_preset(&id, self.selected_pane, Edge::Right)
+                }
+                workspace_ui::Action::ReplacePreset(id) => {
+                    self.place_preset(&id, self.selected_pane, Edge::Center)
+                }
+                workspace_ui::Action::Tag(id, i) => self.storage.tag(&id, i),
+                workspace_ui::Action::NameCollection(i, label) => {
+                    self.storage.browser.names[i as usize] = label;
+                    self.storage.save_library();
+                }
+                workspace_ui::Action::PickMedia(media) => self.apply_picked_media(media),
+                workspace_ui::Action::AddMedia(media) => {
+                    self.add_media(media, self.selected_pane, Edge::Right)
+                }
+                workspace_ui::Action::Collect(asset) => {
+                    if !self
+                        .scenes
+                        .media
+                        .iter()
+                        .any(|entry| matches!(entry,crate::media::Resource::Disk(a) if a==&asset))
+                        && !crate::media::remember_asset(&mut self.scenes.media, asset)
+                    {
+                        self.storage.notice = Some("The project media library is full.".into());
+                    }
+                }
+                workspace_ui::Action::Keep(asset) => self.storage.keep_media(asset),
                 workspace_ui::Action::Add(kind) => {
                     self.add_component(kind, self.selected_pane, Edge::Right);
                     self.inspecting_signal = false;
@@ -2158,6 +2203,14 @@ impl SymphosApp {
                                 .bank,
                         );
                         let preset = workspace::Preset {
+                            performance: (scope == Scope::Component
+                                && self.panes[self.selected_pane].kind != ModuleKind::External)
+                                .then(|| {
+                                    workspace::Performance::capture(
+                                        &self.scene_macros,
+                                        &self.panes[self.selected_pane],
+                                    )
+                                }),
                             audio_inputs: self
                                 .signal_ui
                                 .lock()
@@ -2175,6 +2228,8 @@ impl SymphosApp {
                             Ok(()) => {
                                 if scope == Scope::Component {
                                     self.panes[self.selected_pane].instrument_preset = Some(id);
+                                    self.manager
+                                        .reveal_instrument(self.panes[self.selected_pane].kind);
                                 }
                                 self.manager.finish_save();
                             }
@@ -2200,6 +2255,7 @@ impl SymphosApp {
                 workspace_ui::Action::Favorite(id) => self.storage.toggle_favorite(&id),
                 workspace_ui::Action::Delete(id) => {
                     self.storage.favorites.remove(&id);
+                    self.storage.browser.colors.remove(&id);
                     self.storage.presets.retain(|p| p.id != id || p.factory());
                     if self.storage.active == id {
                         self.storage.active = "custom".into();
@@ -2225,8 +2281,9 @@ impl SymphosApp {
             )
         });
         self.poll_layer_image();
-        self.media_browser
-            .poll_import(ui.ctx(), &mut self.scenes.media);
+        if let Some(asset) = self.media_browser.poll_import(ui.ctx()) {
+            self.storage.keep_media(asset);
+        }
         for image in crate::media::take_imports(ui.ctx(), self.media_browser.scope) {
             crate::media::remember(&mut self.scenes.media, image);
         }
@@ -2397,12 +2454,6 @@ impl SymphosApp {
             Pos2::new(header.right() - right_width, header.top()),
             header.max,
         );
-        let half_width = (navigation.center().x - left.right() - 6.0)
-            .min(right.left() - navigation.center().x - 6.0);
-        let center = Rect::from_center_size(
-            Pos2::new(navigation.center().x, header.center().y),
-            Vec2::new((2.0 * half_width).min(620.0), header.height()),
-        );
         #[cfg(not(target_os = "macos"))]
         let mut menu_action = None;
         let mut tabs = workspace_ui::navigation_region(ui, left, "main-navigation", &self.theme);
@@ -2458,11 +2509,6 @@ impl SymphosApp {
         if signals_open && self.tiles.is_none() {
             self.inspecting_signal = true;
             self.inspecting_macro = None;
-        }
-        if center.width() > 180.0 {
-            let mut toolbar =
-                workspace_ui::navigation_region(ui, center, "instrument-toolbar", &self.theme);
-            self.instrument_toolbar(&mut toolbar);
         }
         let mut nav = workspace_ui::navigation_region(ui, right, "navbar", &self.theme);
         nav.horizontal_centered(|ui| {
@@ -2547,6 +2593,11 @@ impl SymphosApp {
             self.inspecting_signal = false;
         }
         // Preserve a usable canvas and footer when a narrow window cannot fit both drawers.
+        if !self.manager.modal_open()
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F))
+        {
+            self.manager.search_library();
+        }
         let inspector_open = self.sidebar_open
             && (!self.manager.library_open || rect.width() >= 856.)
             && (self.tiles.is_some() || self.inspecting_signal || self.inspecting_macro.is_some());
@@ -2554,47 +2605,6 @@ impl SymphosApp {
             Pos2::new(rect.left(), rect.bottom() - crate::global_bar::HEIGHT),
             rect.max,
         );
-        let rail = Rect::from_min_max(
-            Pos2::new(rect.left(), navigation.bottom()),
-            Pos2::new(rect.left() + workspace_ui::TOOL_RAIL_WIDTH, footer.top()),
-        );
-        let tools = workspace_ui::tool_rail(
-            ui,
-            rail,
-            self.manager.library_open,
-            self.manager.browser_tab,
-            &self.theme,
-        );
-        #[cfg(test)]
-        ui.data_mut(|data| {
-            data.insert_temp(
-                egui::Id::new("test-visualizer-tool"),
-                tools.visualizers.rect,
-            );
-            data.insert_temp(egui::Id::new("test-colors-tool"), tools.colors.rect);
-            data.insert_temp(egui::Id::new("test-layers-tool"), tools.layers.rect);
-            data.insert_temp(egui::Id::new("test-media-tool"), tools.media.rect)
-        });
-        if tools.visualizers.clicked() {
-            self.media_browser.picking_for = None;
-            self.manager
-                .toggle_browser(workspace_ui::BrowserTab::Visualizers);
-            if self.manager.library_open {
-                self.studio.master_view = false;
-            }
-        }
-        if tools.colors.clicked() {
-            self.manager
-                .toggle_browser(workspace_ui::BrowserTab::Colors);
-        }
-        if tools.layers.clicked() {
-            self.manager
-                .toggle_browser(workspace_ui::BrowserTab::Layers);
-        }
-        if tools.media.clicked() {
-            self.media_browser.picking_for = None;
-            self.manager.toggle_browser(workspace_ui::BrowserTab::Media);
-        }
         if !self.manager.library_open || self.manager.browser_tab != workspace_ui::BrowserTab::Media
         {
             self.media_browser.picking_for = None;
@@ -2603,7 +2613,7 @@ impl SymphosApp {
             drawer_openness(ui.ctx(), "component-browser", self.manager.library_open);
         let inspector_openness = drawer_openness(ui.ctx(), "inspector", inspector_open);
         let browser_bounds = Rect::from_min_max(
-            Pos2::new(rail.right(), navigation.bottom()),
+            Pos2::new(rect.left(), navigation.bottom()),
             Pos2::new(rect.right(), footer.top()),
         );
         let browser_width = egui::lerp(
@@ -2624,48 +2634,7 @@ impl SymphosApp {
                     .max_rect(library),
             );
             drawer.set_clip_rect(browser_bounds.intersect(ui.clip_rect()));
-            match self.manager.browser_tab {
-                workspace_ui::BrowserTab::Visualizers => {
-                    let actions = self.manager.library(
-                        &mut drawer,
-                        library,
-                        &self.theme,
-                        self.open_panes().len() < MAX_PANES,
-                    );
-                    self.manager_actions(actions);
-                }
-                workspace_ui::BrowserTab::Colors => self.colors_drawer(&mut drawer, library),
-                workspace_ui::BrowserTab::Layers => self.layers_drawer(&mut drawer, library),
-                workspace_ui::BrowserTab::Media => {
-                    let dropped = drawer.input(|i| {
-                        i.raw
-                            .dropped_files
-                            .iter()
-                            .map(|file| file.path().to_owned())
-                            .next()
-                    });
-                    if let Some(path) = dropped {
-                        self.media_browser.import(drawer.ctx(), path);
-                    }
-                    let catalog = crate::media::catalog(&self.scenes, &self.panes);
-                    let response =
-                        self.media_browser
-                            .show(&mut drawer, library, &self.theme, &catalog);
-                    if response.close {
-                        self.manager.library_open = false;
-                        self.media_browser.picking_for = None;
-                    }
-                    if let Some(image) = response.apply {
-                        self.apply_picked_media(workspace_ui::MediaPayload::Embedded(image));
-                    }
-                    if let Some(asset) = response.asset {
-                        self.apply_picked_media(workspace_ui::MediaPayload::Disk(asset));
-                    }
-                    if let Some(media) = response.add {
-                        self.add_media(media, self.selected_pane, Edge::Right);
-                    }
-                }
-            }
+            self.library_browser(&mut drawer, library);
         }
         let content_bounds = Rect::from_min_max(
             Pos2::new(
@@ -2899,7 +2868,7 @@ impl SymphosApp {
             })
             .unwrap_or(false);
         if choose_image || choose_media {
-            self.manager.browser_tab = workspace_ui::BrowserTab::Media;
+            self.manager.show_media();
             self.manager.library_open = true;
             self.media_browser.picking_for =
                 Some(self.panes[self.selected_pane].instance_id().to_owned());
@@ -4380,11 +4349,13 @@ mod workspace_interaction_tests {
                 ..Default::default()
             },
             |ui| {
-                let actions = app.manager.library(
+                let actions = app.manager.results(
                     ui,
                     Rect::from_min_max(Pos2::new(0.0, 20.0), Pos2::new(242.0, 760.0)),
                     &app.theme,
-                    true,
+                    &app.storage,
+                    None,
+                    None,
                 );
                 app.manager_actions(actions);
                 app.dashboard(ui, dashboard_rect(), &AnalysisFrame::default());
@@ -4836,7 +4807,7 @@ mod workspace_interaction_tests {
     }
 
     #[test]
-    fn visualizer_tool_and_top_drawer_toggle_share_one_browser_without_affecting_docks() {
+    fn single_toolbar_icon_toggles_browser_without_affecting_docks() {
         let mut app = app();
         app.manager.library_open = false;
         app.scene_macros.open = true;
@@ -4844,15 +4815,10 @@ mod workspace_interaction_tests {
         let now = Instant::now();
         settle_drawers(&mut app, &ctx, now);
         let before = app.capture_scene().creative_fingerprint();
-        let plus = ctx
-            .data(|d| d.get_temp::<Rect>(egui::Id::new("test-visualizer-tool")))
-            .unwrap();
         let top = component_browser_toggle(&ctx);
-        assert!(plus.left() >= 0.0 && plus.right() <= workspace_ui::TOOL_RAIL_WIDTH);
-        assert!(plus.top() >= workspace_ui::NAV_HEIGHT);
-        assert!(top.y < plus.top());
-        assert!(app.scene_library.canvas.unwrap().left() >= workspace_ui::TOOL_RAIL_WIDTH);
-        for (pos, open) in [(plus.center(), true), (top, false), (plus.center(), true)] {
+        assert!(top.y < workspace_ui::NAV_HEIGHT);
+        assert!(app.scene_library.canvas.unwrap().left() <= 12.);
+        for (pos, open) in [(top, true), (top, false), (top, true)] {
             workspace_frame(&mut app, &ctx, now, vec![egui::Event::PointerMoved(pos)]);
             workspace_frame(&mut app, &ctx, now, vec![button(pos, true)]);
             workspace_frame(&mut app, &ctx, now, vec![button(pos, false)]);
@@ -4871,7 +4837,7 @@ mod workspace_interaction_tests {
         app.toggle_panel_fullscreen(0, now);
         settle_drawers(&mut app, &ctx, now);
         assert!(app.manager.library_open);
-        assert!(app.scene_library.canvas.unwrap().left() > workspace_ui::TOOL_RAIL_WIDTH);
+        assert!(app.scene_library.canvas.unwrap().left() > 0.0);
     }
 
     #[test]
@@ -4981,7 +4947,7 @@ mod workspace_interaction_tests {
         let mut app = app();
         let ctx = egui::Context::default();
         let now = Instant::now();
-        app.manager.library_open = false;
+        app.manager.library_open = true;
         settle_drawers(&mut app, &ctx, now);
         let before = app.capture_scene().creative_fingerprint();
         let media = ctx
@@ -5119,14 +5085,14 @@ mod workspace_interaction_tests {
         frame(&mut app, vec![]);
         // Real browser edge, alongside the rows: resizing must not drag/add a component.
         let start = Pos2::new(
-            workspace_ui::TOOL_RAIL_WIDTH + workspace_ui::LIBRARY_WIDTH + 2.0,
+            library_width(ctx.content_rect(), true, app.library_width) + 2.0,
             180.0,
         );
         frame(
             &mut app,
             vec![egui::Event::PointerMoved(start), button(start, true)],
         );
-        let end = Pos2::new(workspace_ui::TOOL_RAIL_WIDTH + 322.0, 180.0);
+        let end = Pos2::new(322.0, 180.0);
         frame(&mut app, vec![egui::Event::PointerMoved(end)]);
         frame(&mut app, vec![button(end, false)]);
         assert_eq!(app.library_width, 320.0);
@@ -5155,10 +5121,7 @@ mod workspace_interaction_tests {
         for _ in 0..40 {
             frame(&mut app, vec![]);
         }
-        let end = Pos2::new(
-            workspace_ui::TOOL_RAIL_WIDTH + app.library_width + 6.0,
-            180.0,
-        );
+        let end = Pos2::new(app.library_width + 6.0, 180.0);
         for _ in 0..2 {
             frame(
                 &mut app,
@@ -5503,7 +5466,12 @@ mod workspace_interaction_tests {
         settle_drawers(&mut app, &ctx, now);
         workspace_frame(&mut app, &ctx, now, vec![]);
         let out = workspace_frame(&mut app, &ctx, now, vec![]);
-        click(&mut app, label(&out, "3D Rings"));
+        // Allow the previous toolbar click to leave egui's triple-click window.
+        settle_drawers(&mut app, &ctx, now);
+        let rings = label(&out, "3D Rings");
+        click(&mut app, rings);
+        assert_eq!(app.open_panes().len(), 4);
+        click(&mut app, rings);
         assert_eq!(app.open_panes().len(), 5);
         assert_eq!(app.panes[app.selected_pane].kind, ModuleKind::Rings);
         assert_eq!(app.signal_ui.lock().unwrap().bank.channels.len(), 1);
@@ -6812,6 +6780,32 @@ mod workspace_interaction_tests {
     }
 
     #[test]
+    fn preset_placement_adds_on_double_click_and_replaces_only_the_target_on_center_drop() {
+        let mut app = app();
+        let kind = ModuleKind::Filament;
+        let p = app.storage.instrument_presets(kind, None)[1].clone();
+        let PresetContent::Component(settings) = &p.content else {
+            unreachable!()
+        };
+        let n = app.open_panes().len();
+        app.manager_actions(vec![workspace_ui::Action::NewPresetPane(p.id.clone())]);
+        let first = app.selected_pane;
+        assert_eq!(app.open_panes().len(), n + 1);
+        assert!(app.panes[first].copy_settings() == **settings);
+        app.manager_actions(vec![workspace_ui::Action::NewPresetPane(p.id.clone())]);
+        assert_ne!(app.selected_pane, first);
+        assert_eq!(app.open_panes().len(), n + 2);
+        let target = app.open_panes()[0];
+        let channel = app.panes[target].instance_id().to_owned();
+        app.place_preset(&p.id, target, Edge::Center);
+        assert_eq!(app.panes[target].instance_id(), channel);
+        assert_eq!(app.open_panes().len(), n + 2);
+        assert!(app.panes[target].copy_settings() == **settings);
+        app.place_preset(&p.id, target, Edge::Bottom);
+        assert_eq!(app.open_panes().len(), n + 3);
+    }
+
+    #[test]
     fn repeated_visual_preset_saves_keep_independent_settings_notes_and_names_on_disk() {
         let mut app = app();
         let dir = std::env::temp_dir().join(format!(
@@ -7075,11 +7069,7 @@ mod workspace_interaction_tests {
                         let bounds = ctx.content_rect();
                         let canvas = app.scene_library.canvas.unwrap();
                         let browser_bounds = Rect::from_min_max(
-                            bounds.min
-                                + Vec2::new(
-                                    workspace_ui::TOOL_RAIL_WIDTH,
-                                    workspace_ui::NAV_HEIGHT,
-                                ),
+                            bounds.min + Vec2::new(0.0, workspace_ui::NAV_HEIGHT),
                             bounds.max,
                         );
                         let left = browser_bounds.left()
@@ -7594,9 +7584,8 @@ fn library_width(bounds: Rect, inspector_open: bool, requested: f32) -> f32 {
     } else {
         12.0
     };
-    let maximum =
-        (bounds.width() - 12.0 - inspector - 540.0).clamp(workspace_ui::LIBRARY_WIDTH, 440.0);
-    requested.clamp(workspace_ui::LIBRARY_WIDTH, maximum)
+    let maximum = (bounds.width() - 12.0 - inspector - 540.0).clamp(292., 640.0);
+    requested.clamp(292., maximum)
 }
 
 fn resize_library(

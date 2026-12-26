@@ -32,8 +32,6 @@ pub enum Icon {
     Folder,
     Media,
     Plus,
-    LayerUp,
-    LayerDown,
     Export,
     Save,
     GridView,
@@ -50,6 +48,7 @@ pub enum Icon {
     Dots,
     Stems,
     Bars,
+    #[cfg(feature = "development")]
     Palette,
     Eye,
     Mixer,
@@ -224,8 +223,6 @@ pub fn paint(ui: &egui::Ui, rect: Rect, icon: Icon, color: Color32) {
                 line(&[(7.0, y), (18.0, y)]);
             }
         }
-        Icon::LayerUp => line(&[(4., 13.), (10., 7.), (16., 13.)]),
-        Icon::LayerDown => line(&[(4., 7.), (10., 13.), (16., 7.)]),
         Icon::Export => {
             line(&[(3., 11.), (3., 17.5), (17., 17.5), (17., 11.)]);
             line(&[(10., 12.5), (10., 2.)]);
@@ -290,6 +287,7 @@ pub fn paint(ui: &egui::Ui, rect: Rect, icon: Icon, color: Color32) {
                 line(&[(x, y - 2.), (x, y + 2.)]);
             }
         }
+        #[cfg(feature = "development")]
         Icon::Palette => {
             painter.circle_stroke(p(10.0, 10.0), 8.0, stroke);
             for (x, y) in [(6.0, 5.0), (11.0, 4.0), (15.0, 8.0), (6.0, 11.0)] {

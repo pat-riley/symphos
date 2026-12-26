@@ -98,7 +98,6 @@ use crate::icons::Icon;
 use crate::{analysis::AnalysisFrame, theme::AppTheme};
 use cymatics::Cymatics;
 use flux::Flux;
-pub(crate) use media_component::load_image as load_media_image;
 use milkdrop::Milkdrop;
 use orbital::Orbital;
 use oscilloscope::Oscilloscope;

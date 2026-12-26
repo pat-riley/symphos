@@ -8,7 +8,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod instrument;
 mod recovery;
+pub use instrument::Performance;
 
 pub const MAX_PANES: usize = 16;
 pub const MIN_WINDOW_SIZE: [f32; 2] = [768.0, 700.0];
@@ -478,7 +480,7 @@ pub fn default_render_fps() -> u32 {
     60
 }
 pub const fn default_library_width() -> f32 {
-    236.0
+    408.0
 }
 pub fn default_signals_height() -> f32 {
     210.0
@@ -524,7 +526,7 @@ impl Session {
             && (ids.is_empty() || ids.contains(&self.selected_pane))
             && self.focused_pane.is_none_or(|id| ids.contains(&id))
             && (160.0..=640.0).contains(&self.sidebar_width)
-            && (default_library_width()..=440.0).contains(&self.library_width)
+            && (236.0..=640.0).contains(&self.library_width)
             && (180.0..=1000.0).contains(&self.signals_height)
             && (180.0..=1000.0).contains(&self.macros_height)
             && FFT_SIZES.contains(&self.analysis.fft_size)
@@ -672,6 +674,8 @@ impl PresetContent {
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Preset {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub performance: Option<Box<Performance>>,
     #[serde(default)]
     pub audio_inputs: Vec<crate::signals::audio::InputBus>,
     #[serde(default)]
@@ -701,6 +705,7 @@ impl Preset {
 pub fn factory_presets() -> Vec<Preset> {
     use Axis::{Horizontal as H, Vertical as V};
     let view = |id: &str, name: &str, layout: Tile, kinds: &[ModuleKind]| Preset {
+        performance: None,
         audio_inputs: Vec::new(),
         signals: Vec::new(),
         id: format!("factory:{id}"),
@@ -831,6 +836,7 @@ pub fn factory_presets() -> Vec<Preset> {
         ("default-layout", "Waterfall layout", Tile::default_view()),
     ] {
         presets.push(Preset {
+            performance: None,
             audio_inputs: Vec::new(),
             signals: Vec::new(),
             id: format!("factory:{id}"),
@@ -844,6 +850,7 @@ pub fn factory_presets() -> Vec<Preset> {
         let mut bank = Vec::new();
         let mut add = |id: String, name: &str, note: &str, settings: ModuleSettings| {
             bank.push(Preset {
+                performance: None,
                 audio_inputs: vec![],
                 signals: vec![],
                 id,
@@ -912,12 +919,22 @@ pub fn factory_presets() -> Vec<Preset> {
 
 #[derive(Serialize, Deserialize)]
 struct UserLibrary {
+    #[serde(default)]
+    browser: LibraryIndex,
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     favorites: std::collections::BTreeSet<String>,
     version: u32,
     presets: Vec<Preset>,
 }
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LibraryIndex {
+    pub names: [String; 7],
+    pub colors: std::collections::BTreeMap<String, u8>,
+    pub media: Vec<crate::media::files::AssetRef>,
+}
 pub struct Storage {
+    pub browser: LibraryIndex,
     pub favorites: std::collections::BTreeSet<String>,
     pub dir: PathBuf,
     pub presets: Vec<Preset>,
@@ -973,6 +990,7 @@ impl Storage {
 
     pub fn new(dir: PathBuf) -> Self {
         let mut favorites = std::collections::BTreeSet::new();
+        let mut browser = LibraryIndex::default();
         let mut presets = factory_presets();
         let path = dir.join("presets.json");
         let notice = if path.exists() {
@@ -990,6 +1008,7 @@ impl Storage {
                                 && valid_name(&p.name)
                                 && crate::scenes::valid_note(&p.note)
                                 && p.content.valid()
+                                && p.performance_valid()
                                 && crate::signals::Bank {
                                     audio_inputs: p.audio_inputs.clone(),
                                     slots: Vec::new(),
@@ -1013,6 +1032,8 @@ impl Storage {
             if let Some(lib) = library {
                 presets.extend(lib.presets);
                 favorites = lib.favorites;
+                browser = lib.browser;
+                browser.media.retain(|a| a.valid());
                 favorites.retain(|id| presets.iter().any(|p| p.id == *id));
                 None
             } else {
@@ -1024,6 +1045,7 @@ impl Storage {
         };
         Self {
             dir,
+            browser,
             favorites,
             presets,
             notice,
@@ -1078,6 +1100,27 @@ impl Storage {
         self.checkpoint_async(session.clone());
         self.finish_checkpoint();
     }
+    pub fn keep_media(&mut self, asset: crate::media::files::AssetRef) {
+        if asset.valid() && !self.browser.media.contains(&asset) {
+            self.browser.media.push(asset);
+            if let Err(e) = self.write_library(&self.presets) {
+                self.browser.media.pop();
+                self.notice = Some(e);
+            }
+        }
+    }
+    pub fn tag(&mut self, id: &str, i: u8) {
+        if i == 0 && self.presets.iter().any(|p| p.id == id) {
+            self.toggle_favorite(id);
+            return;
+        }
+        let mask = self.browser.colors.entry(id.to_owned()).or_default();
+        *mask ^= 1 << i;
+        if *mask == 0 {
+            self.browser.colors.remove(id);
+        }
+        self.save_library();
+    }
     pub(crate) fn toggle_favorite(&mut self, id: &str) {
         let mut next = self.favorites.clone();
         if !next.remove(id) {
@@ -1098,13 +1141,19 @@ impl Storage {
     }
     fn write_library(&self, presets: &[Preset]) -> Result<(), String> {
         let library = UserLibrary {
+            browser: self.browser.clone(),
             favorites: self.favorites.clone(),
             version: 1,
             presets: presets.iter().filter(|p| !p.factory()).cloned().collect(),
         };
         serde_json::to_vec_pretty(&library)
             .map_err(std::io::Error::other)
-            .and_then(|bytes| atomic_write(&self.dir.join("presets.json"), &bytes))
+            .and_then(|bytes| {
+                if bytes.len() > 8_000_000 {
+                    return Err(std::io::Error::other("Library exceeds 8 MB"));
+                }
+                atomic_write(&self.dir.join("presets.json"), &bytes)
+            })
             .map_err(|error| format!("Preset save failed: {error}"))
     }
     pub fn insert_preset(&mut self, preset: Preset) -> Result<(), String> {
@@ -1113,6 +1162,7 @@ impl Storage {
             || preset.id.is_empty()
             || preset.id.len() > 120
             || !preset.content.valid()
+            || !preset.performance_valid()
             || preset.factory()
             || self.presets.iter().any(|p| {
                 p.id == preset.id
@@ -2017,6 +2067,7 @@ mod tests {
         let mut writer = recovery::Writer::new(path.clone());
         let state = session();
         let mut preset = Preset {
+            performance: None,
             id: state.active_preset.clone(),
             name: "Current layout".into(),
             note: String::new(),
@@ -2209,6 +2260,7 @@ mod tests {
         ));
         let mut storage = Storage::new(dir.clone());
         storage.presets.push(Preset {
+            performance: None,
             audio_inputs: Vec::new(),
             signals: Vec::new(),
             id: "user:test".into(),

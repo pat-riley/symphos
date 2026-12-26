@@ -47,7 +47,7 @@ Use Library for managing complete scenes and saved scene presets. Preview
 images are used when available; pane-layout diagrams identify uncaptured scenes.
 The Library supports grid and list views, search, rename, duplicate and delete.
 
-Choose a channel in the top bar to browse its instrument presets. The arrows
+Select a pane and open the [Browser](library.md) to browse instrument presets. The arrows
 step through compatible presets. The Save icon creates a new instrument preset.
 Use **View → Layouts & Full Views…** for layouts and full views. Right-click a saved card to manage its name, note or deletion.
 Factory scene packs also show preview cards by collection.

@@ -12,8 +12,7 @@ pub const NAV_CONTROL_HEIGHT: f32 = 26.0;
 pub const NAV_PADDING: f32 = 8.0;
 pub const NAV_HEIGHT: f32 = NAV_CONTROL_HEIGHT + 2.0 * NAV_PADDING;
 
-pub const TOOL_RAIL_WIDTH: f32 = 44.0;
-const TOOL_SIZE: f32 = 32.0;
+mod library;
 
 // Package-backed metadata is independent of legacy enum/macro-bank ordering.
 fn component_groups() -> &'static [(String, Vec<ModuleKind>)] {
@@ -435,85 +434,16 @@ pub fn navigation_surface(ui: &egui::Ui, rect: Rect, theme: &AppTheme) {
     );
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum BrowserTab {
     #[default]
     Visualizers,
+    Presets,
+    User,
+    Collection(u8),
+    Project,
     Media,
-    Layers,
     Colors,
-}
-
-pub struct ToolRailResponse {
-    pub visualizers: egui::Response,
-    pub media: egui::Response,
-    pub layers: egui::Response,
-    pub colors: egui::Response,
-}
-
-/// Persistent tools share a single resizable drawer.
-pub fn tool_rail(
-    ui: &mut egui::Ui,
-    rect: Rect,
-    browser_open: bool,
-    tab: BrowserTab,
-    theme: &AppTheme,
-) -> ToolRailResponse {
-    ui.painter().rect_filled(rect, 0.0, navigation_color(theme));
-    ui.painter().vline(
-        rect.right(),
-        rect.y_range(),
-        Stroke::new(1.0, theme.foreground.gamma_multiply(0.14)),
-    );
-    let mut tool = |index, icon, selected, description, label| {
-        let control = Rect::from_min_size(
-            rect.min
-                + Vec2::new(
-                    (TOOL_RAIL_WIDTH - TOOL_SIZE) * 0.5,
-                    NAV_PADDING + index as f32 * (TOOL_SIZE + 8.0),
-                ),
-            Vec2::splat(TOOL_SIZE),
-        );
-        if selected {
-            ui.painter()
-                .rect_filled(control, 5.0, theme.foreground.gamma_multiply(0.07));
-        }
-        let mut tools = navigation_region(ui, control, label, theme);
-        tools.set_clip_rect(rect.intersect(ui.clip_rect()));
-        let response = icons::toolbar_toggle(&mut tools, icon, selected, TOOL_SIZE, description);
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
-        response
-    };
-    ToolRailResponse {
-        visualizers: tool(
-            0,
-            Icon::Plus,
-            browser_open && tab == BrowserTab::Visualizers,
-            "Add a visualizer · Cmd/Ctrl+Shift+A",
-            "Add a visualizer",
-        ),
-        media: tool(
-            1,
-            Icon::Media,
-            browser_open && tab == BrowserTab::Media,
-            "Project media · Import images, videos and audio",
-            "Project media",
-        ),
-        colors: tool(
-            3,
-            Icon::Palette,
-            browser_open && tab == BrowserTab::Colors,
-            "Colors · Edit and save gradients",
-            "Colors",
-        ),
-        layers: tool(
-            2,
-            Icon::Strata,
-            browser_open && tab == BrowserTab::Layers,
-            "Layers · Compose panes for output and recording",
-            "Layers",
-        ),
-    }
 }
 
 /// Shared drawer chrome and body clipping for the Visualizers and Media tools.
@@ -592,6 +522,7 @@ pub enum MediaPayload {
 #[derive(Clone, Debug)]
 pub enum DragPayload {
     Component(ModuleKind),
+    Preset(String),
     Media(MediaPayload),
     Pane(usize),
     Mixer(Option<usize>),
@@ -624,6 +555,15 @@ pub enum Action {
     Apply(String),
     Favorite(String),
     Add(ModuleKind),
+    ExportInstrument(String),
+    NewPresetPane(String),
+    ReplacePreset(String),
+    Tag(String, u8),
+    NameCollection(u8, String),
+    PickMedia(MediaPayload),
+    AddMedia(MediaPayload),
+    Collect(crate::media::files::AssetRef),
+    Keep(crate::media::files::AssetRef),
     Save(String, Scope, String),
     Rename(String, String, String),
     Delete(String),
@@ -636,6 +576,7 @@ struct SaveDialog {
 }
 #[derive(Default)]
 pub struct Manager {
+    browser: library::Browser,
     pub(crate) instrument_id: Option<String>,
     pub(crate) external_id: Option<String>,
     presets_open: bool,
@@ -679,10 +620,6 @@ impl Manager {
     pub fn finish_save(&mut self) {
         self.save = None;
         self.presets_open = false;
-    }
-    pub fn toggle_browser(&mut self, tab: BrowserTab) {
-        self.library_open = !self.library_open || self.browser_tab != tab;
-        self.browser_tab = tab;
     }
     pub fn open_presets(&mut self, scope: Scope) {
         self.favorites_only = false;
@@ -852,72 +789,6 @@ impl Manager {
                     }
                 }
             });
-        actions
-    }
-    pub fn library(
-        &mut self,
-        ui: &mut egui::Ui,
-        rect: Rect,
-        theme: &AppTheme,
-        can_add: bool,
-    ) -> Vec<Action> {
-        let mut actions = Vec::new();
-        let (mut child, close) = browser_frame(ui, rect, theme, "Visualizers");
-        if close {
-            self.library_open = false;
-        }
-        egui::ScrollArea::vertical().id_salt("component-results").auto_shrink([false, false]).show(&mut child, |ui| {
-            ui.spacing_mut().item_spacing.y = 0.0;
-            for (index, (category, kinds)) in component_groups().iter().filter(|(_,kinds)| kinds.iter().copied().any(crate::visualizer_catalog::season::available)).enumerate() {
-                let category = category.as_str();
-                if index > 0 {
-                    sidebar_rule(ui, rect);
-                }
-                ui.scope(|ui| {
-                    ui.spacing_mut().button_padding = Vec2::new(10.0, 12.0);
-                    ui.spacing_mut().indent = 26.0;
-                    ui.visuals_mut().collapsing_header_frame = true;
-                    let widgets = &mut ui.visuals_mut().widgets;
-                    for widget in [&mut widgets.inactive, &mut widgets.hovered, &mut widgets.active, &mut widgets.open] {
-                        widget.bg_stroke = Stroke::NONE;
-                        widget.weak_bg_fill = Color32::TRANSPARENT;
-                    }
-                    egui::CollapsingHeader::new(RichText::new(category).strong())
-                        .id_salt(("visualizer-category", category))
-                        .default_open(true)
-                        .show_unindented(ui, |ui| {
-                            for kind in kinds.iter().copied().filter(|k| crate::visualizer_catalog::season::available(*k)) {
-                                ui.push_id(crate::visualizer_catalog::builtin().descriptor(kind).id.as_str(), |ui| {
-                                    let (row, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 34.0), Sense::click_and_drag());
-                                    let response = drag_cursor(response);
-                                    if response.hovered() || response.dragged() { ui.painter().rect_filled(row, 0.0, ui.visuals().widgets.noninteractive.bg_fill); }
-                                    let badge = Rect::from_center_size(egui::pos2(row.left() + 20.0, row.center().y), Vec2::splat(20.0));
-                                    icons::paint(ui, badge, kind.icon(), theme.foreground);
-                                    let labels = Rect::from_min_max(egui::pos2(badge.right() + 9.0, row.top()),
-                                        egui::pos2(row.right() - 32.0, row.bottom()));
-                                    // Paint labels without child widgets so the whole row keeps
-                                    // its click/drag interaction, including directly over text.
-                                    let mut job = egui::text::LayoutJob::simple(kind.label().into(), FontId::proportional(12.0), theme.foreground, labels.width());
-                                    job.wrap.max_rows = 1;
-                                    let galley = ui.painter().layout_job(job);
-                                    let position = egui::pos2(labels.left(), labels.center().y - galley.size().y * 0.5);
-                                    ui.painter_at(labels).galley(position, galley, theme.foreground);
-                                    paint_drag_grip(ui, Rect::from_center_size(egui::pos2(row.right() - 18.0, row.center().y), Vec2::splat(16.0)), theme.muted);
-                                    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, format!("Add {}", kind.label())));
-                                    response.dnd_set_drag_payload(DragPayload::Component(kind));
-                                    if response.clicked() && can_add { actions.push(Action::Add(kind)); }
-                                    response.help_text(format!("{} Drag to a pane edge to add, or its center to replace. Click to add beside the selected pane.", kind.description()));
-                                });
-                            }
-                        });
-                });
-            }
-            sidebar_rule(ui, rect);
-            egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 12)).show(ui, |ui| {
-                ui.label(RichText::new(if can_add { "Drag to a pane edge to split, or its center to replace." }
-                    else { "16 panes are open. Close one to add, or drag to replace." }).size(11.0).weak());
-            });
-        });
         actions
     }
     pub fn dialogs(
@@ -1369,6 +1240,7 @@ mod tests {
             std::env::temp_dir().join(format!("symphos-visual-catalog-{}", std::process::id()));
         let mut storage = Storage::new(dir);
         storage.presets.push(Preset {
+            performance: None,
             id: "example-component".into(),
             name: "Example waveform".into(),
             note: String::new(),
@@ -1512,6 +1384,7 @@ mod tests {
     fn component_drawer_exposes_every_registered_visualizer() {
         let ctx = egui::Context::default();
         let mut manager = Manager::default();
+        let storage = Storage::new(std::path::PathBuf::new());
         let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(300.0, 1800.0));
         let mut output = ctx.run_ui(
             egui::RawInput {
@@ -1519,7 +1392,7 @@ mod tests {
                 ..Default::default()
             },
             |ui| {
-                manager.library(ui, rect, &AppTheme::default(), true);
+                manager.results(ui, rect, &AppTheme::default(), &storage, None, None);
             },
         );
         for kind in ModuleKind::ALL {
@@ -1534,6 +1407,7 @@ mod tests {
             ctx.style_mut_of(theme, |style| style.animation_time = 0.0);
         }
         let mut manager = Manager::default();
+        let storage = Storage::new(std::path::PathBuf::new());
         let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(300.0, 1800.0));
         let mut frame = |events| {
             let mut output = ctx.run_ui(
@@ -1543,7 +1417,7 @@ mod tests {
                     ..Default::default()
                 },
                 |ui| {
-                    manager.library(ui, rect, &AppTheme::default(), true);
+                    manager.results(ui, rect, &AppTheme::default(), &storage, None, None);
                 },
             );
             output.textures_delta.clear();

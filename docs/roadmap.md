@@ -7,6 +7,13 @@ the response, and perform or share the result.
 Live progress is tracked in the
 [GitHub roadmap issue](https://github.com/pat-riley/symphos/issues/19).
 
+### Instrument library and community presets
+
+- Implemented the [Browser](library.md) with expandable visualizers, preset rows, seven named collections, shared media, project assets and gradients. Mixer owns layer editing. The center of the toolbar is reserved for transport.
+- Implemented versioned instrument preset exchange for self-contained built-ins. Presets carry the visual settings and portable macro bank. Controller and signal assignments stay local.
+- Next, add multi-file imports, missing-package resolution, migrations across settings versions, and asset bundles with a dependency review before installation. Preserve the distinction between an inert preset and installing a renderer.
+- Plan audio file playback and transport separately from media storage. Keep the performance scene grid independent of instrument browsing.
+
 Symphos is a standalone application first. The
 [desktop and plugin plan](cross-platform-plan.md) retains future VST3/DAW
 integration research, but plugin implementation and framework prototypes are
@@ -445,7 +452,7 @@ writing code.
 ### Instrument navigation
 
 - Phase 1 separates instrument presets, scene launches, and workspace layouts.
-  The top bar targets one channel. Its browser searches saved and factory presets
+  The browser targets one channel and searches saved and factory presets
   by name or note, with local favorites and independent saves. The Scenes tab
   launches and reorders project scenes in a full-width grid.
   View → Layouts & Full Views keeps the existing layout and full-view libraries accessible. See the [navigation guide](workspace-layouts.md#scenes-and-reusable-presets).
