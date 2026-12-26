@@ -114,7 +114,7 @@ impl Camera<'_> {
             *self.pan_y,
         ]
     }
-    fn restore(&mut self, v: [f32; 6]) {
+    pub(super) fn restore(&mut self, v: [f32; 6]) {
         *self.yaw = v[0];
         *self.elevation = v[1];
         *self.roll = v[2];

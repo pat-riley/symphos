@@ -176,7 +176,9 @@ impl GlobalBar {
     fn meters(&self, ui: &mut egui::Ui, info: &BarInfo<'_>, width: f32) {
         let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 42.0), Sense::hover());
         let live = matches!(info.status, AudioStatus::Streaming);
+        let silent = live && info.frame.silent_input();
         let indicator = match info.status {
+            AudioStatus::Streaming if silent => info.theme.warning,
             AudioStatus::Streaming => info.theme.accent,
             AudioStatus::Error(_) => info.theme.error,
             AudioStatus::Connecting | AudioStatus::Paused => info.theme.warning,
@@ -188,7 +190,11 @@ impl GlobalBar {
         painter.text(
             caption,
             egui::Align2::LEFT_CENTER,
-            info.source_label,
+            if silent {
+                "Silent input"
+            } else {
+                info.source_label
+            },
             FontId::proportional(9.0),
             info.theme.muted,
         );
@@ -299,7 +305,7 @@ impl GlobalBar {
             }
         }
         response.help_text_with(|| format!("{} · {} levels: RMS bars, live peak markers, retained peak markers, and latched clip indicators. Reset hold in Settings → Analysis & Meters. Capture: {}. {} dropped samples.",
-            info.source_label, if self.stereo { "Stereo L/R" } else { self.channel.label() }, info.status.label(), info.frame.dropped_samples));
+            info.source_label, if self.stereo { "Stereo L/R" } else { self.channel.label() }, if silent { "Receiving silent samples. If music is playing, check Settings → Audio" } else { info.status.label() }, info.frame.dropped_samples));
     }
 }
 

@@ -2,6 +2,21 @@ use super::*;
 use crate::scenes::library::{self, Capture, CapturePurpose, Command, Selection};
 
 impl SymphosApp {
+    pub(super) fn portable_scene(&self) -> crate::project::SceneState {
+        let mut state = self.capture_scene();
+        // Include portable MilkDrop assets when saving across projects.
+        for (snapshot, pane) in state.panes.iter_mut().zip(&self.panes) {
+            if pane.kind == ModuleKind::Milkdrop {
+                for settings in &mut snapshot.settings {
+                    if settings.kind() == ModuleKind::Milkdrop {
+                        *settings = pane.export_settings();
+                    }
+                }
+            }
+        }
+        state
+    }
+
     pub(super) fn activate_scene_preset(&mut self, id: u64, name: String, note: String) {
         let baseline = self.capture_scene().creative_fingerprint();
         if let Some(scene) = self.scenes.current_mut() {
@@ -29,22 +44,31 @@ impl SymphosApp {
         self.scene_library.open = false;
         let Some(ctx) = self.context.as_ref() else {
             match purpose {
+                CapturePurpose::Thumbnail => (),
                 CapturePurpose::Save => self.scene_library.save_dialog(&self.scenes),
                 _ => self.scene_library.open(&self.scenes),
             }
             return;
         };
         let rect = self.scene_library.canvas.unwrap_or(ctx.content_rect());
+        self.capture_scene_image(self.scenes.active_scene, rect, purpose);
+    }
+    pub(super) fn capture_scene_image(&mut self, scene: u64, rect: Rect, purpose: CapturePurpose) {
+        let Some(ctx) = self.context.as_ref() else {
+            return;
+        };
+        let started = Instant::now();
         self.scene_library.capture = Some(Capture {
             purpose,
-            scene: self.scenes.active_scene,
+            scene,
             rect,
             scale: ctx.pixels_per_point(),
-            started: Instant::now(),
+            started,
         });
-        ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
+        ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new((
             "scene-preview",
-        )));
+            started,
+        ))));
     }
 
     pub(super) fn receive_scene_preview(&mut self, ctx: &egui::Context) {
@@ -59,8 +83,8 @@ impl SymphosApp {
                     && user_data
                         .data
                         .as_ref()
-                        .and_then(|d| d.downcast_ref::<&str>())
-                        == Some(&"scene-preview")
+                        .and_then(|d| d.downcast_ref::<(&str, Instant)>())
+                        == Some(&("scene-preview", capture.started))
                 {
                     Some(image.clone())
                 } else {
@@ -75,12 +99,18 @@ impl SymphosApp {
         if let Some(preview) =
             image.and_then(|image| library::Preview::capture(&image, capture.rect, capture.scale))
         {
-            if let Some(scene) = self
-                .scenes
-                .scenes
-                .iter_mut()
-                .find(|s| s.id == capture.scene)
-            {
+            let target = if matches!(capture.purpose, CapturePurpose::Thumbnail) {
+                self.scenes
+                    .launcher
+                    .as_mut()
+                    .and_then(|g| g.clip_mut(capture.scene))
+            } else {
+                self.scenes
+                    .scenes
+                    .iter_mut()
+                    .find(|s| s.id == capture.scene)
+            };
+            if let Some(scene) = target {
                 scene.preview = Some(preview);
                 self.scene_library.invalidate(Selection::Scene(scene.id));
             }
@@ -89,6 +119,7 @@ impl SymphosApp {
                 Some("Preview capture unavailable. You can still manage and save scenes.".into());
         }
         match capture.purpose {
+            CapturePurpose::Thumbnail => (),
             CapturePurpose::Save => self.scene_library.save_dialog(&self.scenes),
             _ => self.scene_library.open(&self.scenes),
         }
@@ -159,6 +190,10 @@ impl SymphosApp {
                         .find(|s| s.id == scene_id)
                         .unwrap()
                         .preview = preset.preview;
+                    let new = self.scenes.current_mut().unwrap();
+                    new.color = preset.color;
+                    new.fade_seconds = preset.fade_seconds;
+                    new.launch = preset.launch;
                     self.apply_scene(preset.state);
                     self.activate_scene_preset(id, preset.name, preset.note);
                     self.scene_library.open = false;
@@ -168,18 +203,23 @@ impl SymphosApp {
                 if let Some(scene) = self.scenes.scenes.iter().find(|s| s.id == id).cloned() {
                     let active = self.scenes.active_scene;
                     self.scenes.active_scene = id;
-                    if let Some(new) = self.scenes.insert(
+                    if let Some(new_id) = self.scenes.insert(
                         format!("{} copy", scene.name.chars().take(25).collect::<String>()),
                         scene.state,
                     ) {
                         self.scenes
                             .scenes
                             .iter_mut()
-                            .find(|s| s.id == new)
+                            .find(|s| s.id == new_id)
                             .unwrap()
                             .preview = scene.preview;
-                        self.scenes.current_mut().unwrap().note = scene.note;
-                        self.scene_library.selection = Some(Selection::Scene(new));
+                        let new = self.scenes.current_mut().unwrap();
+                        new.clip_pane = scene.clip_pane;
+                        new.note = scene.note;
+                        new.color = scene.color;
+                        new.fade_seconds = scene.fade_seconds;
+                        new.launch = scene.launch;
+                        self.scene_library.selection = Some(Selection::Scene(new_id));
                     }
                     self.scenes.active_scene = active;
                 }
@@ -192,7 +232,11 @@ impl SymphosApp {
                         scene.preview,
                     ) {
                         Ok(id) => {
-                            presets.entries.last_mut().unwrap().note = scene.note;
+                            let new = presets.entries.last_mut().unwrap();
+                            new.note = scene.note;
+                            new.color = scene.color;
+                            new.fade_seconds = scene.fade_seconds;
+                            new.launch = scene.launch;
                             next_selection = Some(Selection::Preset(id));
                             persist = true;
                         }
@@ -238,21 +282,17 @@ impl SymphosApp {
                     );
                     return;
                 }
-                let mut state = self.capture_scene();
-                // Include portable MilkDrop assets when saving across projects.
-                for (snapshot, pane) in state.panes.iter_mut().zip(&self.panes) {
-                    if pane.kind == ModuleKind::Milkdrop {
-                        for settings in &mut snapshot.settings {
-                            if settings.kind() == ModuleKind::Milkdrop {
-                                *settings = pane.export_settings();
-                            }
-                        }
-                    }
-                }
+                let state = self.portable_scene();
                 let preview = self.scenes.current().and_then(|s| s.preview.clone());
                 match presets.insert(name.clone(), state, preview) {
                     Ok(id) => {
-                        presets.entries.last_mut().unwrap().note = note.trim().into();
+                        let new = presets.entries.last_mut().unwrap();
+                        new.note = note.trim().into();
+                        if let Some(current) = self.scenes.current() {
+                            new.color = current.color;
+                            new.fade_seconds = current.fade_seconds;
+                            new.launch = current.launch;
+                        }
                         next_selection = Some(Selection::Preset(id));
                         saved_preset = Some((id, name.trim().to_owned(), note.trim().to_owned()));
                         persist = true;

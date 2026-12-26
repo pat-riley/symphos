@@ -86,6 +86,20 @@ impl Default for Slot {
         }
     }
 }
+
+impl Slot {
+    fn display_color(
+        &self,
+        source: Option<&signals::Definition>,
+        fallback: egui::Color32,
+    ) -> egui::Color32 {
+        self.color.map_or_else(
+            || source.map_or(fallback, signals::ui::channel_color),
+            |[r, g, b]| egui::Color32::from_rgba_unmultiplied(r, g, b, self.color_alpha),
+        )
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct State {
@@ -365,15 +379,7 @@ pub fn inspector_indicators(
                 InspectorIndicator {
                     macro_index: i + 1,
                     source: source.map_or_else(|| "Unavailable source".into(), |d| d.name.clone()),
-                    color: slot
-                        .color
-                        .map(|[r, g, b]| {
-                            egui::Color32::from_rgba_unmultiplied(r, g, b, slot.color_alpha)
-                        })
-                        .unwrap_or_else(|| {
-                            source
-                                .map_or(ui.visuals().selection.bg_fill, signals::ui::channel_color)
-                        }),
+                    color: slot.display_color(source, ui.visuals().hyperlink_color),
                     enabled: slot.enabled,
                     current: effective
                         .iter()
@@ -577,24 +583,20 @@ fn bar_impl(
                         let start = ui.next_widget_position();
                         let slot = &mut state.banks[bank_index(kind)][i];
                         let strip = Rect::from_min_size(start, Vec2::new(width, row_height));
-                        let header_color = slot
-                            .color
-                            .map(|[r, g, b]| egui::Color32::from_rgba_unmultiplied(r, g, b, slot.color_alpha))
-                            .or_else(|| {
-                                shared.as_ref().and_then(|shared| {
-                                    let panel = shared.lock().unwrap_or_else(|e| e.into_inner());
-                                    slot.signal
-                                        .and_then(|id| {
-                                            panel.bank.channels.iter().find(|d| d.id == id)
-                                        })
-                                        .map(signals::ui::channel_color)
-                                })
-                            })
-                            .unwrap_or(if slot.parameter.is_some() {
-                                theme.accent
-                            } else {
-                                theme.card
+                        let default_color = if slot.parameter.is_some() {
+                            theme.accent
+                        } else {
+                            theme.card
+                        };
+                        let header_color = if let Some(shared) = &shared {
+                            let panel = shared.lock().unwrap_or_else(|e| e.into_inner());
+                            let source = slot.signal.and_then(|id| {
+                                panel.bank.channels.iter().find(|channel| channel.id == id)
                             });
+                            slot.display_color(source, default_color)
+                        } else {
+                            slot.display_color(None, default_color)
+                        };
                         crate::workspace_ui::strip_surface(
                             ui,
                             strip,
@@ -701,8 +703,8 @@ fn bar_impl(
                                             .find(|(key, _)| key == &p.field)
                                             .map_or(base, |(_, v)| *v / p.scale);
                                         let mut value = normalized;
-                                        let (source, color, range) = shared.as_ref().map_or(
-                                            ("Connect…".to_owned(), theme.accent, (0.0, 1.0)),
+                                        let (source, range) = shared.as_ref().map_or(
+                                            ("Connect…".to_owned(), (0.0, 1.0)),
                                             |shared| {
                                                 let panel = shared
                                                     .lock()
@@ -716,11 +718,7 @@ fn bar_impl(
                                                             .find(|d| d.id == id)
                                                     })
                                                     .map_or(
-                                                        (
-                                                            "Connect…".to_owned(),
-                                                            theme.accent,
-                                                            (0.0, 1.0),
-                                                        ),
+                                                        ("Connect…".to_owned(), (0.0, 1.0)),
                                                         |d| {
                                                             let peak = d.influence
                                                                 * if d.input == signals::Input::Lfo
@@ -737,26 +735,20 @@ fn bar_impl(
                                                             } else {
                                                                 0.0
                                                             };
-                                                            (
-                                                                d.name.clone(),
-                                                                signals::ui::channel_color(d),
-                                                                (low, peak),
-                                                            )
+                                                            (d.name.clone(), (low, peak))
                                                         },
                                                     )
                                             },
                                         );
-                                        let color = slot
-                                            .color
-                                            .map(|[r, g, b]| egui::Color32::from_rgba_unmultiplied(r, g, b, slot.color_alpha))
-                                            .unwrap_or(color);
+                                        let color = header_color;
                                         let map = |v: f32| {
                                             slot.output_min
                                                 + (if slot.invert { -v } else { v })
                                                     * (slot.output_max - slot.output_min)
                                         };
                                         let range = (map(range.0), map(range.1));
-                                        if crate::modules::performance::knob(
+                                        let mapping=crate::midi::remote::active(ui);
+                                        let knob=ui.add_enabled_ui(!mapping,|ui|crate::modules::performance::knob(
                                             ui,
                                             "",
                                             &mut value,
@@ -772,8 +764,11 @@ fn bar_impl(
                                             theme,
                                             color,
                                             range,
-                                        )
-                                        .changed()
+                                        ));
+                                        if mapping && let Some(component)=scene.as_deref().and_then(|s|s.first()){
+                                            crate::midi::remote::paint(ui,knob.response.rect,crate::midi::remote::Learn::Macro(component.target.clone(),i));
+                                        }
+                                        if knob.inner.changed()
                                         {
                                             if let Some(components) = scene.as_deref_mut() {
                                                 scene::move_knob(slot, components, value);

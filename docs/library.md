@@ -1,6 +1,10 @@
 # Symphos Browser
 
-Open or close the browser with the top-left sidebar icon. Press **⌘F** on macOS or **Ctrl+F** elsewhere to focus search. Search filters the current section by name and includes preset notes. Changing sections clears the filter.
+Open or close the browser with the top-left sidebar icon or **Cmd/Ctrl+B**. Use **Cmd/Ctrl+P** to toggle Properties. Press **⌘F** on macOS or **Ctrl+F** elsewhere to focus search. Search filters the current section by name and includes preset notes. Changing sections clears the filter.
+
+Use **↑ ↓** to move through sections or results. **→** enters a section, expands a group or moves to its first child. **←** collapses a group or goes back one level. Use **Home** and **End** to jump to the first or last item. From search, press **↓** to browse matches. Press **Enter** on a result to load it or **Escape** to return to the section list.
+
+Click a pane and press **Delete** or **Backspace** to close it. The instrument stays in Scenes and Mixer. Click its track header to restore the pane. To remove the instrument, select its track header in Scenes and press **Delete**. Closing a mirrored view or Master preview leaves the original channel intact.
 
 ## Play an instrument
 
@@ -8,11 +12,13 @@ Open or close the browser with the top-left sidebar icon. Press **⌘F** on macO
 - Double-click a preset to create an independent pane, even if another pane already uses that visualizer. Drag to an edge to split or onto a pane's center to replace it.
 - Select a pane and click the disk in the browser to save a named preset with an optional note. Each save creates another entry. **All Presets** lists factory and saved presets by instrument.
 - The browser arrows audition presets on the selected pane. Click the name between the arrows and the disk to find the instrument in the list. Right-click a preset to replace the selected pane, export a copy or manage a personal save.
-- **Gradients** opens the palette and swatch editor. **Mixer** handles layer order, blending and transforms. **Scenes** still recalls a whole performance.
+- **Gradients** opens the palette and swatch editor. **Mixer** handles layer order, blending and transforms. In **Scenes**, drop into open space to add a track and its linked pane. Drop a matching preset onto a slot to save a variation. A different visualizer replaces the whole column. Undo restores the previous clips.
 
 ## Organize a set
 
-Right-click an instrument, preset or imported media file to toggle a collection. An item can belong to multiple colors. Right-click a collection name to rename it. Red starts with your existing favorites. Collections and their labels are local to this installation.
+Drag an instrument, preset, image or video onto a collection. You can also right-click a row or press **1–7** to toggle its colors. An item can belong to multiple collections. Inside a collection, click the **×** on a row or press **Delete** to remove just that membership.
+
+Use **Edit** next to Collections to rename, delete or recreate a collection. Double-click a collection name to rename it directly. **F2** or **⌘R** (**Ctrl+R** elsewhere) renames the selected collection or personal preset. Deleting a collection keeps its contents in their original locations. Red starts with your existing favorites. Collections and their labels are local to this installation.
 
 **Media** combines project assets and shared files. Use **Import media…** to copy an image, movie or audio file to the shared library. **User Library** lists your saved presets and reusable files. **Current Project** shows the current project's media. Add an image or video to the canvas to collect it with the project, or right-click a shared file and choose **Add to current project** to retain it without creating a pane. Audio files can be organized and collected. Playback of audio tracks is planned.
 

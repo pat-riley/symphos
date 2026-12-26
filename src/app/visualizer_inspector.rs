@@ -218,6 +218,19 @@ mod tests {
             }
             let out = render(&mut pane, vec![]);
             assert_eq!(pane.active_inspector_section(), SettingsSection::Appearance);
+            if kind == ModuleKind::Hologram {
+                let label_x = |label: &str| {
+                    out.shapes
+                        .iter()
+                        .find_map(|s| match &s.shape {
+                            egui::Shape::Text(t) if t.galley.job.text == label => Some(t.pos.x),
+                            _ => None,
+                        })
+                        .unwrap()
+                };
+                assert_eq!(label_x("Auto sensitivity"), label_x("Fill"));
+                assert_eq!(label_x("Fine-tune response"), label_x("Scene background"));
+            }
             let mut restored = ModulePane::new(kind);
             restored.restore(&pane.snapshot());
             assert_eq!(

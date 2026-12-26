@@ -83,6 +83,7 @@ fn virtual_coremidi_packets_drive_absolute_parameter_mapping() {
     let ctx = egui::Context::default();
     let mut panes = vec![ModulePane::new(ModuleKind::Waterfall)];
     let mut mappings = vec![Mapping {
+        range: Default::default(),
         target: ParameterContext {
             external_id: None,
             pane: panes[0].instance_id().into(),
@@ -114,24 +115,36 @@ fn virtual_coremidi_packets_drive_absolute_parameter_mapping() {
         // u64 storage provides the alignment required by MIDIPacketList. The C
         // initializer/add API writes its platform-specific packet layout.
         let mut storage = [0_u64; 128];
-        unsafe {
-            let list = storage.as_mut_ptr().cast();
-            let packet = MIDIPacketListInit(list);
-            let bytes = [0xb0, 17, value];
-            assert!(
-                !MIDIPacketListAdd(list, 1024, packet, 0, bytes.len(), bytes.as_ptr()).is_null()
-            );
-            assert_eq!(MIDISend(port, destination, list), 0);
+        // Send complete MIDI messages as a DAW would. CoreMIDI may
+        // repacketize traffic before it reaches the input callback.
+        for bytes in [&[0xfa][..], &[0xf8], &[0xb0, 17, value], &[0xf8]] {
+            unsafe {
+                let list = storage.as_mut_ptr().cast();
+                let packet = MIDIPacketListInit(list);
+
+                assert!(
+                    !MIDIPacketListAdd(list, 1024, packet, 0, bytes.len(), bytes.as_ptr())
+                        .is_null()
+                );
+                assert_eq!(MIDISend(port, destination, list), 0);
+            }
         }
         let deadline = Instant::now() + Duration::from_secs(3);
-        while engine.snapshot.serial == serial {
+        while engine.snapshot.serial == serial
+            || engine
+                .snapshot
+                .clocks
+                .get(&VIRTUAL_PORT)
+                .is_none_or(|c| c.ticks < 2)
+        {
             backend.drain(&mut engine);
             assert!(
                 Instant::now() < deadline,
-                "CoreMIDI callback did not deliver CC"
+                "CoreMIDI callback did not deliver both Clock and CC"
             );
             std::thread::sleep(Duration::from_millis(2));
         }
+        assert_eq!(engine.snapshot.clocks[&VIRTUAL_PORT].ticks, 2);
         controller.update(&ctx, &engine.snapshot, &mut mappings, &mut [], &mut panes);
         let actual = crate::macros::get(&panes[0].copy_settings(), "height").unwrap();
         assert!((actual - f64::from(value) / 127.0 * 2.0).abs() < 1e-6);

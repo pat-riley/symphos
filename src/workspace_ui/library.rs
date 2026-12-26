@@ -3,7 +3,18 @@
 use super::*;
 use crate::media::{Catalog, files::Kind};
 use BrowserTab::*;
-use egui::{Align2, Pos2};
+use egui::{Align2, Key, Pos2};
+mod keyboard;
+pub(crate) use keyboard::Cursor;
+
+const SECTIONS: [(BrowserTab, &str); 6] = [
+    (Visualizers, "Visualizers"),
+    (Presets, "All Presets"),
+    (Media, "Media"),
+    (Colors, "Gradients"),
+    (User, "User Library"),
+    (Project, "Current Project"),
+];
 
 const COLLECTIONS: [(&str, [u8; 3]); 7] = [
     ("Favorites", [255, 81, 92]),
@@ -19,17 +30,20 @@ const COLLECTIONS: [(&str, [u8; 3]); 7] = [
 pub(super) struct Browser {
     query: String,
     expanded: std::collections::BTreeSet<String>,
-    selected: String,
+    cursor: Cursor,
+    scroll_location: bool,
+    editing: bool,
     focus_search: bool,
+    focus_locations: bool,
     reveal: Option<ModuleKind>,
-    rename: Option<(u8, String)>,
+    rename: Option<(u8, String, bool)>,
 }
 
 fn color(i: u8) -> Color32 {
     let [r, g, b] = COLLECTIONS[i as usize].1;
     Color32::from_rgb(r, g, b)
 }
-fn name(storage: &Storage, i: u8) -> &str {
+pub(super) fn name(storage: &Storage, i: u8) -> &str {
     let label = &storage.browser.names[i as usize];
     if label.is_empty() {
         COLLECTIONS[i as usize].0
@@ -37,6 +51,16 @@ fn name(storage: &Storage, i: u8) -> &str {
         label
     }
 }
+fn instrument_key(kind: ModuleKind) -> String {
+    format!(
+        "instrument:{}",
+        crate::visualizer_catalog::builtin()
+            .descriptor(kind)
+            .id
+            .as_str()
+    )
+}
+
 fn tags(storage: &Storage, id: &str) -> u8 {
     storage.browser.colors.get(id).copied().unwrap_or_default()
         | u8::from(storage.favorites.contains(id))
@@ -56,7 +80,7 @@ fn text(ui: &egui::Ui, rect: Rect, s: &str, tint: Color32) {
         tint,
     );
 }
-fn heading(ui: &mut egui::Ui, label: &str, theme: &AppTheme) {
+fn heading(ui: &mut egui::Ui, label: &str, theme: &AppTheme) -> Rect {
     let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 28.), Sense::hover());
     ui.painter().text(
         r.left_center() + Vec2::new(9., 3.),
@@ -65,23 +89,30 @@ fn heading(ui: &mut egui::Ui, label: &str, theme: &AppTheme) {
         FontId::proportional(11.),
         theme.muted,
     );
+    r
 }
+
+fn highlight(ui: &egui::Ui, rect: Rect, theme: &AppTheme, focused: bool) {
+    ui.painter()
+        .rect_filled(rect, 0., if focused { theme.selection } else { theme.card });
+    ui.painter().rect_filled(
+        Rect::from_min_size(rect.min, Vec2::new(2., rect.height())),
+        0.,
+        if focused { theme.accent } else { theme.muted },
+    );
+}
+
 impl Manager {
     pub fn show_media(&mut self) {
-        self.browser_tab = Media;
-        self.browser.query.clear();
+        self.change_location(Media);
     }
     pub fn search_library(&mut self) {
         self.library_open = true;
         self.browser.focus_search = true;
-        if self.browser_tab == Colors {
-            self.browser_tab = Visualizers;
-        }
     }
     pub fn reveal_instrument(&mut self, kind: ModuleKind) {
         self.library_open = true;
-        self.browser_tab = Visualizers;
-        self.browser.query.clear();
+        self.change_location(Visualizers);
         self.browser.reveal = Some(kind);
     }
     pub fn browser_frame(
@@ -92,9 +123,18 @@ impl Manager {
         storage: &Storage,
     ) -> (Rect, Vec<Action>) {
         let mut actions = Vec::new();
-        inspector_style(ui, theme);
+        browser_style(ui, theme);
+        ui.interact(
+            rect,
+            keyboard::locations(),
+            Sense::focusable_noninteractive(),
+        );
+        ui.interact(rect, keyboard::results(), Sense::focusable_noninteractive());
+        if std::mem::take(&mut self.browser.focus_locations) && self.library_open {
+            ui.memory_mut(|m| m.request_focus(keyboard::locations()));
+        }
         let line = ui.visuals().widgets.noninteractive.bg_stroke;
-        ui.painter().rect_filled(rect, 0., theme.panel);
+        ui.painter().rect_filled(rect, 0., ui.visuals().panel_fill);
         let mut top = rect;
         top.max.y = top.top() + 38.;
         let mut search =
@@ -104,88 +144,225 @@ impl Manager {
             let field = ui.add_sized(
                 [ui.available_width() - if clear { 29. } else { 0. }, 23.],
                 egui::TextEdit::singleline(&mut self.browser.query)
-                    .hint_text("Search library")
+                    .id(keyboard::search())
+                    .vertical_align(Align::Center)
+                    .margin(egui::Margin::symmetric(6, 0))
+                    .hint_text(
+                        crate::shortcuts::platform_label(if self.browser_tab == Colors {
+                            "Search gradients (Ctrl+F)"
+                        } else {
+                            "Search library (Ctrl+F)"
+                        })
+                        .into_owned(),
+                    )
                     .char_limit(96),
             );
             if std::mem::take(&mut self.browser.focus_search) {
                 field.request_focus();
             }
-            if field.changed() && self.browser_tab == Colors {
-                self.browser_tab = Visualizers
+            if field.changed() {
+                self.browser.cursor = Cursor::default();
             }
             if clear && icons::sized_button(ui, Icon::Close, false, 20., "Clear search").clicked() {
                 self.browser.query.clear();
+                self.browser.cursor = Cursor::default();
+                field.request_focus();
             }
         });
         let mut nav = rect;
         nav.min.y = top.bottom();
-        nav.max.x = nav.min.x + if rect.width() < 355. { 99. } else { 126. };
-        ui.painter().rect_filled(nav, 0., theme.navigation);
+        nav.max.x = nav.min.x + if rect.width() < 355. { 110. } else { 134. };
         let mut left = ui.new_child(egui::UiBuilder::new().max_rect(nav).id_salt("locations"));
         left.set_clip_rect(nav.intersect(ui.clip_rect()));
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(&mut left, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.;
-                heading(ui, "Collections", theme);
-                for i in 0..7 {
-                    if let Some((index, edit)) = &mut self.browser.rename
-                        && *index == i
-                    {
-                        let field = ui.add_sized(
-                            [ui.available_width(), 23.],
-                            egui::TextEdit::singleline(edit).char_limit(30),
-                        );
-                        if field.lost_focus() {
-                            if !ui.input(|inp| inp.key_pressed(egui::Key::Escape)) {
-                                actions.push(Action::NameCollection(i, edit.trim().to_owned()));
-                            }
-                            self.browser.rename = None;
-                        } else {
-                            field.request_focus();
+                self.collections(ui, theme, storage, &mut actions);
+                for (tab, label) in SECTIONS {
+                    match tab {
+                        Visualizers => {
+                            heading(ui, "Library", theme);
                         }
-                        continue;
+                        User => {
+                            heading(ui, "Places", theme);
+                        }
+                        _ => {}
                     }
-                    let label = name(storage, i);
-                    let resp = self.location(ui, Collection(i), label, theme);
-                    resp.context_menu(|ui| {
-                        if ui.button("Rename collection…").clicked() {
-                            self.browser.rename = Some((i, label.to_owned()));
-                            ui.close();
-                        }
-                    });
-                }
-                heading(ui, "Library", theme);
-                for (tab, label) in [
-                    (Visualizers, "Visualizers"),
-                    (Presets, "All Presets"),
-                    (Media, "Media"),
-                    (Colors, "Gradients"),
-                ] {
-                    self.location(ui, tab, label, theme);
-                }
-                heading(ui, "Places", theme);
-                self.location(ui, User, "User Library", theme);
-                self.location(
-                    ui,
-                    Project,
-                    if nav.width() < 110. {
+                    let label = if nav.width() < 120. && tab == Project {
                         "Project"
                     } else {
-                        "Current Project"
-                    },
-                    theme,
-                );
+                        label
+                    };
+                    self.location(ui, tab, label, theme);
+                }
             });
         ui.painter().hline(rect.x_range(), top.bottom(), line);
-        for x in [nav.right(), rect.right()] {
-            ui.painter().vline(x, nav.y_range(), line);
-        }
+        ui.painter().vline(nav.right(), nav.y_range(), line);
         (
             Rect::from_min_max(nav.right_top() + Vec2::X, rect.max - Vec2::X * 3.),
             actions,
         )
     }
+    fn collections(
+        &mut self,
+        ui: &mut egui::Ui,
+        theme: &AppTheme,
+        storage: &Storage,
+        actions: &mut Vec<Action>,
+    ) {
+        let header = heading(ui, "Collections", theme);
+        let edit = Rect::from_min_max(header.right_top() - Vec2::X * 36., header.max);
+        let button = ui.interact(edit, ui.id().with("edit-collections"), Sense::click());
+        ui.painter().text(
+            edit.center() + Vec2::Y * 3.,
+            Align2::CENTER_CENTER,
+            if self.browser.editing { "Done" } else { "Edit" },
+            FontId::proportional(11.),
+            if button.hovered() || self.browser.editing {
+                theme.accent
+            } else {
+                theme.foreground
+            },
+        );
+        if button
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text("Rename, delete or restore collections")
+            .clicked()
+        {
+            self.browser.editing = !self.browser.editing;
+        }
+        for i in 0..7 {
+            let label = name(storage, i);
+            if let Some((index, edit, focus)) = &mut self.browser.rename
+                && *index == i
+            {
+                let (rect, _) =
+                    ui.allocate_exact_size(Vec2::new(ui.available_width(), 25.), Sense::hover());
+                let keyboard = ui
+                    .input(|input| input.key_pressed(Key::Enter) || input.key_pressed(Key::Escape));
+                if let Some(save) = inline_strip_name(ui, rect, edit, focus, theme.selection) {
+                    if save {
+                        actions.push(Action::EditCollection(i, Some(edit.trim().into())));
+                    }
+                    self.browser.rename = None;
+                    if keyboard {
+                        ui.memory_mut(|m| m.request_focus(keyboard::locations()));
+                    }
+                }
+                continue;
+            }
+            let removed = storage.browser.removed & (1 << i) != 0;
+            if removed && !self.browser.editing {
+                continue;
+            }
+            if self.browser.editing {
+                let (mut row, _) =
+                    ui.allocate_exact_size(Vec2::new(ui.available_width(), 24.), Sense::hover());
+                let end = row.right();
+                row.max.x -= 22.;
+                let edit = ui.interact(row, ui.id().with(("rename-collection", i)), Sense::click());
+                if edit.hovered() {
+                    ui.painter().rect_filled(row, 0., theme.card);
+                }
+                ui.painter().rect_filled(
+                    Rect::from_center_size(row.left_center() + Vec2::X * 15., Vec2::splat(8.)),
+                    2.,
+                    color(i),
+                );
+                row.min.x += 27.;
+                text(
+                    ui,
+                    row,
+                    if removed { "New…" } else { label },
+                    if removed {
+                        theme.muted
+                    } else {
+                        theme.foreground
+                    },
+                );
+                if edit
+                    .on_hover_text(if removed {
+                        "Create a collection"
+                    } else {
+                        "Rename collection"
+                    })
+                    .clicked()
+                {
+                    self.browser.rename = Some((i, label.into(), true));
+                }
+                let icon_rect = Rect::from_min_max(row.right_top(), Pos2::new(end, row.bottom()));
+                let action = ui.interact(
+                    icon_rect,
+                    ui.id().with(("remove-collection", i)),
+                    Sense::click(),
+                );
+                icons::paint(
+                    ui,
+                    icon_rect,
+                    if removed { Icon::Plus } else { Icon::Close },
+                    if action.hovered() {
+                        theme.accent
+                    } else {
+                        theme.muted
+                    },
+                );
+                if action
+                    .on_hover_text(if removed {
+                        "Create a collection"
+                    } else {
+                        "Delete collection…"
+                    })
+                    .clicked()
+                {
+                    if removed {
+                        self.browser.rename = Some((i, label.into(), true));
+                    } else {
+                        self.delete_collection = Some(i);
+                    }
+                }
+                continue;
+            }
+            let resp = self.location(ui, Collection(i), label, theme);
+            if let Some(payload) = resp.dnd_hover_payload::<DragPayload>() {
+                let key = match payload.as_ref() {
+                    DragPayload::Component(kind) => Some(instrument_key(*kind)),
+                    DragPayload::Preset(id) => Some(id.clone()),
+                    DragPayload::Media(MediaPayload::Disk(asset)) => {
+                        Some(format!("media:{}", asset.id))
+                    }
+                    _ => None,
+                };
+                if let Some(id) = key {
+                    ui.painter().rect_stroke(
+                        resp.rect,
+                        2.,
+                        Stroke::new(1., color(i)),
+                        egui::StrokeKind::Inside,
+                    );
+                    if resp.dnd_release_payload::<DragPayload>().is_some()
+                        && tags(storage, &id) & (1 << i) == 0
+                    {
+                        actions.push(Action::Tag(id, i));
+                    }
+                }
+            }
+            if resp.double_clicked() {
+                self.browser.rename = Some((i, label.into(), true));
+            }
+            crate::dropdown::context_popup(ui, egui::Popup::context_menu(&resp)).show(|ui| {
+                if ui.button("Rename collection…").clicked() {
+                    self.browser.rename = Some((i, label.into(), true));
+                    ui.close();
+                }
+                if ui.button("Delete collection…").clicked() {
+                    self.delete_collection = Some(i);
+                    ui.close();
+                }
+            });
+        }
+    }
+
     fn location(
         &mut self,
         ui: &mut egui::Ui,
@@ -197,6 +374,9 @@ impl Manager {
             ui.allocate_exact_size(Vec2::new(ui.available_width(), 23.), Sense::click());
         #[cfg(test)]
         ui.data_mut(|d| match tab {
+            Collection(i) => {
+                d.insert_temp(egui::Id::new(("test-collection", i)), rect);
+            }
             Visualizers => {
                 d.insert_temp(egui::Id::new("test-visualizer-tool"), rect);
             }
@@ -209,32 +389,59 @@ impl Manager {
             _ => {}
         });
         if resp.clicked() {
-            self.browser_tab = tab;
-            self.browser.selected.clear();
-            self.browser.query.clear();
+            self.change_location(tab);
+            ui.memory_mut(|m| m.request_focus(keyboard::locations()));
         }
         let on = self.browser_tab == tab;
-        if on || resp.hovered() {
-            ui.painter().rect_filled(
+        if on {
+            highlight(
+                ui,
                 rect,
-                0.,
-                if on {
-                    theme.accent
-                } else {
-                    theme.foreground.gamma_multiply(0.08)
-                },
+                theme,
+                ui.memory(|m| m.has_focus(keyboard::locations())),
             );
+            if std::mem::take(&mut self.browser.scroll_location) {
+                resp.scroll_to_me(None);
+            }
+        } else if resp.hovered() {
+            ui.painter()
+                .rect_filled(rect, 0., theme.foreground.gamma_multiply(0.07));
         }
-        let tint = if on { Color32::BLACK } else { theme.foreground };
-        let mut r = rect.shrink2(Vec2::new(8., 0.));
-        if let Collection(i) = tab {
-            ui.painter().rect_filled(
-                Rect::from_center_size(r.left_center() + Vec2::X * 5., Vec2::splat(9.)),
-                1.,
-                color(i),
-            );
-            r.min.x += 16.;
-        }
+        let tint = theme.foreground;
+        let mut r = rect.shrink2(Vec2::new(6., 0.));
+        let icon = match tab {
+            Visualizers => Icon::GridView,
+            Presets => Icon::ListView,
+            Media => Icon::Media,
+            Colors => Icon::Palette,
+            User => Icon::Folder,
+            Project => Icon::Save,
+            Collection(i) => {
+                ui.painter().rect_filled(
+                    Rect::from_center_size(rect.left_center() + Vec2::X * 15., Vec2::splat(8.)),
+                    2.,
+                    color(i),
+                );
+                r.min.x += 21.;
+                text(ui, r, label, tint);
+                resp.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label)
+                });
+                return resp.on_hover_text(format!(
+                    "{label} · {}
+Drop a row here or press {} to toggle membership. Double-click to rename.",
+                    i + 1,
+                    i + 1
+                ));
+            }
+        };
+        icons::browser_icon(
+            ui,
+            Rect::from_center_size(rect.left_center() + Vec2::X * 15., Vec2::splat(20.)),
+            icon,
+            if on { theme.accent } else { theme.muted },
+        );
+        r.min.x += 21.;
         text(ui, r, label, tint);
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
         resp
@@ -259,6 +466,7 @@ impl Manager {
         );
         body.set_clip_rect(rect.intersect(ui.clip_rect()));
         let reveal = self.browser.reveal.take();
+        self.browser.cursor.begin();
         let scroll = egui::ScrollArea::vertical()
             .id_salt(format!("{tab:?}-{query}"))
             .auto_shrink([false, false]);
@@ -272,6 +480,8 @@ impl Manager {
                 media,
                 actions: &mut actions,
                 count: 0,
+                category: None,
+                parent: None,
             };
             if !matches!(tab, Media | Project) {
                 list.instruments(&query, reveal);
@@ -291,7 +501,12 @@ impl Manager {
                 });
             }
         });
+        self.browser.cursor.finish(ui.ctx());
         actions
+    }
+
+    pub(crate) fn gradient_browser(&mut self) -> (&mut Cursor, &str) {
+        (&mut self.browser.cursor, &self.browser.query)
     }
 }
 
@@ -303,6 +518,8 @@ struct Rows<'a> {
     media: Option<&'a Catalog>,
     actions: &'a mut Vec<Action>,
     count: usize,
+    category: Option<egui::Id>,
+    parent: Option<egui::Id>,
 }
 impl Rows<'_> {
     fn instruments(&mut self, query: &str, reveal: Option<ModuleKind>) {
@@ -317,13 +534,7 @@ impl Rows<'_> {
                 .iter()
                 .filter(|&&k| crate::visualizer_catalog::season::creatable(k))
             {
-                let id = format!(
-                    "instrument:{}",
-                    crate::visualizer_catalog::builtin()
-                        .descriptor(kind)
-                        .id
-                        .as_str()
-                );
+                let id = instrument_key(kind);
                 let show_root = matches!(tab, Visualizers | Collection(_))
                     && include(&id)
                     && matches(kind.label());
@@ -340,30 +551,74 @@ impl Rows<'_> {
                     continue;
                 }
                 if !group && tab == Visualizers {
-                    let (r, header) = self.ui.allocate_exact_size(
+                    let (r, _) = self.ui.allocate_exact_size(
                         Vec2::new(self.ui.available_width(), 25.),
-                        Sense::click(),
+                        Sense::hover(),
                     );
                     let key = self.ui.id().with(category);
+                    let header = self.ui.interact(r, key, Sense::click());
                     let mut closed = self.ui.data(|d| d.get_temp::<bool>(key)).unwrap_or(false);
-                    if header.clicked() {
-                        closed = !closed;
+                    self.category = query.is_empty().then_some(header.id);
+                    let cursor = &mut self.manager.browser.cursor;
+                    let active = query.is_empty() && cursor.register(&header, None, Some(!closed));
+                    if query.is_empty() {
+                        match cursor.key(&header) {
+                            Some(Key::ArrowLeft) => closed = true,
+                            Some(Key::ArrowRight) => closed = false,
+                            _ if header.clicked() || cursor.enter(&header) => closed = !closed,
+                            _ => {}
+                        }
                         self.ui.data_mut(|d| d.insert_temp(key, closed));
                     }
                     if reveal.is_some_and(|k| kinds.contains(&k)) {
                         closed = false;
                         self.ui.data_mut(|d| d.remove::<bool>(key));
                     }
+                    if query.is_empty() {
+                        cursor.set_expanded(&header, !closed);
+                    }
                     let hidden = closed && query.is_empty();
-                    self.ui.painter().rect_filled(r, 0., theme.navigation);
-                    text(self.ui, r.shrink2(Vec2::new(9., 0.)), category, theme.muted);
-                    self.ui.painter().text(
-                        r.right_center() - Vec2::X * 10.,
-                        Align2::RIGHT_CENTER,
-                        if hidden { "+" } else { "−" },
-                        FontId::proportional(13.),
-                        theme.muted,
+                    let hovered = query.is_empty() && header.hovered();
+                    if hovered {
+                        self.ui
+                            .ctx()
+                            .set_cursor_icon(egui::CursorIcon::PointingHand);
+                    }
+                    if active {
+                        highlight(
+                            self.ui,
+                            r,
+                            theme,
+                            self.ui.memory(|m| m.has_focus(keyboard::results())),
+                        );
+                    } else {
+                        let base = self.ui.visuals().panel_fill;
+                        let tint = if hovered { 0.09 } else { 0.035 };
+                        self.ui.painter().rect_filled(
+                            r,
+                            0.,
+                            sidebar_blend(base, theme.foreground, tint),
+                        );
+                    }
+                    text(
+                        self.ui,
+                        r.shrink2(Vec2::new(9., 0.)),
+                        category,
+                        theme.foreground,
                     );
+                    if query.is_empty() {
+                        self.ui.painter().text(
+                            r.right_center() - Vec2::X * 10.,
+                            Align2::RIGHT_CENTER,
+                            if hidden { "+" } else { "−" },
+                            FontId::proportional(13.),
+                            if hovered || active {
+                                theme.accent
+                            } else {
+                                theme.foreground
+                            },
+                        );
+                    }
                     self.count += 1;
                     if hidden {
                         break;
@@ -377,23 +632,30 @@ impl Rows<'_> {
                     let open = self.manager.browser.expanded.contains(&id) || !query.is_empty();
                     let arrow = (tab == Visualizers && !presets.is_empty()).then_some(open);
                     let resp = self.row(&id, kind.label(), arrow, false, None);
+                    self.parent = Some(resp.id);
                     if reveal == Some(kind) {
                         resp.scroll_to_me(Some(Align::Min));
                     }
                     resp.dnd_set_drag_payload(DragPayload::Component(kind));
-                    if resp.double_clicked() {
+                    let cursor = &mut self.manager.browser.cursor;
+                    if resp.double_clicked() || cursor.enter(&resp) {
                         self.actions.push(Action::Add(kind));
-                    } else if resp.clicked()
-                        && query.is_empty()
-                        && !self.manager.browser.expanded.remove(&id)
-                    {
-                        self.manager.browser.expanded.insert(id.clone());
+                    } else if arrow.is_some() && query.is_empty() {
+                        if cursor.key(&resp) == Some(Key::ArrowLeft) || (resp.clicked() && open) {
+                            self.manager.browser.expanded.remove(&id);
+                        } else if cursor.key(&resp) == Some(Key::ArrowRight) || resp.clicked() {
+                            self.manager.browser.expanded.insert(id.clone());
+                        }
+                        cursor.set_expanded(&resp, self.manager.browser.expanded.contains(&id));
                     }
                     drag_cursor(resp).help_text(format!(
-                        "{}\nDouble-click to add or drag to a pane. Right-click for collections.",
+                        "{}\nDouble-click to add or drag to a pane or scene slot. Right-click for collections.",
                         kind.description()
                     ));
-                    if tab == Visualizers && !open {
+                    if tab == Visualizers
+                        && query.is_empty()
+                        && !self.manager.browser.expanded.contains(&id)
+                    {
                         continue;
                     }
                 }
@@ -403,11 +665,11 @@ impl Rows<'_> {
                 for p in presets {
                     let r = self.row(&p.id, &p.name, None, tab == Visualizers, Some(p));
                     r.dnd_set_drag_payload(DragPayload::Preset(p.id.clone()));
-                    if r.double_clicked() {
+                    if r.double_clicked() || self.manager.browser.cursor.enter(&r) {
                         self.actions.push(Action::NewPresetPane(p.id.clone()));
                     }
                     drag_cursor(r).on_hover_text(format!(
-                        "{} · {}\n{}\nDouble-click to add a pane. Drag to the center to replace.",
+                        "{} · {}\n{}\nDouble-click to add a pane. Drag to a scene slot to save a clip.",
                         kind.label(),
                         if p.factory() { "Factory" } else { "User" },
                         p.note
@@ -501,12 +763,12 @@ impl Rows<'_> {
 
     fn media(&mut self, r: egui::Response, payload: MediaPayload, picking: bool) {
         if picking {
-            if r.clicked() {
+            if r.clicked() || self.manager.browser.cursor.enter(&r) {
                 self.actions.push(Action::PickMedia(payload));
             }
         } else {
             r.dnd_set_drag_payload(DragPayload::Media(payload.clone()));
-            if r.double_clicked() {
+            if r.double_clicked() || self.manager.browser.cursor.enter(&r) {
                 self.actions.push(Action::AddMedia(payload));
             }
             drag_cursor(r);
@@ -527,20 +789,21 @@ impl Rows<'_> {
         let resp = ui.interact(rect, ui.id().with(id), Sense::click_and_drag());
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
         let browser = &mut self.manager.browser;
-        if resp.clicked() || resp.secondary_clicked() {
-            browser.selected = id.into();
-        }
-        let active = browser.selected == id;
-        if active || resp.hovered() {
-            ui.painter().rect_filled(
+        let active = browser.cursor.register(
+            &resp,
+            if nested { self.parent } else { self.category },
+            arrow.filter(|_| browser.query.trim().is_empty()),
+        );
+        if active {
+            highlight(
+                ui,
                 rect,
-                0.,
-                if active {
-                    self.theme.accent.gamma_multiply(0.24)
-                } else {
-                    self.theme.foreground.gamma_multiply(0.07)
-                },
+                self.theme,
+                ui.memory(|m| m.has_focus(keyboard::results())),
             );
+        } else if resp.hovered() {
+            ui.painter()
+                .rect_filled(rect, 0., self.theme.foreground.gamma_multiply(0.07));
         }
         let mut r = rect.shrink2(Vec2::new(8., 0.));
         if self.manager.browser_tab == Visualizers {
@@ -560,6 +823,30 @@ impl Rows<'_> {
             r.min.x += if nested { 29. } else { 15. };
         }
         let mask = tags(self.storage, id);
+        if let Collection(i) = self.manager.browser_tab
+            && (active || resp.contains_pointer())
+        {
+            let remove =
+                Rect::from_center_size(rect.right_center() - Vec2::X * 12., Vec2::splat(20.));
+            let button = ui.interact(remove, resp.id.with("untag"), Sense::click());
+            icons::paint(
+                ui,
+                remove,
+                Icon::Close,
+                if button.hovered() {
+                    self.theme.foreground
+                } else {
+                    self.theme.muted
+                },
+            );
+            if button
+                .on_hover_text(format!("Remove from {}", name(self.storage, i)))
+                .clicked()
+            {
+                self.actions.push(Action::Tag(id.into(), i));
+            }
+            r.max.x -= 18.;
+        }
         for i in 0..7 {
             if mask & (1 << i) != 0 {
                 r.max.x -= 9.;
@@ -586,8 +873,53 @@ impl Rows<'_> {
             },
         );
         if !id.starts_with("embedded:") {
-            resp.context_menu(|ui| {
+            let collection = if let Collection(i) = self.manager.browser_tab {
+                Some(i)
+            } else {
+                None
+            };
+            if let Some(key) = browser.cursor.key(&resp) {
+                let number = [
+                    Key::Num1,
+                    Key::Num2,
+                    Key::Num3,
+                    Key::Num4,
+                    Key::Num5,
+                    Key::Num6,
+                    Key::Num7,
+                ]
+                .iter()
+                .position(|k| *k == key);
+                if let Some(i) = number
+                    && self.storage.browser.removed & (1 << i) == 0
+                {
+                    self.actions.push(Action::Tag(id.into(), i as u8));
+                } else if matches!(key, Key::Delete | Key::Backspace)
+                    && let Some(i) = collection
+                {
+                    self.actions.push(Action::Tag(id.into(), i));
+                } else if let Some(p) = preset.filter(|p| !p.factory()) {
+                    match key {
+                        Key::F2 | Key::R => {
+                            self.manager.rename = Some((id.into(), p.name.clone(), p.note.clone()))
+                        }
+                        Key::Delete | Key::Backspace => self.manager.delete = Some(id.into()),
+                        _ => {}
+                    }
+                }
+            }
+            crate::dropdown::context_popup(ui, egui::Popup::context_menu(&resp)).show(|ui| {
                 ui.spacing_mut().item_spacing.y = 3.;
+                if let Some(i) = collection {
+                    if ui
+                        .button(format!("Remove from {}", name(self.storage, i)))
+                        .clicked()
+                    {
+                        self.actions.push(Action::Tag(id.into(), i));
+                        ui.close();
+                    }
+                    ui.separator();
+                }
                 if let Some(p) = preset {
                     if ui.button("Add in new pane").clicked() {
                         self.actions.push(Action::NewPresetPane(id.into()));
@@ -632,10 +964,14 @@ impl Rows<'_> {
                 }
                 ui.weak("Collections");
                 for i in 0..7 {
+                    if self.storage.browser.removed & (1 << i) != 0 {
+                        continue;
+                    }
                     if ui
                         .selectable_label(
                             mask & (1 << i) != 0,
-                            RichText::new(name(self.storage, i)).color(color(i)),
+                            RichText::new(format!("{}   {}", i + 1, name(self.storage, i)))
+                                .color(color(i)),
                         )
                         .clicked()
                     {

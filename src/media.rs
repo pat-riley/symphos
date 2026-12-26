@@ -178,7 +178,7 @@ pub fn entries(book: &crate::scenes::Book, panes: &[ModulePane]) -> Vec<Entry> {
     for image in book.media.iter().filter_map(Resource::image) {
         add(image, None);
     }
-    for scene in &book.scenes {
+    for scene in book.all_scenes() {
         for image in scene_images(&scene.state) {
             add(
                 image,
@@ -254,7 +254,7 @@ pub fn catalog(book: &crate::scenes::Book, panes: &[ModulePane]) -> Catalog {
             textures[index].2.push(location.to_owned());
         }
     };
-    for scene in &book.scenes {
+    for scene in book.all_scenes() {
         for (name, data) in scene_files(&scene.state) {
             add(
                 name,
@@ -294,7 +294,7 @@ pub fn catalog(book: &crate::scenes::Book, panes: &[ModulePane]) -> Catalog {
             _ => None,
         })
         .collect();
-    for state in book.scenes.iter().map(|scene| &scene.state) {
+    for state in book.all_scenes().map(|scene| &scene.state) {
         for asset in files::scene_assets(state) {
             if !disk.contains(asset) {
                 disk.push(asset.clone());

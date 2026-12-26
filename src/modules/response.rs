@@ -668,16 +668,24 @@ impl ModulePane {
                 });
         });
     }
-    pub(crate) fn tune_response(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn tune_response(&mut self, ui: &mut egui::Ui) {
         if !self.kind.has_response() || self.response == Mode::Direct {
             return;
         }
         super::property_row(ui, "Auto sensitivity", |ui| {
-            if ui.checkbox(&mut self.tuning.automatic, "").on_hover_text("Match quiet and loud recording levels automatically; disable to keep manual gain.").changed() {
+            // Align the check mark's box with the fields while retaining the full hit area.
+            let layout =
+                egui::Layout::left_to_right(egui::Align::Center).with_main_align(egui::Align::Min);
+            let toggle = ui
+                .with_layout(layout, |ui| {
+                    ui.add(egui::Checkbox::without_text(&mut self.tuning.automatic))
+                })
+                .inner;
+            if toggle.on_hover_text("Match quiet and loud recording levels automatically. Disable to keep manual gain.").changed() {
                 self.tuning.enhanced_response=true;
             }
         });
-        ui.collapsing("Fine-tune response", |ui| {
+        egui::CollapsingHeader::new("Fine-tune response").show_unindented(ui, |ui| {
             let punch = matches!(self.response, Mode::Punch | Mode::Bass | Mode::Groove);
             let gain_index = match self.response {
                 Mode::Bass => 2,

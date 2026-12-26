@@ -49,7 +49,9 @@ impl TraceSource {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    symphos_motion::ClipMotion, Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize,
+)]
 #[serde(default)]
 pub(crate) struct RingsSettings {
     camera_motion: super::camera_motion::Settings,

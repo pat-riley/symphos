@@ -43,8 +43,12 @@ sections, or double-click it to make that split equal. The layout preserves usab
 pane sizes when space permits and adapts its proportions to smaller windows.
 
 Click a pane's header **X** to close it. Its sibling pane or section expands into
-the freed space; unrelated split proportions stay intact. Closing every pane
-shows **Add a component**. The workspace supports up to 16 open panes.
+the freed space. The instrument keeps its clips, macros, routing and place in the
+mix. Click its track header in **Scenes** to restore the pane without restarting
+the clip. Launching an individual clip also reveals the pane. Launching a Master
+row preserves your choice of visible panes. The project remembers closed panes.
+Hidden tracks count toward the 16-instrument limit. To remove an instrument and
+its clips, select the track header and press **Delete**.
 
 Drag the dotted grip at the left of a pane header to rearrange it. Drop near
 another pane's left, right, top, or bottom edge to split that pane and move the
@@ -61,7 +65,7 @@ balance its split.
 
 Each header has freeze/resume, fullscreen, and close buttons. Right-click anywhere
 in a pane for Inspect, Copy/Paste, Duplicate, Freeze/Resume, Fullscreen, Position,
-Swap with, Balance sizes, Reset settings, and Delete. Paste replaces the clicked
+Swap with, Balance sizes, Reset settings, and Close pane. Paste replaces the clicked
 pane; Paste as new pane adds the copy at a chosen edge. Copies retain visual
 settings, camera, audio connection, and mappings where scene slots are available.
 They have distinct identities and fresh runtime history. Position moves a pane to
@@ -265,14 +269,13 @@ reveal that instrument’s presets. Use the arrows to step through
 compatible looks. A dot beside the name marks edits. The Save icon captures just
 that instrument. Each save gets a fresh, editable name and optional song note.
 
-Open **Scenes** in the bottom bar to launch a scene in one click. Drag cards to
-reorder them. The grid fills the dock. Select a pane and open **Macros**
-to see that instrument’s controls. The **New scene** pad starts an empty scene. The active scene has a
-highlighted header and a play icon. Use **•••** to duplicate, rename or delete
-the current scene or access performance looks. **••• → Save to library…**
-captures a reusable copy with signals, mappings, mixer and visuals.
-Find these copies in **Scenes → Library → Saved scenes**. Loading a saved scene
-adds it to the project. **File → Save Project** saves the complete set and order.
+Open **Scenes** in the bottom bar. Each column holds variations of one instrument.
+Drag the header to change its order in Scenes and Mixer. Select a pane and open
+**Macros** to see that instrument’s controls. Click a **Master** row and press
+Cmd/Ctrl+D to insert and launch a copy directly below it. The two rows keep
+independent camera and macro settings. Track routing and pane layout stay in place.
+Use **•••** for clip display settings and performance looks. **File → Save Project**
+saves the complete set and order.
 
 Open **View → Layouts & Full Views…** for existing layouts and full views.
 Choose a tab before saving to set the scope. In these browsers and the instrument

@@ -14,7 +14,7 @@ pub use instrument::Performance;
 
 pub const MAX_PANES: usize = 16;
 pub const MIN_WINDOW_SIZE: [f32; 2] = [768.0, 700.0];
-const GAP: f32 = 8.0;
+pub(crate) const GAP: f32 = 8.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Axis {
@@ -222,7 +222,33 @@ impl Tile {
         tree.remap(&|id| ids.iter().position(|slot| *slot == id).unwrap());
         tree
     }
-    pub fn set_fraction(&mut self, path: &[bool], value: f32) {
+    /// Collapse splits with just one visible side without mutating the saved layout.
+    pub fn filtered(&self, keep: &impl Fn(usize) -> bool) -> Option<Self> {
+        match self {
+            Self::Pane(id) => keep(*id).then_some(Self::Pane(*id)),
+            Self::Split {
+                axis,
+                fraction,
+                first,
+                second,
+            } => match (first.filtered(keep), second.filtered(keep)) {
+                (Some(a), Some(b)) => Some(Self::split(*axis, *fraction, a, b)),
+                (a, b) => a.or(b),
+            },
+        }
+    }
+
+    fn contains_visible(&self, visible: &[usize]) -> bool {
+        match self {
+            Self::Pane(id) => visible.contains(id),
+            Self::Split { first, second, .. } => {
+                first.contains_visible(visible) || second.contains_visible(visible)
+            }
+        }
+    }
+
+    /// A collapsed split contributes no step to the displayed divider path.
+    pub fn set_visible_fraction(&mut self, path: &[bool], value: f32, visible: &[usize]) {
         if let Self::Split {
             fraction,
             first,
@@ -230,12 +256,13 @@ impl Tile {
             ..
         } = self
         {
-            if let Some((branch, remaining)) = path.split_first() {
-                if *branch {
-                    second.set_fraction(remaining, value);
-                } else {
-                    first.set_fraction(remaining, value);
-                }
+            if !first.contains_visible(visible) {
+                second.set_visible_fraction(path, value, visible);
+            } else if !second.contains_visible(visible) {
+                first.set_visible_fraction(path, value, visible);
+            } else if let Some((branch, remaining)) = path.split_first() {
+                let child = if *branch { second } else { first };
+                child.set_visible_fraction(remaining, value, visible);
             } else {
                 *fraction = value.clamp(0.1, 0.9);
             }
@@ -930,6 +957,7 @@ struct UserLibrary {
 #[serde(default)]
 pub struct LibraryIndex {
     pub names: [String; 7],
+    pub removed: u8,
     pub colors: std::collections::BTreeMap<String, u8>,
     pub media: Vec<crate::media::files::AssetRef>,
 }
@@ -1109,25 +1137,64 @@ impl Storage {
             }
         }
     }
+    // A collection owns its label and memberships only. The red slot also
+    // indexes the original preset favorites used by the full-view catalog.
+    pub fn edit_collection(&mut self, i: u8, label: Option<String>) {
+        let old = self.browser.clone();
+        let favorites = self.favorites.clone();
+        let bit = 1 << i;
+        if let Some(label) = label {
+            self.browser.names[i as usize] = label;
+            self.browser.removed &= !bit;
+        } else {
+            self.browser.names[i as usize].clear();
+            self.browser.removed |= bit;
+            if i == 0 {
+                self.favorites.clear();
+            }
+            self.browser.colors.retain(|_, mask| {
+                *mask &= !bit;
+                *mask != 0
+            });
+        }
+        if let Err(e) = self.write_library(&self.presets) {
+            self.browser = old;
+            self.favorites = favorites;
+            self.notice = Some(e);
+        }
+    }
+
     pub fn tag(&mut self, id: &str, i: u8) {
         if i == 0 && self.presets.iter().any(|p| p.id == id) {
             self.toggle_favorite(id);
             return;
         }
-        let mask = self.browser.colors.entry(id.to_owned()).or_default();
-        *mask ^= 1 << i;
-        if *mask == 0 {
+        let old = self.browser.colors.get(id).copied();
+        let next = old.unwrap_or_default() ^ (1 << i);
+        if next == 0 {
             self.browser.colors.remove(id);
+        } else {
+            self.browser.colors.insert(id.to_owned(), next);
         }
-        self.save_library();
+        if let Err(e) = self.write_library(&self.presets) {
+            if let Some(mask) = old {
+                self.browser.colors.insert(id.to_owned(), mask);
+            } else {
+                self.browser.colors.remove(id);
+            }
+            self.notice = Some(e);
+        }
     }
     pub(crate) fn toggle_favorite(&mut self, id: &str) {
         let mut next = self.favorites.clone();
         if !next.remove(id) {
             next.insert(id.to_owned());
         }
+        let removed = self.browser.removed;
+        self.browser.removed &= !1;
         std::mem::swap(&mut self.favorites, &mut next);
         if let Err(error) = self.write_library(&self.presets) {
+            self.browser.removed = removed;
             self.favorites = next;
             self.notice = Some(error);
         }

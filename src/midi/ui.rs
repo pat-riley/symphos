@@ -7,26 +7,87 @@ impl Runtime {
     pub fn settings(&mut self, ui: &mut egui::Ui) {
         let snapshot = self.snapshot.load_full();
         section(ui, "MIDI inputs");
-        ui.weak("Enable inputs for MIDI Learn and Signals.");
+        ui.weak("Signals feeds modulation. Sync accepts MIDI Clock. Remote enables mapping and launch pads.");
         if let Some(error) = &snapshot.error {
             ui.colored_label(ui.visuals().warn_fg_color, error);
         }
         let mut changed = false;
+        let prefs = &mut self.preferences_value;
         for port in &snapshot.ports {
-            row(ui, &port.name, |ui| {
-                let mut enabled = self.preferences_value.enabled.contains(&port.id);
-                if ui.checkbox(&mut enabled,"Enabled").help_text("Allow this MIDI input to feed Signals and MIDI Learn. This machine preference is independent of projects; it does not create channels automatically.").changed() {
-                    if enabled { self.preferences_value.enabled.insert(port.id); }
-                    else { self.preferences_value.enabled.remove(&port.id); }
-                    changed = true;
+            ui.push_id(port.id, |ui| {
+                row(ui, &port.name, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        let enabled = prefs.enabled.contains(&port.id);
+                        let mut roles = [
+                            ("Signals", &mut prefs.no_signal),
+                            ("Sync", &mut prefs.no_sync),
+                            ("Remote", &mut prefs.no_remote),
+                        ].map(|(name, excluded)| (name, enabled && !excluded.contains(&port.id), excluded));
+                        let mut touched = false;
+                        for (name, on, _) in &mut roles {
+                            touched |= ui.checkbox(on, *name).changed();
+                        }
+                        if touched {
+                            if roles.iter().any(|(_, on, _)| *on) {
+                                prefs.enabled.insert(port.id);
+                            } else {
+                                prefs.enabled.remove(&port.id);
+                            }
+                            for (_, on, excluded) in roles {
+                                if on {
+                                    excluded.remove(&port.id);
+                                } else {
+                                    excluded.insert(port.id);
+                                }
+                            }
+                            changed = true;
+                        }
+                    });
+                });
+                if prefs.enabled.contains(&port.id) && !prefs.no_remote.contains(&port.id) {
+                    row(ui, "Pad LED output", |ui| {
+                        let mut selected = prefs.feedback.get(&port.id).copied();
+                        let previous = selected;
+                        let label = selected.map_or("Off", |id| {
+                            snapshot.outputs.iter().find(|p| p.id == id)
+                                .map_or("Disconnected", |p| p.name.as_str())
+                        });
+                        let output = crate::dropdown::ComboBox::from_id_salt("led-out")
+                            .selected_text(label).truncate().width(ui.available_width())
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(&mut selected, None, "Off");
+                                for out in &snapshot.outputs {
+                                    ui.selectable_value(&mut selected, Some(out.id), &out.name);
+                                }
+                            });
+                        output.response.help_text("Send pad feedback to a compatible controller. Avoid routing this output back into a MIDI input.");
+                        if previous != selected {
+                            if let Some(id) = selected {
+                                prefs.feedback.insert(port.id, id);
+                            } else {
+                                prefs.feedback.remove(&port.id);
+                            }
+                            changed = true;
+                        }
+                    });
                 }
             });
         }
+        row(ui, "Takeover", |ui| {
+            changed |= ui
+                .checkbox(&mut prefs.pickup, "Pickup")
+                .help_text("Wait for the knob to cross the current value after switching clips.")
+                .changed();
+        });
         for id in self.preferences_value.enabled.clone() {
             if !snapshot.ports.iter().any(|p| p.id == id) {
                 row(ui, &format!("Input {id} · disconnected"), |ui| {
                     if ui.small_button("Forget").clicked() {
                         self.preferences_value.enabled.remove(&id);
+                        self.preferences_value.feedback.remove(&id);
+                        self.preferences_value.no_remote.remove(&id);
+                        self.preferences_value.no_signal.remove(&id);
+                        self.preferences_value.no_sync.remove(&id);
                         changed = true;
                     }
                 });
@@ -45,7 +106,14 @@ impl Runtime {
             );
         }
         section(ui, "Incoming activity");
-        if let Some(event) = snapshot.events.back() {
+        let signals = self.signals.load();
+        if let Some(event) = snapshot
+            .events
+            .back()
+            .into_iter()
+            .chain(signals.events.back())
+            .max_by_key(|e| e.serial)
+        {
             row(ui, "Input", |ui| {
                 ui.add(egui::Label::new(snapshot.port_name(event.port)).truncate());
             });

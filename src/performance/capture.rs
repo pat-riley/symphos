@@ -21,7 +21,7 @@ impl Capture {
         let (sender, receiver) = sync_channel::<String>(2);
         let worker = std::thread::spawn(move || {
             let mut file = BufWriter::new(file);
-            let header = "seconds,frames,target_fps,interval_median_ms,interval_p95_ms,interval_p99_ms,session_worst_ms,session_slow_frames,cpu_p95_ms,capture_epoch,dropped_samples,panes,signals,paused_panes,minimized,master_width,master_height,master_target_fps,master_render_fps,master_gpu_busy_skips,resident_bytes,footprint_bytes\n";
+            let header = "seconds,frames,target_fps,interval_median_ms,interval_p95_ms,interval_p99_ms,session_worst_ms,session_slow_frames,cpu_p95_ms,capture_epoch,dropped_samples,panes,signals,paused_panes,minimized,master_width,master_height,master_target_fps,master_render_fps,master_gpu_busy_skips,audio_sequence,audio_rate,peak_left,peak_right,resident_bytes,footprint_bytes\n";
             if file.write_all(header.as_bytes()).is_err() {
                 return;
             }
@@ -111,16 +111,16 @@ mod tests {
         for _ in 0..100 {
             assert!(
                 capture
-                    .sample("1,120,120,8,9,10,20,1,2,1,0,1,2,0,false,1920,1080,120,119.5,0".into())
+                    .sample("1,120,120,8,9,10,20,1,2,1,0,1,2,0,false,1920,1080,120,119.5,0,45,48000,0.1,0.2".into())
             );
         }
         drop(capture);
         let csv = std::fs::read_to_string(&path).unwrap();
         let rows: Vec<_> = csv.lines().collect();
         assert!(rows.len() > 1 && rows.len() <= 101);
-        assert!(rows.iter().all(|row| row.split(',').count() == 22));
+        assert!(rows.iter().all(|row| row.split(',').count() == 26));
         #[cfg(target_os = "macos")]
-        assert!(rows[1].split(',').nth(21).unwrap().parse::<u64>().unwrap() > 0);
+        assert!(rows[1].split(',').nth(25).unwrap().parse::<u64>().unwrap() > 0);
         std::fs::remove_file(path).unwrap();
     }
 }

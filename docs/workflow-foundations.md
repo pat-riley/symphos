@@ -38,14 +38,15 @@ or LFO, or create a new one. The first available macro is proposed automatically
 
 ## Scene launcher and preset browser
 
-Open **Scenes** in the bottom bar to launch from a grid. The grid uses the full dock.
-Switch to **Macros** to play the selected pane. A colored header and play icon identify the active scene.
-The **New scene** pad creates a blank scene. Open **•••** for scene actions.
-Drag cards to rearrange the scene order. The grid follows the project's scene
-order. Every scene keeps its own identity, visualizers, routed audio and macros.
-Use Library for managing complete scenes and saved scene presets. Preview
-images are used when available; pane-layout diagrams identify uncaptured scenes.
-The Library supports grid and list views, search, rename, duplicate and delete.
+Open **Scenes** in the bottom bar. Each instrument has a track. Launch individual
+clips to combine variations or click a **Master** row to launch the whole row.
+Empty slots clear their tracks. The play icons show what is running.
+Switch to **Macros** to play the selected instrument.
+
+With a Master row selected, Cmd/Ctrl+D inserts a copy below and launches it.
+To save a combination of clips from different rows, use Cmd/Ctrl+Shift+I.
+Right-click a row for editing commands. See the [user guide](user-guide.md)
+for shortcuts and the difference between row and clip selection.
 
 Select a pane and open the [Browser](library.md) to browse instrument presets. The arrows
 step through compatible presets. The Save icon creates a new instrument preset.
@@ -54,7 +55,9 @@ Factory scene packs also show preview cards by collection.
 
 ## MIDI Learn
 
-Enable the desired input under **Settings > MIDI**. Right-click a numeric
+Enable **Remote** for the desired input under **Settings → MIDI**. Use
+[Cmd+M and the 8×8 grid setup](user-guide.md#midi-map-mode) for live
+controls and scene launches. You can also right-click a numeric
 component parameter or an assigned macro and choose **Learn MIDI controller**.
 Move an absolute knob, fader, or pad. The next supported message from an enabled
 input binds that parameter or the entire knob. A learned knob maps the controller
@@ -65,12 +68,12 @@ appear under Settings > MIDI. Mapped inspector fields display a small **M**.
 Right-click again to relearn or remove the mapping. A controller can address
 several parameters. Each parameter has one direct controller binding.
 
-This MVP maps normalized absolute values into the parameter's ordinary range,
+Symphos maps normalized absolute values into the parameter's ordinary range,
 including logarithmic and integer behavior. Pitch bend maps its center to the
 middle of the parameter range. A released note returns gate/velocity mappings to
 zero. A controller that has not sent a new value does not continuously overwrite
-a manual edit. Relative encoders, pickup/soft takeover, scene launch bindings, and
-MIDI feedback to hardware remain future work.
+a manual edit. For encoders, choose absolute CC mode on the controller.
+Enable **Pickup** to avoid sudden jumps when changing clips.
 
 MIDI Learn from a macro's menu follows the knob as you reorder it. Each
 destination also has its own Learn action under **Details**. Direct bindings

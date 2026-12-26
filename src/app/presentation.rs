@@ -4,6 +4,23 @@ use crate::layers::{self, Layer};
 use crate::recording::render::Scene;
 
 impl SymphosApp {
+    pub(super) fn program_sources(
+        &self,
+        ids: &[usize],
+        follow: bool,
+        source: Option<usize>,
+    ) -> (Vec<usize>, Option<usize>) {
+        let mut stack = if follow {
+            layers::stack(&self.panes, ids)
+        } else {
+            Vec::new()
+        };
+        // Resolve routing first. Blanking the last layer must not switch to a fallback pane.
+        let single = source.filter(|&i| stack.is_empty() && !self.track_blank(i));
+        stack.retain(|&i| !self.track_blank(i));
+        (stack, single)
+    }
+
     pub(super) fn render_outputs(&mut self, ctx: &egui::Context, frame: &AnalysisFrame) {
         let ids = self.open_panes();
         // Master monitor selection should construct its layer list even when the
@@ -25,19 +42,43 @@ impl SymphosApp {
                 input.viewport().visible().unwrap_or(true)
                     && !input.viewport().minimized.unwrap_or(false)
             });
-        let mirrored: std::collections::BTreeSet<_> = self
+        let mut mirrored: std::collections::BTreeSet<_> = self
             .studio
             .pane_views
             .iter()
             .filter_map(|(slot, view)| match *view {
                 pane_menu::PaneContent::Visualizer(source)
-                    if editor_visible && ids.contains(slot) && ids.contains(&source) =>
+                    if editor_visible
+                        && ids.contains(slot)
+                        && ids.contains(&source)
+                        && !self.track_blank(source) =>
                 {
                     Some(source)
                 }
                 _ => None,
             })
             .collect();
+        // Keep a previous frame available for crossfades, even without an
+        // audience window. Reuse a mix texture whenever one already exists.
+        if editor_visible && let Some(grid) = &self.scenes.launcher {
+            for (column, track) in grid.tracks.iter().enumerate() {
+                if !track.pane_hidden
+                    && !track.blank
+                    && (0..grid.display_rows()).any(|r| {
+                        grid.at_slot(crate::scenes::launcher::cell(column, r))
+                            .is_some_and(|clip| {
+                                clip.launch.animation.is_none()
+                                    && clip.fade_seconds.unwrap_or(self.output.fade_seconds) > 0.
+                            })
+                    })
+                    && let Some(i) = ids
+                        .iter()
+                        .find(|&&i| self.panes[i].instance_id() == track.pane)
+                {
+                    mirrored.insert(*i);
+                }
+            }
+        }
         let live = matches!(self.status, AudioStatus::Streaming);
         let ui_frame = ctx.cumulative_frame_nr();
         let fps = self
@@ -52,6 +93,11 @@ impl SymphosApp {
             && (self.studio.master_view
                 || (self.studio.master_pane.is_some() && self.tiles.is_some())
                 || master_in_pane);
+        let clips = editor_visible
+            && self.studio.scenes
+            && !self.scene_library.open
+            && self.panel_fullscreen.is_none()
+            && self.scene_library.view == crate::scenes::library::GridView::Live;
         let master_visible = large || (editor_visible && self.studio.mixer);
         self.output.settings(
             ctx,
@@ -77,11 +123,11 @@ impl SymphosApp {
         }
         if master_visible && !self.output.follow {
             // The editor Master needs its own mix while an audience source is pinned.
-            let stack = layers::stack(&self.panes, &ids);
-            let single = stack
-                .is_empty()
-                .then(|| layers::source(&self.panes, &ids, self.selected_pane))
-                .flatten();
+            let (stack, single) = self.program_sources(
+                &ids,
+                true,
+                layers::source(&self.panes, &ids, self.selected_pane),
+            );
             let preview = self
                 .studio
                 .master_preview
@@ -118,12 +164,7 @@ impl SymphosApp {
             if !self.output.follow && index.is_none() {
                 self.recording.stop();
             } else {
-                let stack = if self.output.follow {
-                    layers::stack(&self.panes, &ids)
-                } else {
-                    Vec::new()
-                };
-                let single = index.filter(|_| stack.is_empty());
+                let (stack, single) = self.program_sources(&ids, self.output.follow, index);
                 let mut scene = Scene {
                     panes: &mut self.panes,
                     single,
@@ -190,6 +231,7 @@ impl SymphosApp {
                 ui_frame,
             );
         }
+        self.render_clips(ctx, frame, clips, live);
     }
 
     pub(super) fn export_dock(&mut self, ui: &mut egui::Ui, dock: Rect, frame: &AnalysisFrame) {

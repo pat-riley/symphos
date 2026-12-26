@@ -15,10 +15,11 @@ categories = ["multimedia::audio", "visualization"]
 development = []
 
 [workspace]
-members = ["crates/symphos-visuals", "crates/symphos-visualizer-sdk"]
+members = ["crates/symphos-motion", "crates/symphos-visuals", "crates/symphos-visualizer-sdk"]
 exclude = ["vendor/eframe"]
 
 [dependencies]
+symphos-motion = { path = "crates/symphos-motion" }
 symphos-visualizer-sdk = { path = "crates/symphos-visualizer-sdk" }
 symphos-visuals = { path = "crates/symphos-visuals" }
 anyhow = "1.0"

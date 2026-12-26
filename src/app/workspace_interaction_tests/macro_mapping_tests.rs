@@ -87,10 +87,7 @@ fn macro_click_to_map_preserves_sources_and_undo_cross_scene_identity() {
         app.scene_macros.slots[0].destinations[0].parameter.field,
         "length_x"
     );
-    assert_eq!(
-        macros::mapped_slot(&ctx, &app.panes[0].target_context(), "length_x"),
-        Some(0)
-    );
+    assert!(app.scene_macros.slots[0].contains(&app.panes[0].target_context(), "length_x"));
     assert_eq!(app.panes[0].copy_settings(), manual);
     assert_eq!(app.scene_macros.slots[0].signal, Some(signal));
     assert!(app.capture_scene().validate());
@@ -186,6 +183,41 @@ fn macro_context_menu_maps_from_inspector_with_dock_closed() {
         "height"
     );
     assert_eq!(app.panes[0].copy_settings(), settings);
+    app.inspect_panel(0);
+    let rgb = [80, 193, 238];
+    app.scene_macros.slots[0].color = Some(rgb);
+    let knob_color = Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
+    let output = frame(&mut app, vec![]);
+    let parameter = output
+        .shapes
+        .iter()
+        .find_map(|shape| match &shape.shape {
+            egui::Shape::Text(text)
+                if text.galley.job.text == "Height"
+                    && text.pos.x > ctx.content_rect().center().x =>
+            {
+                Some(text.galley.rect.translate(text.pos.to_vec2()))
+            }
+            _ => None,
+        })
+        .expect("Height label in the inspector");
+    assert!(
+        output.shapes.iter().any(|shape| {
+            let egui::Shape::Text(text) = &shape.shape else {
+                return false;
+            };
+            let center = text.pos + text.galley.size() * 0.5;
+            text.galley.job.text == "1"
+                && parameter.y_range().contains(center.y)
+                && (0.0..=12.0).contains(&(text.pos.x - parameter.right()))
+                && text.galley.job.sections[0].format.color == knob_color
+        }),
+        "Macro 1 should follow the Height label in the knob's color"
+    );
+    assert!(output.shapes.iter().any(|shape| {
+        matches!(&shape.shape, egui::Shape::Circle(dot)
+            if dot.radius == 3.0 && dot.fill == knob_color && dot.center.y > parameter.bottom())
+    }));
     app.undo_edit(false);
     assert!(app.scene_macros.slots[0].parameter.is_none());
 }

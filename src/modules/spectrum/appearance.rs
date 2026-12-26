@@ -52,7 +52,7 @@ impl PeakStyle {
         }
     }
 }
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(symphos_motion::ClipMotion, Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub(super) struct Appearance {
     pub finish: Finish,

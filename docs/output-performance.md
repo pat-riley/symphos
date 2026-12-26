@@ -22,6 +22,14 @@ Move the window to the intended display. Press **F** to enter fullscreen and
 **Esc** to return to a window. Closing output leaves the editor and any active
 recording running.
 
+On macOS, leave the editor on the Mac and move **Symphos Output** to an
+extended display before pressing **F** or clicking the green button. Symphos
+uses a stationary borderless window across Spaces on that display to keep the
+picture in place during Mission Control. Only the separate audience window
+is raised above the Dock. **Esc** restores the previous window and its level.
+AirPlay display selection is independent of audio routing. For music playing
+through the Mac speakers, keep **System audio** selected in Symphos.
+
 Click a Master pane or the Master strip to reveal its inspector. **View → Output
 Settings…** opens the same panel. Resolution defaults to **Automatic** and frame
 rate to **Match editor**. The canvas follows the largest visible
@@ -47,10 +55,15 @@ keep audio response current during demanding scenes. A skipped frame holds the
 last image. Actual monitor refresh and the selected visualizer's complexity
 determine how much motion the audience can see.
 
-Choose **Cut** for immediate switches or a fade from the previous scene's last
-frame over 0.25 to 2 seconds. The new scene moves during the fade. The old scene
-can release its simulation and GPU resources immediately. A scene without panes
-or with every layer hidden shows its background.
+In Output Settings choose **Cut** or a default fade of 0.25 to 2 seconds.
+To override it, select the incoming clip in **Scenes** and open **Properties →
+Transition**. **Crossfade** blends the last rendered frame into the moving
+destination over 0.05 to 2 seconds. A track without a previous frame starts
+directly on the destination. **Animate** interpolates the saved camera and
+continuous parameters on the same instrument. Each track transitions independently
+in the editor, Master and recording. A scene with every layer hidden shows its
+background. See [launch timing and transitions](user-guide.md#launch-timing-and-transitions)
+for sync and queue controls.
 
 ## Build a composition
 

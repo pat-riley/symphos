@@ -339,6 +339,11 @@ impl Waterfall {
         self.color_source = ColorSource::Image;
         self.image_runtime = Default::default();
     }
+    pub(super) fn reset_camera_motion(&mut self) {
+        self.motion_runtime = Default::default();
+        self.last_draw = None;
+    }
+
     pub(super) fn camera_angles(&self) -> (f32, f32) {
         if self.motion_runtime.active {
             self.motion_runtime.angles
@@ -347,7 +352,15 @@ impl Waterfall {
         }
     }
 
-    fn stop_camera_motion(&mut self) {
+    pub(super) fn take_view(&mut self, view: &WaterfallSettings) {
+        self.stop_camera_motion();
+        self.yaw = view.yaw;
+        self.elevation = view.elevation;
+        self.zoom = view.zoom;
+        self.pan = view.pan;
+    }
+
+    pub(super) fn stop_camera_motion(&mut self) {
         (self.yaw, self.elevation) = self.camera_angles();
         if self.motion_runtime.active {
             self.pan += self.motion_runtime.pan;

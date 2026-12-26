@@ -1124,6 +1124,7 @@ fn palette_library(
     library: &mut Library,
     popup: bool,
     filter: &str,
+    mut cursor: Option<&mut crate::workspace_ui::BrowserCursor>,
 ) {
     ui.spacing_mut().item_spacing.y = 2.0;
     let filter = filter.trim().to_lowercase();
@@ -1146,7 +1147,7 @@ fn palette_library(
                     palette_row(ui, &p.name, p.gradient, *selected == palette)
                 })
                 .inner;
-            if row.clicked() {
+            if cursor.as_deref_mut().is_some_and(|c| c.palette(&row)) || row.clicked() {
                 *selected = palette;
                 if popup {
                     ui.close();
@@ -1179,7 +1180,7 @@ fn palette_library(
     }
     for palette in palettes {
         found = true;
-        if ui
+        let row = ui
             .push_id(("factory-gradient", palette.label()), |ui| {
                 palette_row(
                     ui,
@@ -1188,9 +1189,8 @@ fn palette_library(
                     *selected == palette,
                 )
             })
-            .inner
-            .clicked()
-        {
+            .inner;
+        if cursor.as_deref_mut().is_some_and(|c| c.palette(&row)) || row.clicked() {
             *selected = palette;
             if popup {
                 ui.close();
@@ -1203,9 +1203,14 @@ fn palette_library(
 }
 impl Palette {
     pub fn controls(&mut self, ui: &mut egui::Ui) {
-        self.editor(ui, false);
+        self.editor(ui, false, None);
     }
-    pub fn editor(&mut self, ui: &mut egui::Ui, expanded: bool) {
+    pub fn editor(
+        &mut self,
+        ui: &mut egui::Ui,
+        expanded: bool,
+        browser: Option<(&mut crate::workspace_ui::BrowserCursor, &str)>,
+    ) {
         let theme = ui
             .ctx()
             .data(|d| d.get_temp::<AppTheme>(egui::Id::new("component-color-theme")))
@@ -1256,7 +1261,7 @@ impl Palette {
                             results = results.vertical_scroll_offset(0.0);
                         }
                         results.show(ui, |ui| {
-                            palette_library(ui, self, &theme, &mut library, true, &query);
+                            palette_library(ui, self, &theme, &mut library, true, &query, None);
                         });
                     });
                 if picker.inner.is_some() {
@@ -1393,7 +1398,11 @@ impl Palette {
         if expanded {
             ui.add_space(5.0);
             ui.separator();
-            palette_library(ui, self, &theme, &mut library, false, "");
+            let (cursor, query) = match browser {
+                Some((cursor, query)) => (Some(cursor), query),
+                None => (None, ""),
+            };
+            palette_library(ui, self, &theme, &mut library, false, query, cursor);
             editor.sync(*self, &theme);
         }
         ui.data_mut(|d| d.insert_temp(id, editor));
@@ -1728,7 +1737,7 @@ mod tests {
                 },
                 |ui| {
                     crate::workspace_ui::sidebar_style(ui, &theme);
-                    egui::ScrollArea::vertical().show(ui, |ui| palette.editor(ui, true));
+                    egui::ScrollArea::vertical().show(ui, |ui| palette.editor(ui, true, None));
                 },
             );
             output.textures_delta.clear();

@@ -58,7 +58,9 @@ fn layer_weights(layer: u32, layers: u32) -> [f32; 3] {
 
 use crate::colors::Palette;
 
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    symphos_motion::ClipMotion, Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize,
+)]
 #[serde(default)]
 pub(crate) struct StrataSettings {
     camera_motion: super::camera_motion::Settings,

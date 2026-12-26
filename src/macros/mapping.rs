@@ -123,14 +123,31 @@ pub(crate) fn mapping_banner(ui: &mut Ui) {
 }
 
 pub(crate) fn mapped_slot(
-    ctx: &Context,
+    ui: &Ui,
     target: &super::ParameterContext,
     field: &str,
-) -> Option<usize> {
-    context(ctx)?
+) -> Option<(usize, egui::Color32)> {
+    use crate::signals::ui::{CONTEXT_KEY, Shared};
+    let state = context(ui.ctx())?;
+    let (index, slot) = state
         .slots
         .iter()
-        .position(|slot| slot.contains(target, field))
+        .enumerate()
+        .find(|(_, slot)| slot.contains(target, field))?;
+    let fallback = ui.visuals().hyperlink_color;
+    let shared = slot
+        .signal
+        .and_then(|_| ui.data(|d| d.get_temp::<Shared>(Id::new(CONTEXT_KEY))));
+    let panel = shared
+        .as_ref()
+        .map(|shared| shared.lock().unwrap_or_else(|e| e.into_inner()));
+    let source = panel.as_ref().and_then(|p| {
+        p.bank
+            .channels
+            .iter()
+            .find(|channel| Some(channel.id) == slot.signal)
+    });
+    Some((index, slot.display_color(source, fallback)))
 }
 
 /// Called by every numeric inspector context menu. An opening click never edits a slot.

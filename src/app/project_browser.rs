@@ -631,7 +631,7 @@ impl Browser {
                                         )));
                                     }
                                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                        ui.menu_button("···", |ui| {
+                                        crate::dropdown::menu_button(ui, "···", |ui| {
                                             if ui
                                                 .add_enabled(
                                                     backup,

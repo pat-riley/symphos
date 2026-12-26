@@ -4,8 +4,8 @@ use crate::{macros::scene::SceneMacros, modules::PaneState};
 
 #[derive(Clone)]
 pub(super) struct Clipboard {
-    state: PaneState,
-    macros: SceneMacros,
+    pub(super) state: PaneState,
+    pub(super) macros: SceneMacros,
     signals: Vec<crate::signals::Definition>,
     inputs: Vec<crate::signals::audio::InputBus>,
 }
@@ -18,7 +18,7 @@ pub(super) enum Action {
     Paste,
     Duplicate,
     PasteNew(Edge),
-    Delete,
+    Close,
     Freeze,
     Fullscreen,
     Reset,
@@ -109,6 +109,17 @@ fn pane_title_with_type(ui: &mut egui::Ui, name: &str, visualizer: Option<&str>)
 impl SymphosApp {
     pub(super) fn begin_channel_rename(&mut self, index: usize) {
         let pane = &self.panes[index];
+        if self.studio.scenes
+            && self.panel_fullscreen.is_none()
+            && self
+                .scenes
+                .launcher
+                .as_ref()
+                .is_some_and(|g| g.column(pane.instance_id()).is_some())
+        {
+            self.scene_action(crate::scenes::Action::EditTrackName(index));
+            return;
+        }
         self.studio.rename_channel = Some((
             pane.instance_id().to_owned(),
             pane.channel_name().to_owned(),
@@ -130,6 +141,9 @@ impl SymphosApp {
             self.studio.rename_channel = None;
             return;
         };
+        if self.studio.mixer && self.panel_fullscreen.is_none() {
+            return; // The mixer strip owns its inline editor.
+        }
         let kind = self.panes[index].visualizer_name();
         let mut save = false;
         let mut cancel = false;
@@ -170,6 +184,68 @@ impl SymphosApp {
         } else if cancel || modal.should_close() {
             self.studio.rename_channel = None;
         }
+    }
+
+    pub(super) fn pane_focus_id(&self, index: usize) -> egui::Id {
+        egui::Id::new((
+            "pane-keyboard",
+            self.scenes.active_scene,
+            self.panes[index].instance_id(),
+        ))
+    }
+
+    // A selected instrument remains the inspector target after focus moves.
+    // Delete must only act on the pane that still owns keyboard focus.
+    pub(super) fn delete_focused_pane(&mut self, ctx: &egui::Context) -> bool {
+        let Some(focus) = ctx.memory(|m| m.focused()) else {
+            return false;
+        };
+        let delete = ctx.input(|i| {
+            i.focused
+                && i.events.iter().any(|e| {
+                    matches!(e,
+                        egui::Event::Key {
+                            key: egui::Key::Delete | egui::Key::Backspace,
+                            pressed: true, repeat: false, modifiers, ..
+                        } if !modifiers.any()
+                    )
+                })
+        });
+        if self.studio.master_view || !delete {
+            return false;
+        }
+        if focus == egui::Id::new("master-preview-focus") && self.studio.master_pane.is_some() {
+            self.studio.master_pane = None;
+        } else if let Some(index) = self
+            .canvas_layout()
+            .into_iter()
+            .flat_map(|tree| tree.ids())
+            .find(|&slot| self.pane_focus_id(slot) == focus)
+        {
+            if self.panel_fullscreen.is_some_and(|slot| slot != index) {
+                return false;
+            }
+            // Match the header X. A mirrored channel or master only occupies
+            // a view, so reveal its original channel without deleting either.
+            if self.pane_content(index) == PaneContent::Visualizer(index) {
+                if self.selected_pane != index {
+                    return false;
+                }
+                self.begin_edit(true);
+                self.close_pane(index);
+                self.finish_edit();
+            } else {
+                self.apply_pane_content(index, PaneContent::Visualizer(index));
+            }
+        } else {
+            return false;
+        }
+        ctx.memory_mut(|m| m.surrender_focus(focus));
+        ctx.input_mut(|i| {
+            i.consume_key(egui::Modifiers::NONE, egui::Key::Delete);
+            i.consume_key(egui::Modifiers::NONE, egui::Key::Backspace);
+        });
+        true
     }
 
     pub(super) fn pane_content(&self, index: usize) -> PaneContent {
@@ -360,7 +436,7 @@ impl SymphosApp {
             );
             crate::dropdown::menu_separator(ui);
             item(ui, "Reset pane settings", true, Action::Reset);
-            item(ui, "Delete pane", true, Action::Delete);
+            item(ui, "Close pane", true, Action::Close);
         });
         if let Some(action) = action {
             egui::Popup::close_all(ui.ctx());
@@ -368,7 +444,7 @@ impl SymphosApp {
         }
     }
 
-    fn copy_pane(&self, index: usize) -> Clipboard {
+    pub(super) fn copy_pane(&self, index: usize) -> Clipboard {
         let mut state = self.panes[index].snapshot();
         // MilkDrop exports its active preset text, including unsaved edits.
         let exported = self.panes[index].export_settings();
@@ -426,6 +502,7 @@ impl SymphosApp {
             {
                 return;
             }
+            self.studio.solo_clip = None;
             id
         };
         // Copies always have a distinct identity; replacement retains its destination
@@ -551,7 +628,7 @@ impl SymphosApp {
                     self.toggle_layer(index);
                 }
             }
-            Action::Delete => self.close_pane(index),
+            Action::Close => self.close_pane(index),
             Action::Reset => self.panes[index].reset_settings(),
             Action::Position(edge) => {
                 if let Some(tree) = self.tiles.take() {

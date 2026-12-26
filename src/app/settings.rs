@@ -525,6 +525,9 @@ impl SymphosApp {
                         20.0 * frame.mix_rms.max(1e-9).log10()
                     ));
                 });
+                if matches!(self.status, AudioStatus::Streaming) && frame.silent_input() {
+                    ui.weak("Both channels are receiving silence. If playback is audible, retry capture and check audio permissions. Reopen Symphos if it was updated while running.");
+                }
                 let mut retry = false;
                 row(ui, "Connection", |ui| {
                     retry = ui
@@ -578,6 +581,7 @@ impl SymphosApp {
                     ui.weak("MIDI input is unavailable.");
                 }
                 section(ui, "Controller mappings");
+                self.mapping_settings(ui);
                 let slots = self
                     .scene_macros
                     .slots_for(&self.panes[self.selected_pane].target_context());
@@ -631,7 +635,7 @@ impl SymphosApp {
                         })
                     });
                 }
-                for (index, mapping) in self.scene_macros.midi.iter().enumerate() {
+                for (index, mapping) in self.scene_macros.midi.iter_mut().enumerate() {
                     ui.push_id(("midi-mapping", index), |ui| {
                         egui::Frame::group(ui.style()).show(ui, |ui| {
                             ui.horizontal(|ui| {
@@ -673,10 +677,28 @@ impl SymphosApp {
                                     .number
                                     .map_or(String::new(), |n| n.to_string())
                             ));
+                            ui.horizontal(|ui| {
+                                ui.weak("Min / Max");
+                                let mut range = mapping.range;
+                                for value in [&mut range.start, &mut range.end] {
+                                    ui.add(
+                                        egui::DragValue::new(value)
+                                            .range(0.0..=1.)
+                                            .speed(0.01)
+                                            .fixed_decimals(2),
+                                    );
+                                }
+                                if ui.small_button("Reverse").clicked() {
+                                    std::mem::swap(&mut range.start, &mut range.end);
+                                }
+                                if range.valid() {
+                                    mapping.range = range;
+                                }
+                            });
                             ui.small(format!(
                                 "{}–{} · {}",
-                                mapping.parameter.min,
-                                mapping.parameter.max,
+                                mapping.parameter.value(mapping.range.start),
+                                mapping.parameter.value(mapping.range.end),
                                 if snapshot
                                     .as_ref()
                                     .is_some_and(|s| s.available(&mapping.input))

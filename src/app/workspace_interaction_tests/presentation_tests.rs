@@ -39,7 +39,7 @@ fn mix_survives_portable_save_undo_and_layer_removal() {
     assert_eq!(reopened.panes[0].layer_image.as_ref(), Some(&artwork));
     assert!(crate::media::scene_images(&reopened.capture_scene()).any(|a| a == &artwork));
     assert_eq!(reopened.panes[2].layer.unwrap().opacity, 0.42);
-    reopened.close_pane(0);
+    reopened.remove_instrument(0);
     assert_eq!(stack(&reopened), [2]);
     assert_eq!(
         reopened.scene_macros.snapshots.looks[0]
@@ -50,7 +50,7 @@ fn mix_survives_portable_save_undo_and_layer_removal() {
         1
     );
     assert!(reopened.capture_scene().validate());
-    reopened.close_pane(2);
+    reopened.remove_instrument(2);
     assert!(reopened.scene_macros.snapshots.looks[0].is_none());
     assert!(reopened.capture_scene().validate());
 }
@@ -103,14 +103,41 @@ fn render_export_editor() {
 
 #[test]
 #[ignore = "requires Metal or Vulkan"]
+fn render_scene_clips() {
+    for name in ["scenes", "scenes-live", "scenes-text", "scenes-empty"] {
+        render_studio(name, workspace_ui::BrowserTab::Visualizers);
+    }
+}
+
+#[test]
+#[ignore = "requires Metal or Vulkan"]
+fn render_midi_map_mode() {
+    render_studio("scenes-midi", workspace_ui::BrowserTab::Visualizers);
+}
+
+#[test]
+#[ignore = "requires Metal or Vulkan"]
 fn render_linked_macros() {
     render_studio("linked-macros", workspace_ui::BrowserTab::Visualizers);
 }
 
 #[test]
 #[ignore = "requires Metal or Vulkan"]
+fn render_transport_dropdown() {
+    render_studio("browser-clock", workspace_ui::BrowserTab::Visualizers);
+}
+
+#[test]
+#[ignore = "requires Metal or Vulkan"]
+fn render_gapless_browser_and_inspector() {
+    render_studio("browser-flat", workspace_ui::BrowserTab::Visualizers);
+}
+
+#[test]
+#[ignore = "requires Metal or Vulkan"]
 fn render_mixer_editor() {
     render_studio("browser", workspace_ui::BrowserTab::Visualizers);
+    render_studio("browser-canvas", workspace_ui::BrowserTab::Visualizers);
     render_studio("mixer", workspace_ui::BrowserTab::Visualizers);
     render_studio("colors", workspace_ui::BrowserTab::Colors);
     render_studio("scenes", workspace_ui::BrowserTab::Visualizers);
@@ -306,7 +333,7 @@ fn render_studio(name: &str, tab: workspace_ui::BrowserTab) {
     app.output = crate::output::Window::new(Some(state.clone()));
     app.manager.library_open = true;
     app.manager.browser_tab = tab;
-    if matches!(name, "scenes" | "linked-macros") {
+    if name.starts_with("scenes") || name == "linked-macros" {
         app.manager.library_open = false;
         app.scenes = crate::scenes::Book::new(app.capture_scene());
         app.toggle_scenes();
@@ -383,14 +410,19 @@ fn render_studio(name: &str, tab: workspace_ui::BrowserTab) {
         } else {
             app.scene_macros.open = true;
         }
-    } else if name == "browser" {
+    } else if matches!(
+        name,
+        "browser" | "browser-canvas" | "browser-flat" | "browser-clock"
+    ) {
+        app.appearance.show_panel_gaps = name != "browser-flat";
+        app.scene_macros.open = false;
         app.theme = crate::theme::ThemeChoice::Live.resolve(&app.theme);
         app.manager.reveal_instrument(ModuleKind::Spectrum);
     } else if name == "export" {
         app.toggle_export();
     } else {
         app.open_mixer();
-        app.studio.master_view = name != "scenes";
+        app.studio.master_view = !name.starts_with("scenes");
         app.scene_macros.master.fx.bloom = 0.28;
         app.scene_macros.master.fx.vignette = 0.38;
         app.scene_macros.master.fx.saturation = 1.17;
@@ -415,6 +447,16 @@ fn render_studio(name: &str, tab: workspace_ui::BrowserTab) {
         order: 1,
         ..Default::default()
     });
+    if name == "browser-flat" {
+        app.tiles = Some(Tile::split(
+            Axis::Vertical,
+            0.5,
+            Tile::Pane(1),
+            Tile::Pane(0),
+        ));
+        app.selected_pane = 1;
+        app.panes[1].select_inspector_section(crate::modules::SettingsSection::Appearance);
+    }
     if name == "pane-source-views" {
         app.panes.push(ModulePane::new(ModuleKind::Spectrum));
         app.tiles = Some(Tile::split(
@@ -438,7 +480,7 @@ fn render_studio(name: &str, tab: workspace_ui::BrowserTab) {
         }
         app.dock_height = 320.;
     }
-    if matches!(name, "scenes" | "linked-macros") {
+    if name.starts_with("scenes") || name == "linked-macros" {
         let look = app.scenes.scenes[3].clone();
         app.scenes.active_scene = look.id;
         app.apply_scene(look.state);
@@ -495,6 +537,62 @@ fn render_studio(name: &str, tab: workspace_ui::BrowserTab) {
                 )
             });
         }
+        if name.starts_with("scenes") {
+            use crate::scenes::library::GridView;
+            app.ensure_launcher();
+            app.scene_action(crate::scenes::Action::Row(0));
+            app.scene_action(crate::scenes::Action::Launch(1));
+            for (row, name, color) in [
+                (0, "Intro", Some([98, 192, 171])),
+                (1, "Verse", Some([96, 150, 220])),
+                (2, "Instrumental break", Some([87, 53, 116])),
+                (3, "Chorus", None),
+                (7, "Outro", Some([244, 164, 103])),
+            ] {
+                app.scene_action(crate::scenes::Action::RenameRow(row, name.into()));
+                app.scene_action(crate::scenes::Action::RowColor(row, color));
+            }
+            app.sidebar_width = 310.;
+            app.scenes.current_mut().unwrap().fade_seconds = Some(0.5);
+            app.scene_library.ensure_loaded(&app.storage.dir);
+            if name == "scenes-midi" {
+                if !app.studio.remote.active {
+                    app.toggle_midi_map(&ctx);
+                }
+                app.scenes.remote = crate::midi::remote::grid_assignments(
+                    crate::midi::Binding {
+                        port: Some(crate::midi::VIRTUAL_PORT),
+                        channel: Some(1),
+                        number: Some(11),
+                        message: crate::midi::Message::NoteVelocity,
+                    },
+                    10,
+                    true,
+                )
+                .unwrap();
+                app.scenes
+                    .launcher
+                    .as_mut()
+                    .unwrap()
+                    .clip_mut(1)
+                    .unwrap()
+                    .launch
+                    .follow = Some(Default::default());
+            }
+            if name == "scenes-empty" {
+                app.tiles = None;
+                app.panes.truncate(1);
+                app.panes[0].layer = None;
+                app.selected_pane = 0;
+                app.scenes = crate::scenes::Book::new(app.capture_scene());
+                app.appearance.show_panel_gaps = false;
+            }
+            app.scene_library.view = match name {
+                "scenes-live" => GridView::Live,
+                "scenes-text" | "scenes-empty" => GridView::Text,
+                _ => GridView::Thumbnails,
+            };
+        }
         app.sidebar_open = size[0] >= 1200 || name == "linked-macros";
         let screen = egui_wgpu::ScreenDescriptor {
             size_in_pixels: size,
@@ -545,6 +643,17 @@ fn render_studio(name: &str, tab: workspace_ui::BrowserTab) {
                         Vec2::new(size[0] as f32, size[1] as f32),
                     )),
                     time: Some(tick as f64 / 10.),
+                    events: if name == "browser-clock" {
+                        let pos = Pos2::new(70., workspace_ui::NAV_HEIGHT / 2.);
+                        match tick {
+                            1 => vec![egui::Event::PointerMoved(pos)],
+                            2 => vec![button(pos, true)],
+                            3 => vec![button(pos, false)],
+                            _ => vec![],
+                        }
+                    } else {
+                        vec![]
+                    },
                     ..Default::default()
                 },
                 |ui| {
@@ -559,6 +668,18 @@ fn render_studio(name: &str, tab: workspace_ui::BrowserTab) {
                 },
             );
             paint_editor(&state, &ctx, &screen, &view, out);
+        }
+        if name == "scenes-live" {
+            assert!(
+                app.scene_library.images.keys().all(|id| app
+                    .scenes
+                    .launcher
+                    .as_ref()
+                    .unwrap()
+                    .clip(*id)
+                    .is_some())
+            );
+            assert!((2..=5).contains(&app.scene_library.images.len()));
         }
         if name == "export" {
             let record = ctx
@@ -653,7 +774,9 @@ fn record_across_editor_scene_switches() {
     ));
     layers::feature(&mut app.panes, 0);
     app.scenes = crate::scenes::Book::new(app.capture_scene());
+    app.scenes.current_mut().unwrap().fade_seconds = Some(0.);
     app.scene_action(crate::scenes::Action::Duplicate);
+    app.scenes.current_mut().unwrap().fade_seconds = Some(0.6);
     app.panes[0].layer = Some(Layer::default());
     app.panes[1].layer = Some(Layer {
         order: 1,
@@ -870,7 +993,7 @@ fn channel_names_follow_stable_visualizers_across_routing_undo_and_project_save(
         .shapes
         .iter()
         .find_map(|s| match &s.shape {
-            egui::Shape::Text(t) if t.galley.job.text == "Rename channel…" => {
+            egui::Shape::Text(t) if t.galley.job.text == "Rename channel" => {
                 Some(t.pos + t.galley.size() * 0.5)
             }
             _ => None,
@@ -1007,7 +1130,7 @@ fn mixer_includes_new_and_existing_visualizers_and_inspects_layer_effects() {
     app.inspect_mix(None);
     assert!(app.studio.mixer && app.studio.inspecting_mix);
     assert_eq!(app.studio.fx_target, None);
-    app.close_pane(added);
+    app.remove_instrument(added);
     assert_eq!(layers::stack(&app.panes, &app.open_panes()).len(), 4);
     assert!(app.capture_scene().validate());
 }
@@ -1176,6 +1299,30 @@ fn pane_audio_routes_independently_and_round_trips_with_the_project() {
         reopened.panes[3].routed_frame(&frame).mix_rms,
         frame.mix_rms
     );
+}
+
+#[test]
+fn master_fills_canvas_when_last_pane_closes_and_restores_split() {
+    let mut app = clip_app();
+    app.studio.master_pane = Some(Edge::Right);
+    app.studio.master_fraction = 0.35;
+    let ctx = egui::Context::default();
+    let now = Instant::now();
+    let rect = |id: &str| ctx.data(|d| d.get_temp::<Rect>(egui::Id::new(id))).unwrap();
+    for gaps in [true, false] {
+        app.appearance.show_panel_gaps = gaps;
+        settle_drawers(&mut app, &ctx, now);
+        let split = rect("test-master-monitor");
+        assert!(split.width() < rect("test-studio-canvas").width());
+        app.close_pane(0);
+        let out = workspace_frame(&mut app, &ctx, now, vec![]);
+        assert_eq!(rect("test-master-monitor"), rect("test-studio-canvas"));
+        assert!(!out.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.job.text.contains("Select a track in Scenes"))));
+        assert!(app.scenes.launcher.as_ref().unwrap().playing(1));
+        app.scene_action(crate::scenes::Action::SelectTrack(0));
+        workspace_frame(&mut app, &ctx, now, vec![]);
+        assert_eq!(rect("test-master-monitor"), split);
+    }
 }
 
 #[test]
@@ -1413,7 +1560,7 @@ fn mixer_track_colors_use_macro_palette_and_survive_reorder_and_save() {
 }
 
 #[test]
-fn instrument_step_is_local_and_scene_grid_recalls_the_whole_performance() {
+fn instrument_step_and_clip_launch_are_local() {
     let mut app = app();
     app.scenes = crate::scenes::Book::new(app.capture_scene());
     app.scene_library_command(crate::scenes::library::Command::Factory(0));
@@ -1473,14 +1620,2013 @@ fn instrument_step_is_local_and_scene_grid_recalls_the_whole_performance() {
     click(&mut app, egui::Id::new(("launch-rect", 1u64)));
     assert!(matches!(
         app.pending_scene,
-        Some(crate::scenes::Action::Switch(1))
+        Some(crate::scenes::Action::Launch(1))
     ));
     let launch = app.pending_scene.take().unwrap();
     app.scene_action(launch);
     assert!(app.studio.scenes && !app.scene_macros.open);
-    assert_eq!(app.scenes.active_scene, 1);
-    app.scene_action(crate::scenes::Action::Switch(active));
+    assert_eq!(app.scenes.active_scene, active);
+    assert_eq!(app.open_panes().len(), 2);
+    assert_eq!(app.tiles, before.layout);
     assert_eq!(app.panes[0].channel_name(), "Lead");
     assert!(app.capture_scene().panes[0].settings == after.panes[0].settings);
     assert!(app.scene_macros.slots[0].parameter.is_some());
+}
+
+#[test]
+fn scene_clip_drag_round_trip_preserves_the_instrument_and_leaves_the_mix_playing() {
+    use crate::scenes::Action;
+    let mut app = app();
+    let ctx = egui::Context::default();
+    let now = Instant::now();
+    app.manager.library_open = false;
+    app.sidebar_open = false;
+    app.panes[1].rename_channel("Lead");
+    app.panes[1].layer = Some(Layer {
+        opacity: 0.35,
+        ..Default::default()
+    });
+    app.panes[1].audio_input = input_routing::add_route(
+        &mut app.signal_ui.lock().unwrap().bank,
+        "Bass",
+        crate::signals::inserts::Effect::LowPass { hz: 150. },
+    )
+    .unwrap();
+    app.scene_macros.add_starters(&app.panes, 1);
+    app.scenes = crate::scenes::Book::new(app.capture_scene());
+    app.toggle_scenes();
+    settle_drawers(&mut app, &ctx, now);
+    let center = |id: egui::Id| ctx.data(|d| d.get_temp::<Rect>(id)).unwrap().center();
+    let drag = |app: &mut SymphosApp, from: Pos2, to: Pos2| {
+        workspace_frame(
+            app,
+            &ctx,
+            now,
+            vec![egui::Event::PointerMoved(from), button(from, true)],
+        );
+        workspace_frame(
+            app,
+            &ctx,
+            now,
+            vec![egui::Event::PointerMoved(from.lerp(to, 0.5))],
+        );
+        workspace_frame(app, &ctx, now, vec![egui::Event::PointerMoved(to)]);
+        workspace_frame(app, &ctx, now, vec![button(to, false)]);
+        let action = app.pending_scene.take().expect("drop handled");
+        app.scene_action(action);
+        workspace_frame(app, &ctx, now, vec![]);
+    };
+    let before = app.capture_scene();
+    use crate::scenes::launcher::cell;
+    let column = app
+        .scenes
+        .launcher
+        .as_ref()
+        .unwrap()
+        .column(app.panes[1].instance_id())
+        .unwrap();
+    let slot = cell(column, 1);
+    let target = center(egui::Id::new(("scene-slot", cell((column + 1) % 2, 1))));
+    drag(
+        &mut app,
+        center(egui::Id::new(("scene-grip", 1usize))),
+        target,
+    );
+    let saved = app.scenes.launcher.as_ref().unwrap().at_slot(slot).unwrap();
+    assert_eq!(saved.name, "Scene 2");
+    assert_eq!(saved.state.panes[0].kind, before.panes[1].kind);
+    assert!(
+        saved
+            .state
+            .macros
+            .as_ref()
+            .unwrap()
+            .all_slots()
+            .any(|s| s.parameter.is_some())
+    );
+    let id = saved.id;
+    let to = app.scene_library.canvas.unwrap().center();
+    drag(&mut app, center(egui::Id::new(("launch-rect", id))), to);
+    assert_eq!(app.selected_pane, 1);
+    assert!(app.scene_inspected() && !app.sidebar_open);
+    assert!(app.panes[1].audio_input == before.panes[1].audio_input);
+    assert_eq!(app.panes[1].channel_name(), "Lead");
+    assert_eq!(app.tiles, before.layout);
+    let canvas = app.scene_library.canvas.unwrap();
+    let from = center(egui::Id::new("scene-master-header"));
+    let to = canvas.right_center() - Vec2::X * 6.;
+    for events in [
+        vec![egui::Event::PointerMoved(from), button(from, true)],
+        vec![egui::Event::PointerMoved(from.lerp(to, 0.5))],
+        vec![egui::Event::PointerMoved(to)],
+        vec![button(to, false)],
+    ] {
+        workspace_frame(&mut app, &ctx, now, events);
+    }
+    app.scene_action(Action::Row(1));
+    assert_eq!(app.studio.master_pane, Some(Edge::Right));
+    assert_eq!(app.tiles, before.layout);
+}
+
+fn clip_app() -> SymphosApp {
+    let mut app = app();
+    app.panes.truncate(1);
+    app.tiles = Some(Tile::Pane(0));
+    app.panes[0] = ModulePane::new(ModuleKind::Spectrum);
+    app.scene_macros.add_starters(&app.panes, 0);
+    app.scene_library.view = crate::scenes::library::GridView::Text;
+    app.manager.library_open = false;
+    app.sidebar_open = false;
+    app.scenes = crate::scenes::Book::new(app.capture_scene());
+    app.toggle_scenes();
+    app.ensure_launcher();
+    app
+}
+
+#[test]
+fn master_row_names_and_colors_survive_undo_and_save_without_editing_clips() {
+    use crate::scenes::{Action, launcher::cell};
+    let mut app = clip_app();
+    let ctx = egui::Context::default();
+    let grid = |app: &SymphosApp| app.scenes.launcher.clone().unwrap();
+    app.begin_edit(true);
+    let before = grid(&app);
+    app.scene_action(Action::RenameRow(0, "  Intro  ".into()));
+    app.scene_action(Action::RowColor(0, Some([90, 158, 237])));
+    app.scene_action(Action::RenameRow(15, "Encore".into()));
+    app.finish_edit();
+    let edited = grid(&app);
+    let cue = edited.master_row(0).unwrap();
+    assert_eq!(cue.name, "Intro");
+    assert_eq!(cue.color, Some([90, 158, 237]));
+    assert!(before.clips == edited.clips && before.tracks == edited.tracks);
+    assert_eq!(edited.display_rows(), 16);
+    app.undo_edit(false);
+    assert!(grid(&app).master_row(0).is_none());
+    app.undo_edit(true);
+    assert!(grid(&app) == edited);
+    app.scene_action(Action::Move(1, cell(0, 2)));
+    let path =
+        std::env::temp_dir().join(format!("symphos-master-rows-{}.json", std::process::id()));
+    app.save_project(&ctx, &path);
+    app.finish_save(&ctx);
+    crate::project::Project::open(&path).expect("decode project with named rows");
+    app.scene_action(Action::RowColor(0, None));
+    assert_eq!(grid(&app).master_row(0).unwrap().name, "Intro");
+    app.scene_action(Action::RenameRow(0, String::new()));
+    assert!(grid(&app).master_row(0).is_none());
+    app.open_project(&path);
+    let _ = std::fs::remove_file(path);
+    let saved = grid(&app);
+    assert!(saved.master_row(0) == Some(cue));
+    assert_eq!(saved.master_row(15).unwrap().name, "Encore");
+    assert!(saved.master_row(2).is_none());
+    assert_eq!(saved.slot_of(1), Some(cell(0, 2)));
+}
+
+#[test]
+fn master_row_context_palette_changes_only_the_target_row_without_launching() {
+    use crate::scenes::{Action, launcher::cell};
+    let mut app = clip_app();
+    app.scene_action(Action::CopyTo(1, cell(0, 1)));
+    let ctx = egui::Context::default();
+    let now = Instant::now();
+    settle_drawers(&mut app, &ctx, now);
+    let pos = ctx
+        .data(|d| d.get_temp::<Rect>(egui::Id::new(("launch-row", 0usize))))
+        .unwrap()
+        .center();
+    for pressed in [true, false] {
+        workspace_frame(
+            &mut app,
+            &ctx,
+            now,
+            vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Secondary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+    }
+    let select = app.pending_scene.take().unwrap();
+    assert!(matches!(select, Action::SelectRow));
+    app.scene_action(select);
+    for _ in 0..2 {
+        workspace_frame(&mut app, &ctx, now, vec![]);
+    }
+    let rgb = [255, 148, 166];
+    let swatch = ctx
+        .data(|d| d.get_temp::<Rect>(egui::Id::new(("channel-swatch", rgb))))
+        .unwrap()
+        .center();
+    workspace_frame(
+        &mut app,
+        &ctx,
+        now,
+        vec![egui::Event::PointerMoved(swatch), button(swatch, true)],
+    );
+    workspace_frame(&mut app, &ctx, now, vec![button(swatch, false)]);
+    let color = app.pending_scene.take().unwrap();
+    assert!(matches!(color, Action::RowColor(0, Some(c)) if c == rgb));
+    app.scene_action(color);
+    let grid = app.scenes.launcher.as_ref().unwrap();
+    assert_eq!(grid.master_row(0).unwrap().color, Some(rgb));
+    assert!(grid.master_row(1).is_none());
+    assert!(grid.playing(2));
+}
+
+#[test]
+fn launcher_renames_clips_and_tracks_inline_without_launching() {
+    use crate::scenes::{Action, ClipCommand, library::GridView};
+    use egui::{Event, Key, Modifiers};
+    let key = |key, modifiers| Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers,
+    };
+    for view in [GridView::Text, GridView::Thumbnails, GridView::Live] {
+        let ctx = egui::Context::default();
+        let now = Instant::now();
+        let mut app = clip_app();
+        app.scene_library.view = view;
+        settle_drawers(&mut app, &ctx, now);
+        let click = |app: &mut SymphosApp, id| {
+            let pos = ctx
+                .data(|d| d.get_temp::<Rect>(egui::Id::new((id, 0usize))))
+                .unwrap()
+                .center();
+            workspace_frame(
+                app,
+                &ctx,
+                now,
+                vec![Event::PointerMoved(pos), button(pos, true)],
+            );
+            workspace_frame(app, &ctx, now, vec![button(pos, false)]);
+            let action = app.pending_scene.take().unwrap();
+            app.scene_action(action);
+        };
+        click(&mut app, "scene-slot");
+        workspace_frame(&mut app, &ctx, now, vec![key(Key::R, Modifiers::COMMAND)]);
+        assert!(crate::shortcuts::editing_text(&ctx));
+        assert!(!app.scene_browser.dialog_open());
+        workspace_frame(&mut app, &ctx, now, vec![Event::Text("  Verse  ".into())]);
+        workspace_frame(&mut app, &ctx, now, vec![key(Key::Enter, Modifiers::NONE)]);
+        let action = app.pending_scene.take().unwrap();
+        assert!(matches!(action, Action::RenameClip(1, _)));
+        app.scene_action(action);
+        assert_eq!(app.focused_clip(&ctx), Some(1));
+        assert_eq!(
+            app.scenes.launcher.as_ref().unwrap().clip(1).unwrap().name,
+            "Verse"
+        );
+        app.scene_action(Action::Clip(1, ClipCommand::Rename));
+        workspace_frame(&mut app, &ctx, now, vec![]);
+        workspace_frame(&mut app, &ctx, now, vec![Event::Text("Discard".into())]);
+        workspace_frame(&mut app, &ctx, now, vec![key(Key::Escape, Modifiers::NONE)]);
+        assert!(app.pending_scene.is_none());
+        assert!(!app.scene_library.editing_name());
+        click(&mut app, "scene-track");
+        workspace_frame(&mut app, &ctx, now, vec![key(Key::F2, Modifiers::NONE)]);
+        assert!(crate::shortcuts::editing_text(&ctx));
+        assert!(app.studio.rename_channel.is_none());
+        workspace_frame(&mut app, &ctx, now, vec![Event::Text("Lead".into())]);
+        let away = egui::pos2(500., 12.);
+        workspace_frame(
+            &mut app,
+            &ctx,
+            now,
+            vec![Event::PointerMoved(away), button(away, true)],
+        );
+        workspace_frame(&mut app, &ctx, now, vec![button(away, false)]);
+        let action = app.pending_scene.take().unwrap();
+        assert!(matches!(action, Action::RenameTrack(..)));
+        app.scene_action(action);
+        assert_eq!(app.panes[0].channel_name(), "Lead");
+        let grid = app.scenes.launcher.as_ref().unwrap();
+        assert!(grid.playing(1));
+        assert_eq!(grid.clip(1).unwrap().name, "Verse");
+    }
+}
+
+#[test]
+fn master_row_rename_shortcut_targets_empty_row_and_keeps_tracks_blank() {
+    use crate::scenes::Action;
+    use egui::{Event, Key, Modifiers};
+    let ctx = egui::Context::default();
+    let now = Instant::now();
+    let mut app = clip_app();
+    settle_drawers(&mut app, &ctx, now);
+    let pos = ctx
+        .data(|d| d.get_temp::<Rect>(egui::Id::new(("launch-row", 1usize))))
+        .unwrap()
+        .center();
+    workspace_frame(
+        &mut app,
+        &ctx,
+        now,
+        vec![Event::PointerMoved(pos), button(pos, true)],
+    );
+    workspace_frame(&mut app, &ctx, now, vec![button(pos, false)]);
+    let action = app.pending_scene.take().unwrap();
+    assert!(matches!(action, Action::Row(1)));
+    app.scene_action(action);
+    assert!(app.track_blank(0));
+    assert!(app.scene_inspected() && !app.sidebar_open);
+    assert_eq!(app.focused_row(&ctx), Some(1));
+    let key = |key, modifiers| Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers,
+    };
+    workspace_frame(&mut app, &ctx, now, vec![key(Key::R, Modifiers::COMMAND)]);
+    assert!(!app.scene_browser.dialog_open());
+    assert!(crate::shortcuts::editing_text(&ctx));
+    workspace_frame(&mut app, &ctx, now, vec![Event::Text("Bridge".into())]);
+    workspace_frame(&mut app, &ctx, now, vec![key(Key::Enter, Modifiers::NONE)]);
+    let action = app.pending_scene.take().unwrap();
+    assert!(matches!(action, Action::RenameRow(1, _)));
+    app.scene_action(action);
+    let grid = app.scenes.launcher.as_ref().unwrap();
+    assert_eq!(grid.master_row(1).unwrap().name, "Bridge");
+    assert!(app.track_blank(0));
+    assert_eq!(grid.clips.len(), 1);
+}
+
+#[test]
+fn scene_clip_shortcuts_are_scoped_and_metadata_round_trips() {
+    use crate::scenes::{Action, ClipCommand};
+    use egui::{Event, Key, Modifiers};
+    let ctx = egui::Context::default();
+    let now = Instant::now();
+    let mut app = clip_app();
+    app.manager.library_open = false;
+    use crate::scenes::launcher::cell;
+    app.scene_action(Action::Clip(1, ClipCommand::Color(Some([55, 110, 140]))));
+    app.scenes
+        .launcher
+        .as_mut()
+        .unwrap()
+        .clip_mut(1)
+        .unwrap()
+        .fade_seconds = Some(1.25);
+    settle_drawers(&mut app, &ctx, now);
+    let p = ctx
+        .data(|d| d.get_temp::<Rect>(egui::Id::new(("launch-rect", 1u64))))
+        .unwrap()
+        .center();
+    workspace_frame(
+        &mut app,
+        &ctx,
+        now,
+        vec![Event::PointerMoved(p), button(p, true)],
+    );
+    workspace_frame(&mut app, &ctx, now, vec![button(p, false)]);
+    let action = app.pending_scene.take().unwrap();
+    app.scene_action(action);
+    settle_drawers(&mut app, &ctx, now);
+    assert_eq!(app.focused_clip(&ctx), Some(1));
+    assert!(app.scene_inspected() && !app.sidebar_open);
+    let key = |key: Key, modifiers: Modifiers| Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers,
+    };
+    workspace_frame(&mut app, &ctx, now, vec![key(Key::D, Modifiers::COMMAND)]);
+    assert_eq!(app.scenes.launcher.as_ref().unwrap().clips.len(), 2);
+    assert_eq!(app.focused_clip(&ctx), Some(2));
+    workspace_frame(&mut app, &ctx, now, vec![Event::Copy]);
+    workspace_frame(&mut app, &ctx, now, vec![Event::Paste(String::new())]);
+    assert_eq!(app.scenes.launcher.as_ref().unwrap().clips.len(), 3);
+    workspace_frame(
+        &mut app,
+        &ctx,
+        now,
+        vec![key(Key::ArrowUp, Modifiers::NONE)],
+    );
+    assert_eq!(app.focused_clip(&ctx), Some(2));
+    workspace_frame(&mut app, &ctx, now, vec![key(Key::Enter, Modifiers::NONE)]);
+    assert!(app.scenes.launcher.as_ref().unwrap().playing(2));
+    workspace_frame(&mut app, &ctx, now, vec![key(Key::Delete, Modifiers::NONE)]);
+    assert!(!app.scene_browser.dialog_open());
+    assert!(
+        app.scenes
+            .launcher
+            .as_ref()
+            .unwrap()
+            .at_slot(cell(0, 1))
+            .is_none()
+    );
+    assert_eq!(
+        app.scenes.launcher.as_ref().unwrap().slot_of(3),
+        Some(cell(0, 2))
+    );
+    assert_eq!(app.open_panes().len(), 1);
+    let project = crate::project::Project::capture(app.workspace(&ctx));
+    let saved = crate::project::Project::decode(&serde_json::to_vec(&project).unwrap()).unwrap();
+    assert!(
+        saved
+            .scenes
+            .launcher
+            .unwrap()
+            .clips
+            .iter()
+            .all(|s| s.color == Some([55, 110, 140]) && s.fade_seconds == Some(1.25))
+    );
+    app.scenes
+        .launcher
+        .as_mut()
+        .unwrap()
+        .clip_mut(1)
+        .unwrap()
+        .fade_seconds = Some(3.);
+    assert!(!app.scenes.valid());
+}
+
+#[test]
+fn scene_clip_empty_slot_blanks_track_and_selects_paste_destination() {
+    use crate::scenes::{Action, ClipCommand};
+    let mut app = clip_app();
+    let ctx = egui::Context::default();
+    let now = Instant::now();
+    app.manager.library_open = false;
+    use crate::scenes::launcher::cell;
+    app.scene_action(Action::Clip(1, ClipCommand::Copy));
+    settle_drawers(&mut app, &ctx, now);
+    let layout = app.canvas_layout();
+    for slot in [cell(0, 1), cell(0, 1), cell(0, 5)] {
+        let pos = ctx
+            .data(|d| d.get_temp::<Rect>(egui::Id::new(("scene-slot", slot))))
+            .unwrap()
+            .center();
+        workspace_frame(
+            &mut app,
+            &ctx,
+            now,
+            vec![egui::Event::PointerMoved(pos), button(pos, true)],
+        );
+        workspace_frame(&mut app, &ctx, now, vec![button(pos, false)]);
+        let action = app.pending_scene.take().unwrap();
+        app.scene_action(action);
+        assert!(app.track_blank(0));
+        assert!(!app.panes[0].is_frozen());
+        assert_eq!(app.focused_slot(&ctx), Some(slot));
+        assert_eq!(app.scenes.launcher.as_ref().unwrap().clips.len(), 1);
+        assert_eq!(app.canvas_layout(), layout);
+        assert!(!app.scene_inspected());
+    }
+    workspace_frame(&mut app, &ctx, now, vec![egui::Event::Paste(String::new())]);
+    assert!(
+        app.scenes
+            .launcher
+            .as_ref()
+            .unwrap()
+            .at_slot(cell(0, 1))
+            .is_none()
+    );
+    assert!(
+        app.scenes
+            .launcher
+            .as_ref()
+            .unwrap()
+            .at_slot(cell(0, 5))
+            .is_some()
+    );
+    assert_eq!(app.scenes.active_scene, 1);
+    assert_eq!(app.canvas_layout(), layout);
+}
+
+#[test]
+fn scene_clip_multiselect_skips_holes_and_deletes_in_one_undo() {
+    use crate::scenes::{Action, ClipCommand};
+    use egui::{Event, Key, Modifiers};
+    let mut app = clip_app();
+    let ctx = egui::Context::default();
+    let now = Instant::now();
+    app.manager.library_open = false;
+    app.sidebar_open = false;
+    use crate::scenes::launcher::cell;
+    for slot in [1, 3, 4, 5] {
+        app.scene_action(Action::Instrument(ModuleKind::Spectrum, cell(0, slot)));
+    }
+    settle_drawers(&mut app, &ctx, now);
+    let click = |app: &mut SymphosApp, index: usize, modifiers: Modifiers| {
+        let pos = ctx
+            .data(|d| d.get_temp::<Rect>(egui::Id::new(("scene-slot", cell(0, index)))))
+            .unwrap()
+            .center();
+        for pressed in [true, false] {
+            workspace_frame(
+                app,
+                &ctx,
+                now,
+                vec![
+                    Event::ModifiersChanged(modifiers),
+                    Event::PointerMoved(pos),
+                    Event::PointerButton {
+                        pos,
+                        pressed,
+                        button: egui::PointerButton::Primary,
+                        modifiers,
+                    },
+                ],
+            );
+        }
+        assert!(app.pending_scene.is_none());
+    };
+    let key = |app: &mut SymphosApp, key: Key, modifiers: Modifiers| {
+        workspace_frame(
+            app,
+            &ctx,
+            now,
+            vec![
+                Event::ModifiersChanged(modifiers),
+                Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                },
+            ],
+        );
+    };
+    click(&mut app, 5, Modifiers::COMMAND);
+    click(&mut app, 1, Modifiers::COMMAND);
+    click(&mut app, 4, Modifiers::SHIFT);
+    assert_eq!(app.scene_library.clips.ids, vec![2, 3, 4]);
+    click(&mut app, 3, Modifiers::COMMAND);
+    assert_eq!(app.scene_library.clips.ids, vec![2, 4]);
+    app.scene_action(Action::Clip(2, ClipCommand::Color(Some([23, 45, 67]))));
+    assert_eq!(
+        app.scenes
+            .launcher
+            .as_ref()
+            .unwrap()
+            .at_slot(cell(0, 4))
+            .unwrap()
+            .color,
+        Some([23, 45, 67])
+    );
+    assert_eq!(
+        app.scenes
+            .launcher
+            .as_ref()
+            .unwrap()
+            .at_slot(cell(0, 3))
+            .unwrap()
+            .color,
+        None
+    );
+    assert_eq!(app.scenes.active_scene, 1);
+    key(&mut app, Key::Backspace, Modifiers::NONE);
+    assert!(!app.scene_browser.dialog_open());
+    assert_eq!(app.scenes.launcher.as_ref().unwrap().clips.len(), 3);
+    assert!(
+        app.scenes
+            .launcher
+            .as_ref()
+            .unwrap()
+            .at_slot(cell(0, 1))
+            .is_none()
+            && app
+                .scenes
+                .launcher
+                .as_ref()
+                .unwrap()
+                .at_slot(cell(0, 4))
+                .is_none()
+    );
+    assert_eq!(
+        app.scenes.launcher.as_ref().unwrap().slot_of(3),
+        Some(cell(0, 3))
+    );
+    app.undo_edit(false);
+    assert_eq!(
+        app.scenes.launcher.as_ref().unwrap().slot_of(2),
+        Some(cell(0, 1))
+    );
+    assert_eq!(
+        app.scenes.launcher.as_ref().unwrap().slot_of(4),
+        Some(cell(0, 4))
+    );
+    key(&mut app, Key::ArrowDown, Modifiers::SHIFT);
+    key(&mut app, Key::A, Modifiers::COMMAND);
+    assert_eq!(app.scene_library.clips.ids.len(), 5);
+    key(&mut app, Key::Delete, Modifiers::NONE);
+    assert_eq!(app.scenes.launcher.as_ref().unwrap().clips.len(), 0);
+    assert_eq!(app.scenes.active_scene, 1);
+    app.undo_edit(false);
+    assert_eq!(app.scenes.launcher.as_ref().unwrap().clips.len(), 5);
+    assert!(app.scenes.valid());
+}
+
+#[test]
+fn master_duplicate_shortcut_inserts_independent_sparse_rows_and_keeps_focus() {
+    use crate::scenes::{Action, launcher::cell};
+    use egui::{Event, Key, Modifiers};
+    let ctx = egui::Context::default();
+    let now = Instant::now();
+    let mut app = clip_app();
+    app.scene_action(Action::Instrument(ModuleKind::Sphere, cell(1, 0)));
+    app.scene_action(Action::Instrument(ModuleKind::Floraison, cell(2, 1)));
+    app.scene_action(Action::CopyTo(1, cell(0, 1)));
+    app.scene_action(Action::RenameRow(0, "Intro".into()));
+    app.scene_action(Action::RowColor(0, Some([41, 42, 43])));
+    app.scene_action(Action::RenameRow(1, "Chorus".into()));
+    let clip = app.scenes.launcher.as_mut().unwrap().clip_mut(1).unwrap();
+    clip.name = "Blue".into();
+    clip.note = "Break".into();
+    clip.color = Some([12, 40, 129]);
+    clip.fade_seconds = Some(0.4);
+    settle_drawers(&mut app, &ctx, now);
+    let pos = ctx
+        .data(|d| d.get_temp::<Rect>(egui::Id::new(("launch-row", 0usize))))
+        .unwrap()
+        .center();
+    workspace_frame(
+        &mut app,
+        &ctx,
+        now,
+        vec![Event::PointerMoved(pos), button(pos, true)],
+    );
+    workspace_frame(&mut app, &ctx, now, vec![button(pos, false)]);
+    let launch = app.pending_scene.take().unwrap();
+    app.scene_action(launch);
+    let press = |app: &mut SymphosApp, key, modifiers| {
+        workspace_frame(
+            app,
+            &ctx,
+            now,
+            vec![Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers,
+            }],
+        );
+        workspace_frame(
+            app,
+            &ctx,
+            now,
+            vec![Event::Key {
+                key,
+                physical_key: None,
+                pressed: false,
+                repeat: false,
+                modifiers,
+            }],
+        );
+    };
+    app.sync_playing_clips();
+    let before = app.scenes.launcher.clone().unwrap();
+    let mut settings = app.panes[1].copy_settings();
+    assert!(crate::macros::set(&mut settings, "yaw", 0.75));
+    assert!(app.panes[1].paste_settings(&settings));
+    press(&mut app, Key::D, Modifiers::COMMAND);
+    assert_eq!(app.focused_row(&ctx), Some(1));
+    let grid = app.scenes.launcher.as_ref().unwrap();
+    assert_eq!(grid.display_rows(), 9);
+    assert!(grid.master_row(1) == before.master_row(0));
+    assert!(grid.master_row(2) == before.master_row(1));
+    assert!(grid.at_slot(cell(2, 1)).is_none());
+    for c in 0..3 {
+        assert!(grid.at_slot(cell(c, 2)) == before.at_slot(cell(c, 1)));
+    }
+    for c in 0..2 {
+        let mut copy = grid.at_slot(cell(c, 1)).unwrap().clone();
+        let original = grid.at_slot(cell(c, 0)).unwrap();
+        assert_ne!(copy.id, original.id);
+        copy.id = original.id;
+        assert!(copy == *original);
+    }
+    for c in 0..2 {
+        assert!(grid.playing(grid.at_slot(cell(c, 1)).unwrap().id));
+    }
+    assert!(app.track_blank(2));
+    assert!(
+        grid.at_slot(1).unwrap().state.panes[0]
+            .settings
+            .contains(&settings)
+    );
+    assert!(app.scenes.valid());
+    let mut changed = settings.clone();
+    assert!(crate::macros::set(&mut changed, "yaw", -0.25));
+    assert!(app.panes[1].paste_settings(&changed));
+    let target = app.panes[1].target_context();
+    let original_depth = app.scene_macros.slots_for(&target)[0].depth;
+    let depth = if original_depth < 0.5 { 0.9 } else { 0.1 };
+    app.scene_macros.slots_for_mut(&target)[0].depth = depth;
+    app.sync_playing_clips();
+    let first = app.scenes.launcher.clone().unwrap();
+    press(&mut app, Key::D, Modifiers::COMMAND);
+    assert_eq!(app.focused_row(&ctx), Some(2));
+    assert_eq!(app.scenes.launcher.as_ref().unwrap().display_rows(), 10);
+    app.undo_edit(false);
+    assert!(app.scenes.launcher.as_ref() == Some(&first));
+    workspace_frame(&mut app, &ctx, now, vec![]);
+    assert_eq!(app.focused_row(&ctx), Some(1));
+    app.undo_edit(true);
+    workspace_frame(&mut app, &ctx, now, vec![]);
+    assert_eq!(app.focused_row(&ctx), Some(2));
+    press(&mut app, Key::ArrowUp, Modifiers::NONE);
+    assert_eq!(app.focused_row(&ctx), Some(1));
+    press(&mut app, Key::Enter, Modifiers::NONE);
+    assert!(app.pending_scene.is_none());
+    assert!(app.panes[1].copy_settings() == changed);
+    assert_eq!(app.scene_macros.slots_for(&target)[0].depth, depth);
+    app.scene_action(Action::Row(0));
+    assert!(app.panes[1].copy_settings() == settings);
+    assert_eq!(app.scene_macros.slots_for(&target)[0].depth, original_depth);
+    app.scene_action(Action::Row(1));
+    let grid = app.scenes.launcher.as_ref().unwrap();
+    assert!(grid.playing(grid.at_slot(cell(1, 1)).unwrap().id));
+    assert!(app.track_blank(2));
+    press(&mut app, Key::I, Modifiers::COMMAND);
+    assert_eq!(app.focused_row(&ctx), Some(2));
+    assert!(
+        app.scenes
+            .launcher
+            .as_ref()
+            .unwrap()
+            .at_slot(cell(0, 2))
+            .is_none()
+    );
+    app.menu_action(&ctx, crate::project_menu::Action::DuplicateScene);
+    assert_eq!(app.scenes.launcher.as_ref().unwrap().display_rows(), 12);
+    assert!((0..3).all(|i| app.track_blank(i)));
+    assert_eq!(app.scenes.scenes.len(), 1);
+    assert!(app.scenes.valid());
+}
+
+#[test]
+fn master_row_insertion_handles_mixed_playback_reordered_tracks_and_capacity() {
+    use crate::scenes::{
+        Action, RowCommand as Row,
+        launcher::{ROWS, cell},
+    };
+    let mut app = clip_app();
+    app.scene_action(Action::Instrument(ModuleKind::Sphere, cell(1, 1)));
+    app.scene_action(Action::EditRow(1, Row::Capture));
+    let grid = app.scenes.launcher.as_ref().unwrap();
+    for c in 0..2 {
+        let copy = grid.at_slot(cell(c, 2)).unwrap();
+        assert!(grid.playing(copy.id));
+        assert_ne!(copy.id, grid.at_slot(cell(c, c)).unwrap().id);
+    }
+    app.scene_action(Action::EditRow(2, Row::Copy));
+    app.scene_action(Action::MoveTrack(1, 0));
+    app.scene_action(Action::EditRow(2, Row::Paste));
+    app.scene_action(Action::EditRow(3, Row::MoveUp));
+    let grid = app.scenes.launcher.as_ref().unwrap();
+    for (c, kind) in [ModuleKind::Sphere, ModuleKind::Spectrum]
+        .into_iter()
+        .enumerate()
+    {
+        assert_eq!(grid.at_slot(cell(c, 2)).unwrap().state.panes[0].kind, kind);
+        assert!(grid.playing(grid.at_slot(cell(c, 3)).unwrap().id));
+    }
+    app.scene_action(Action::EditRow(2, Row::Cut));
+    assert!(app.scenes.valid());
+    app.scene_action(Action::RenameRow(ROWS - 1, "End".into()));
+    let full = app.scenes.launcher.clone();
+    app.scene_action(Action::EditRow(0, Row::Duplicate));
+    assert!(app.scenes.launcher == full);
+    assert!(app.storage.notice.is_some());
+}
+
+#[test]
+fn master_delete_removes_only_one_row_across_tracks_and_undo_restores_it() {
+    use crate::scenes::{Action, launcher::cell};
+    use egui::{Event, Key, Modifiers};
+    let ctx = egui::Context::default();
+    let now = Instant::now();
+    let mut app = clip_app();
+    app.scene_action(Action::Instrument(ModuleKind::Sphere, cell(1, 0)));
+    app.scene_action(Action::CopyTo(1, cell(0, 2)));
+    app.scene_action(Action::RenameRow(0, "Intro".into()));
+    app.scene_action(Action::RowColor(0, Some([10, 20, 30])));
+    app.scene_action(Action::RenameRow(2, "Bridge".into()));
+    app.scene_action(Action::RowColor(2, Some([20, 30, 40])));
+    settle_drawers(&mut app, &ctx, now);
+    let pos = ctx
+        .data(|d| d.get_temp::<Rect>(egui::Id::new(("launch-row", 0usize))))
+        .unwrap()
+        .center();
+    for key in [Key::Backspace, Key::Delete] {
+        workspace_frame(
+            &mut app,
+            &ctx,
+            now,
+            vec![Event::PointerMoved(pos), button(pos, true)],
+        );
+        workspace_frame(&mut app, &ctx, now, vec![button(pos, false)]);
+        let action = app.pending_scene.take().unwrap();
+        assert!(matches!(action, Action::Row(0)));
+        app.scene_action(action);
+        app.sync_playing_clips();
+        let original = app.scenes.launcher.clone().unwrap();
+        let layout = app.tiles.clone();
+        assert!(
+            app.menu_item_state(&ctx, crate::project_menu::Action::DeleteScene)
+                .enabled
+        );
+        workspace_frame(
+            &mut app,
+            &ctx,
+            now,
+            vec![Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }],
+        );
+        let grid = app.scenes.launcher.as_ref().unwrap();
+        assert!(grid.master_row(0).is_none());
+        assert_eq!(grid.display_rows(), 7);
+        assert_eq!(grid.clips.len(), 1);
+        assert_eq!(grid.tracks.len(), 2);
+        assert!(grid.tracks.iter().all(|t| t.playing.is_none()));
+        assert!(grid.master_row(1) == original.master_row(2));
+        assert!(grid.at_slot(cell(0, 1)) == original.at_slot(cell(0, 2)));
+        assert_eq!(app.tiles, layout);
+        assert!(app.scenes.valid());
+        app.undo_edit(false);
+        assert!(app.scenes.launcher.as_ref() == Some(&original));
+    }
+    app.scene_action(Action::AddRow);
+    assert_eq!(app.scenes.launcher.as_ref().unwrap().display_rows(), 9);
+    app.scene_action(Action::DeleteRow(1));
+    let grid = app.scenes.launcher.as_ref().unwrap();
+    assert_eq!(grid.display_rows(), 8);
+    assert_eq!(grid.master_row(1).unwrap().name, "Bridge");
+    assert!(grid.playing(1));
+    app.undo_edit(false);
+    assert_eq!(app.scenes.launcher.as_ref().unwrap().display_rows(), 9);
+    app.undo_edit(true);
+    assert_eq!(app.scenes.launcher.as_ref().unwrap().display_rows(), 8);
+}
+
+#[test]
+fn master_click_replaces_a_manual_mix_including_empty_tracks_and_rows() {
+    use crate::scenes::{Action, launcher::cell};
+    let mut app = clip_app();
+    app.scene_action(Action::Instrument(ModuleKind::Sphere, cell(1, 0)));
+    app.scene_action(Action::CopyTo(1, cell(0, 1)));
+    let ctx = egui::Context::default();
+    let now = Instant::now();
+    settle_drawers(&mut app, &ctx, now);
+    let click = |app: &mut SymphosApp, key: (&str, usize)| {
+        let pos = ctx
+            .data(|d| d.get_temp::<Rect>(egui::Id::new(key)))
+            .unwrap()
+            .center();
+        workspace_frame(
+            app,
+            &ctx,
+            now,
+            vec![egui::Event::PointerMoved(pos), button(pos, true)],
+        );
+        workspace_frame(app, &ctx, now, vec![button(pos, false)]);
+        let action = app.pending_scene.take().unwrap();
+        app.scene_action(action);
+        workspace_frame(app, &ctx, now, vec![]);
+    };
+    let check = |app: &SymphosApp, rows: [Option<usize>; 2]| {
+        let grid = app.scenes.launcher.as_ref().unwrap();
+        for (c, row) in rows.into_iter().enumerate() {
+            assert_eq!(
+                grid.tracks[c].playing,
+                row.map(|r| grid.at_slot(cell(c, r)).unwrap().id)
+            );
+            assert_eq!(app.track_blank(c), row.is_none());
+        }
+    };
+    click(&mut app, ("launch-row", 0));
+    check(&app, [Some(0), Some(0)]);
+    click(&mut app, ("scene-slot", cell(0, 1)));
+    check(&app, [Some(1), Some(0)]);
+    click(&mut app, ("launch-row", 1));
+    check(&app, [Some(1), None]);
+    click(&mut app, ("scene-slot", cell(1, 0)));
+    check(&app, [Some(1), Some(0)]);
+    click(&mut app, ("launch-row", 2));
+    check(&app, [None, None]);
+    assert_eq!(app.program_sources(&[0, 1], true, Some(0)), (vec![], None));
+    click(&mut app, ("launch-row", 0));
+    check(&app, [Some(0), Some(0)]);
+}
+
+#[test]
+fn scene_clip_tracks_are_independent_and_row_launch_blanks_empty_slots() {
+    use crate::scenes::{Action, launcher::cell};
+    let mut app = clip_app();
+    let ctx = egui::Context::default();
+    let kind = ModuleKind::Spectrum;
+    let first = app.panes[0].instance_id().to_owned();
+    app.scene_action(Action::Instrument(kind, cell(1, 0)));
+    assert_eq!(app.open_panes().len(), 2);
+    assert_eq!(app.panes[0].instance_id(), first);
+    assert_ne!(app.panes[1].instance_id(), first);
+    assert_eq!(app.track_pane(0), Some(0));
+    assert_eq!(app.track_pane(1), Some(1));
+    let target = app.panes[0].target_context();
+    let other = app.panes[1].target_context();
+    let binding = crate::midi::Binding {
+        number: Some(29),
+        ..Default::default()
+    };
+    app.scene_macros.slots_for_mut(&target)[0].controller = Some(binding.clone());
+    assert!(app.scene_macros.slots_for(&other)[0].controller.is_none());
+    app.panes[0].layer.as_mut().unwrap().opacity = 0.31;
+    app.panes[0].audio_input = input_routing::add_route(
+        &mut app.signal_ui.lock().unwrap().bank,
+        "Kick",
+        crate::signals::inserts::Effect::LowPass { hz: 120. },
+    )
+    .unwrap();
+    let layout = app.tiles.clone();
+    let before = app.capture_scene();
+    let p = app.storage.instrument_presets(kind, None)[1].clone();
+    let PresetContent::Component(settings) = p.content else {
+        unreachable!()
+    };
+    app.scene_action(Action::InstrumentPreset(p.id.clone(), cell(0, 1)));
+    app.scene_action(Action::InstrumentPreset(p.id.clone(), cell(1, 1)));
+    assert!(app.panes[0].copy_settings() != *settings);
+    let id = app
+        .scenes
+        .launcher
+        .as_ref()
+        .unwrap()
+        .at_slot(cell(0, 1))
+        .unwrap()
+        .id;
+    app.scene_action(Action::Launch(id));
+    assert!(app.panes[0].copy_settings() == *settings);
+    assert!(app.panes[1].snapshot() == before.panes[1]);
+    assert!(app.scene_inspected() && !app.sidebar_open);
+    app.scene_action(Action::Row(1));
+    assert!(app.panes[1].copy_settings() == *settings);
+    app.scene_action(Action::Instrument(kind, cell(0, 3)));
+    app.scene_action(Action::Row(3));
+    assert!(app.panes[0].copy_settings() != *settings);
+    assert!(!app.track_blank(0) && app.track_blank(1));
+    assert_eq!(app.program_sources(&[0, 1], true, Some(1)), (vec![0], None));
+    assert!(app.panes[1].copy_settings() == *settings);
+    assert_eq!(app.tiles, layout);
+    assert!(app.panes[0].audio_input == before.panes[0].audio_input);
+    assert!(app.panes[0].layer == before.panes[0].layer);
+    assert!(app.scene_macros.slots_for(&target)[0].controller == Some(binding));
+    app.scene_macros.slots_for_mut(&target)[0].depth = 0.63;
+    app.scene_action(Action::Capture(Some(0), cell(0, 4)));
+    app.scene_macros.slots_for_mut(&target)[0].depth = 0.12;
+    app.scene_action(Action::Row(4));
+    assert_eq!(app.scene_macros.slots_for(&target)[0].depth, 0.12);
+    app.scene_action(Action::Row(3));
+    assert_eq!(app.scene_macros.slots_for(&target)[0].depth, 0.63);
+    app.scene_action(Action::Row(4));
+    assert_eq!(app.scene_macros.slots_for(&target)[0].depth, 0.12);
+    let saved = app.scenes.launcher.clone();
+    app.begin_edit(true);
+    app.scene_action(Action::Instrument(ModuleKind::Sphere, cell(0, 1)));
+    app.finish_edit();
+    assert_eq!(app.panes[0].kind, ModuleKind::Sphere);
+    assert!(app.scenes.launcher.as_ref().unwrap().at_slot(0).is_none());
+    assert_eq!(app.panes[0].instance_id(), first);
+    assert_eq!(app.panes[1].kind, kind);
+    app.undo_edit(false);
+    assert!(app.scenes.launcher == saved);
+    assert_eq!(app.panes[0].kind, kind);
+    app.undo_edit(true);
+    assert_eq!(app.panes[0].kind, ModuleKind::Sphere);
+    app.undo_edit(false);
+    assert!(app.scenes.valid());
+    app.scene_action(Action::Row(1));
+    assert!(!app.track_blank(0) && !app.track_blank(1));
+    app.scene_action(Action::LaunchEmpty(cell(0, 2)));
+    assert!(app.track_blank(0) && !app.track_blank(1));
+    assert_eq!(app.program_sources(&[0, 1], true, Some(0)), (vec![1], None));
+    assert_eq!(app.program_sources(&[0, 1], false, Some(0)), (vec![], None));
+    assert_eq!(
+        app.program_sources(&[0, 1], false, Some(1)),
+        (vec![], Some(1))
+    );
+    assert_eq!(app.program_sources(&[0], true, Some(0)), (vec![], None));
+    assert!(app.panes[0].layer == before.panes[0].layer);
+    let path = std::env::temp_dir().join(format!("symphos-launcher-{}.json", std::process::id()));
+    app.save_project(&ctx, &path);
+    app.finish_save(&ctx);
+    app.remove_instrument(0);
+    assert_eq!(app.track_pane(0), Some(1));
+    app.open_project(&path);
+    let _ = std::fs::remove_file(path);
+    assert_eq!(app.track_pane(0), Some(0));
+    assert_eq!(app.track_pane(1), Some(1));
+    assert_eq!(app.tiles, layout);
+    assert!(app.track_blank(0) && !app.track_blank(1));
+    app.scene_action(Action::Launch(id));
+    assert!(!app.track_blank(0));
+    assert!(app.panes[0].copy_settings() == *settings);
+    assert!(app.panes[1].copy_settings() == *settings);
+}
+
+#[test]
+fn scene_track_drag_guides_and_mixer_reorder_preserve_sparse_banks() {
+    use crate::scenes::{Action, launcher::cell};
+    use egui::Event;
+    let mut app = clip_app();
+    app.scene_action(Action::Instrument(ModuleKind::Waterfall, cell(1, 0)));
+    app.scene_action(Action::Instrument(ModuleKind::Spectrum, cell(2, 0)));
+    app.scene_action(Action::CopyTo(1, cell(0, 5)));
+    app.scene_action(Action::RenameRow(5, "Coda".into()));
+    let ctx = egui::Context::default();
+    let now = Instant::now();
+    settle_drawers(&mut app, &ctx, now);
+    let layout = app.tiles.clone();
+    let original = app.scenes.launcher.clone().unwrap();
+    let header = |i: usize| {
+        ctx.data(|d| d.get_temp::<Rect>(egui::Id::new(("scene-track", i))))
+            .unwrap()
+    };
+    let drag = |app: &mut SymphosApp, src: Pos2, dest: Pos2, guide: Option<f32>| {
+        workspace_frame(
+            app,
+            &ctx,
+            now,
+            vec![Event::PointerMoved(src), button(src, true)],
+        );
+        workspace_frame(
+            app,
+            &ctx,
+            now,
+            vec![Event::PointerMoved(src.lerp(dest, 0.5))],
+        );
+        let out = workspace_frame(app, &ctx, now, vec![Event::PointerMoved(dest)]);
+        if let Some(x) = guide {
+            let visible = out.shapes.iter().any(|s| {
+                matches!(&s.shape,
+                    egui::Shape::LineSegment { points, stroke }
+                    if (stroke.width - 1.5).abs() < 0.01 && (points[0].x - x).abs() < 0.1
+                        && points[0].x == points[1].x && points[1].y - points[0].y > 90.
+                )
+            });
+            assert!(visible, "missing column guide at {x}");
+        }
+        workspace_frame(app, &ctx, now, vec![button(dest, false)]);
+        if guide.is_some() {
+            let action = app.pending_scene.take().expect("missing column move");
+            assert!(matches!(action, Action::MoveTrack(..)));
+            app.scene_action(action);
+        }
+        settle_drawers(app, &ctx, now);
+    };
+    let order = |app: &SymphosApp| layers::stack(&app.panes, &app.open_panes());
+    drag(
+        &mut app,
+        header(0).center(),
+        header(2).right_center() + Vec2::new(-8., 48.),
+        Some(header(2).right() + 1.),
+    );
+    assert_eq!(order(&app), vec![1, 2, 0]);
+    let grid = app.scenes.launcher.as_ref().unwrap();
+    assert!(grid.tracks[2] == original.tracks[0]);
+    assert!(grid.at_slot(cell(2, 5)) == original.at_slot(cell(0, 5)));
+    assert!(grid.at_slot(cell(0, 5)).is_none());
+    assert!(grid.master_row(5) == original.master_row(5));
+    assert_eq!(grid.clips.len(), original.clips.len());
+    assert!(app.scenes.valid());
+    assert_eq!(app.tiles, layout);
+    app.undo_edit(false);
+    assert!(app.scenes.launcher.as_ref() == Some(&original));
+    app.undo_edit(true);
+    assert_eq!(order(&app), vec![1, 2, 0]);
+    settle_drawers(&mut app, &ctx, now);
+    drag(
+        &mut app,
+        header(2).center(),
+        header(0).left_center() + Vec2::X * 5.,
+        Some(header(0).left() + 1.),
+    );
+    assert_eq!(order(&app), vec![0, 1, 2]);
+    assert!(app.scenes.launcher.as_ref() == Some(&original));
+    app.open_mixer();
+    settle_drawers(&mut app, &ctx, now);
+    let title = |i: usize| {
+        ctx.data(|d| d.get_temp::<Rect>(egui::Id::new(("test-mixer-title", Some(i)))))
+            .unwrap()
+    };
+    drag(
+        &mut app,
+        title(1).center(),
+        title(0).left_center() + Vec2::X * 5.,
+        None,
+    );
+    assert_eq!(order(&app), vec![1, 0, 2]);
+    assert_eq!(app.track_pane(1), Some(0));
+    assert!(
+        app.scenes.launcher.as_ref().unwrap().at_slot(cell(1, 5)) == original.at_slot(cell(0, 5))
+    );
+}
+
+#[test]
+fn scene_clip_scroll_zoom_and_orbit_are_local_even_during_inertia() {
+    use crate::scenes::{Action, ClipCommand, launcher::cell};
+    use egui::Event;
+    for kind in [
+        ModuleKind::Sphere,
+        ModuleKind::Waterfall,
+        ModuleKind::Strata,
+        ModuleKind::Caldera,
+        ModuleKind::Floraison,
+    ] {
+        let mut app = clip_app();
+        app.scene_action(Action::Instrument(kind, 0));
+        let source = app.scenes.launcher.as_ref().unwrap().at_slot(0).unwrap().id;
+        app.scene_action(Action::Clip(source, ClipCommand::Duplicate));
+        let copy = app
+            .scenes
+            .launcher
+            .as_ref()
+            .unwrap()
+            .at_slot(cell(0, 1))
+            .unwrap()
+            .id;
+        let ctx = egui::Context::default();
+        let now = Instant::now();
+        settle_drawers(&mut app, &ctx, now);
+        let pos = egui::pos2(300., 160.);
+        let pose = |app: &SymphosApp| {
+            let settings = app.panes[0].copy_settings();
+            ["zoom", "yaw", "elevation"].map(|k| crate::macros::get(&settings, k).unwrap())
+        };
+        let change = |app: &mut SymphosApp, scroll: f32| {
+            workspace_frame(
+                app,
+                &ctx,
+                now,
+                vec![Event::PointerMoved(pos), button(pos, true)],
+            );
+            let end = pos + Vec2::new(scroll * 0.35, scroll * 0.25);
+            workspace_frame(app, &ctx, now, vec![Event::PointerMoved(end)]);
+            workspace_frame(
+                app,
+                &ctx,
+                now,
+                vec![
+                    button(end, false),
+                    Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Point,
+                        delta: Vec2::new(0., scroll),
+                        phase: egui::TouchPhase::Move,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            );
+            pose(app)
+        };
+        let initial = pose(&app);
+        let second = change(&mut app, 160.);
+        assert_ne!(initial[0], second[0], "{kind:?}");
+        assert_ne!(initial[1..], second[1..], "{kind:?}");
+        app.scene_action(Action::Launch(source));
+        workspace_frame(&mut app, &ctx, now, vec![]);
+        assert_eq!(
+            pose(&app),
+            initial,
+            "{kind:?} inherited camera after switching"
+        );
+        let first = change(&mut app, -120.);
+        assert_ne!(first[0], second[0]);
+        assert_ne!(first[1..], second[1..]);
+        app.scene_action(Action::Row(1));
+        workspace_frame(&mut app, &ctx, now, vec![]);
+        assert_eq!(pose(&app), second, "{kind:?} lost copy");
+        app.scene_action(Action::Launch(source));
+        workspace_frame(&mut app, &ctx, now, vec![]);
+        assert_eq!(pose(&app), first, "{kind:?} lost source");
+        assert!(!app.scenes.launcher.as_ref().unwrap().playing(copy));
+    }
+}
+
+#[test]
+fn scene_clip_duplicate_keeps_independent_camera_across_launches_and_save() {
+    use crate::scenes::{Action, ClipCommand, launcher::cell};
+    let mut app = clip_app();
+    app.scene_action(Action::Instrument(ModuleKind::Sphere, 0));
+    let set_yaw = |app: &mut SymphosApp, yaw| {
+        let mut settings = app.panes[0].copy_settings();
+        assert!(crate::macros::set(&mut settings, "yaw", yaw));
+        assert!(app.panes[0].paste_settings(&settings));
+    };
+    let check_yaw = |app: &SymphosApp, yaw: f64| {
+        let value = crate::macros::get(&app.panes[0].copy_settings(), "yaw").unwrap();
+        assert!((value - yaw).abs() < 1e-5, "expected {yaw}, got {value}");
+    };
+    let source = app.scenes.launcher.as_ref().unwrap().at_slot(0).unwrap().id;
+    set_yaw(&mut app, -0.7);
+    app.scene_action(Action::Clip(source, ClipCommand::Duplicate));
+    let grid = app.scenes.launcher.as_ref().unwrap();
+    let copy = grid.at_slot(cell(0, 1)).unwrap().id;
+    assert!(grid.playing(copy));
+    check_yaw(&app, -0.7);
+    app.begin_edit(true);
+    set_yaw(&mut app, 1.1);
+    app.finish_edit();
+    let saved = &app
+        .scenes
+        .launcher
+        .as_ref()
+        .unwrap()
+        .clip(copy)
+        .unwrap()
+        .state
+        .panes[0];
+    let sphere = saved
+        .settings
+        .iter()
+        .find(|s| s.kind() == ModuleKind::Sphere)
+        .unwrap();
+    assert!((crate::macros::get(sphere, "yaw").unwrap() - 1.1).abs() < 1e-5);
+    app.scene_action(Action::Launch(source));
+    check_yaw(&app, -0.7);
+    set_yaw(&mut app, 0.4);
+    app.scene_action(Action::Row(1));
+    check_yaw(&app, 1.1);
+    set_yaw(&mut app, 1.6);
+    let path =
+        std::env::temp_dir().join(format!("symphos-clip-camera-{}.json", std::process::id()));
+    app.save_project(&egui::Context::default(), &path);
+    app.finish_save(&egui::Context::default());
+    assert!(path.exists());
+    app.open_project(&path);
+    let _ = std::fs::remove_file(path);
+    app.scene_action(Action::Launch(source));
+    check_yaw(&app, 0.4);
+    app.scene_action(Action::Launch(copy));
+    check_yaw(&app, 1.6);
+}
+
+#[test]
+fn scene_clip_shortcuts_toggle_browser_and_selected_clip_properties() {
+    use egui::{Event, Key, Modifiers};
+    let mut app = clip_app();
+    let ctx = egui::Context::default();
+    let now = Instant::now();
+    app.scene_action(crate::scenes::Action::Launch(1));
+    settle_drawers(&mut app, &ctx, now);
+    let command = |app: &mut SymphosApp, key| {
+        for pressed in [true, false] {
+            workspace_frame(
+                app,
+                &ctx,
+                now,
+                vec![Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed,
+                    repeat: false,
+                    modifiers: Modifiers::COMMAND,
+                }],
+            );
+        }
+    };
+    assert!(app.scene_inspected() && !app.sidebar_open);
+    command(&mut app, Key::P);
+    assert!(app.sidebar_open && app.scene_inspected());
+    command(&mut app, Key::B);
+    assert!(app.manager.library_open && app.sidebar_open && app.studio.scenes);
+    command(&mut app, Key::B);
+    assert!(!app.manager.library_open);
+    command(&mut app, Key::P);
+    assert!(!app.sidebar_open);
+}
+
+#[test]
+fn scene_clip_transport_option_drag_and_track_delete_are_scoped() {
+    use crate::scenes::launcher::cell;
+    use egui::{Event, Key, Modifiers};
+    let mut app = clip_app();
+    let ctx = egui::Context::default();
+    let now = Instant::now();
+    settle_drawers(&mut app, &ctx, now);
+    let rect = |name, index: usize| {
+        ctx.data(|d| d.get_temp::<Rect>(egui::Id::new((name, index))))
+            .unwrap()
+    };
+    let click = |app: &mut SymphosApp, pos| {
+        workspace_frame(
+            app,
+            &ctx,
+            now,
+            vec![Event::PointerMoved(pos), button(pos, true)],
+        );
+        workspace_frame(app, &ctx, now, vec![button(pos, false)]);
+        let action = app.pending_scene.take().unwrap();
+        app.scene_action(action);
+    };
+    let source = rect("scene-slot", 0);
+    let transport = source.left_center() + egui::vec2(12., 0.);
+    click(&mut app, transport);
+    assert!(!app.panes[0].is_frozen());
+    click(&mut app, rect("scene-slot", cell(0, 1)).center());
+    assert!(app.track_blank(0));
+    assert!(!app.scenes.launcher.as_ref().unwrap().playing(1));
+    click(&mut app, transport);
+    assert!(!app.track_blank(0));
+    assert!(app.scenes.launcher.as_ref().unwrap().playing(1));
+    assert!(!app.panes[0].is_frozen());
+    let dest = rect("scene-slot", cell(0, 2)).center();
+    for (pos, pressed) in [
+        (source.center(), Some(true)),
+        (dest, None),
+        (dest, Some(false)),
+    ] {
+        let mut events = vec![
+            Event::ModifiersChanged(Modifiers::ALT),
+            Event::PointerMoved(pos),
+        ];
+        if let Some(pressed) = pressed {
+            events.push(Event::PointerButton {
+                pos,
+                pressed,
+                button: egui::PointerButton::Primary,
+                modifiers: Modifiers::ALT,
+            });
+        }
+        workspace_frame(&mut app, &ctx, now, events);
+    }
+    let action = app.pending_scene.take().unwrap();
+    app.scene_action(action);
+    let grid = app.scenes.launcher.as_ref().unwrap();
+    assert_eq!(grid.clips.len(), 2);
+    assert_eq!(grid.at_slot(0).unwrap().id, 1);
+    assert_eq!(grid.at_slot(cell(0, 2)).unwrap().name, "Scene 3");
+    settle_drawers(&mut app, &ctx, now);
+    click(&mut app, rect("scene-track", 0).center());
+    workspace_frame(
+        &mut app,
+        &ctx,
+        now,
+        vec![Event::Key {
+            key: Key::Backspace,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        }],
+    );
+    assert!(app.tiles.is_none());
+    assert!(app.scenes.launcher.as_ref().unwrap().tracks.is_empty());
+    app.undo_edit(false);
+    assert_eq!(app.scenes.launcher.as_ref().unwrap().clips.len(), 2);
+    assert_eq!(app.track_pane(0), Some(0));
+}
+
+#[test]
+fn scene_clip_header_close_keeps_live_instrument_and_reopens_after_save() {
+    use crate::scenes::{Action, ClipCommand};
+    let mut app = clip_app();
+    let ctx = egui::Context::default();
+    let now = Instant::now();
+    app.scene_action(Action::Clip(1, ClipCommand::Duplicate));
+    app.ensure_mix_layers();
+    app.panes[0].layer.as_mut().unwrap().opacity = 0.37;
+    let target = app.panes[0].target_context();
+    app.scene_macros.slots_for_mut(&target)[0].depth = 0.47;
+    let state = app.panes[0].snapshot();
+    app.appearance.pane_headers_on_hover = false;
+    settle_drawers(&mut app, &ctx, now);
+    let close = ctx
+        .data(|d| d.get_temp::<Rect>(egui::Id::new(("close-pane", 0usize))))
+        .unwrap()
+        .center();
+    workspace_frame(
+        &mut app,
+        &ctx,
+        now,
+        vec![egui::Event::PointerMoved(close), button(close, true)],
+    );
+    workspace_frame(&mut app, &ctx, now, vec![button(close, false)]);
+    assert!(app.canvas_layout().is_none());
+    assert_eq!(app.track_pane(0), Some(0));
+    assert_eq!(app.scenes.launcher.as_ref().unwrap().clips.len(), 2);
+    assert!(app.panes[0].snapshot() == state);
+    assert_eq!(layers::stack(&app.panes, &app.open_panes()), [0]);
+    app.scene_action(Action::Row(0));
+    assert!(app.canvas_layout().is_none());
+    app.scene_action(Action::Row(1));
+    assert_eq!(app.scene_macros.slots_for(&target)[0].depth, 0.47);
+    app.add_component(ModuleKind::Sphere, 0, Edge::Right);
+    app.ensure_launcher();
+    assert_eq!(app.canvas_layout(), Some(Tile::Pane(1)));
+    let path = std::env::temp_dir().join(format!("symphos-hidden-{}.symphos", std::process::id()));
+    app.save_project(&ctx, &path);
+    app.finish_save(&ctx);
+    assert!(path.exists());
+    app.scene_action(Action::DeleteTrack(0));
+    app.open_project(&path);
+    let _ = std::fs::remove_file(path);
+    assert_eq!(app.canvas_layout(), Some(Tile::Pane(1)));
+    app.scene_action(Action::SelectTrack(0));
+    assert_eq!(app.canvas_layout().unwrap().ids(), [0, 1]);
+    assert_eq!(app.panes[0].instance_id(), state.instance_id);
+    assert!(app.panes[0].layer == state.layer);
+    assert_eq!(app.scene_macros.slots_for(&target)[0].depth, 0.47);
+    app.close_pane(0);
+    app.scene_action(Action::Launch(1));
+    assert_eq!(app.canvas_layout().unwrap().ids(), [0, 1]);
+    assert_eq!(app.open_panes().len(), 2);
+}
+
+#[test]
+fn hidden_panes_keep_original_split_and_visible_dividers_resize_the_right_section() {
+    let mut app = app();
+    app.close_pane(0);
+    let visible = app.canvas_layout().unwrap().ids();
+    assert_eq!(visible, [1, 2, 3]);
+    app.tiles
+        .as_mut()
+        .unwrap()
+        .set_visible_fraction(&[], 0.43, &visible);
+    let Some(Tile::Split { fraction, .. }) = app.canvas_layout() else {
+        panic!()
+    };
+    assert_eq!(fraction, 0.43);
+    app.reveal_pane(0);
+    let Some(Tile::Split { fraction, .. }) = app.canvas_layout() else {
+        panic!()
+    };
+    assert_eq!(fraction, 0.62);
+}
+
+#[test]
+fn master_drag_moves_sparse_selection_and_option_inserts_independent_copies() {
+    use crate::scenes::{Action, launcher::cell};
+    use egui::{Event, Modifiers};
+    let mut app = clip_app();
+    let ctx = egui::Context::default();
+    let now = Instant::now();
+    app.scene_action(Action::Instrument(ModuleKind::Sphere, cell(1, 2)));
+    for (r, name) in ["A", "B", "C", "D", "E"].into_iter().enumerate() {
+        app.scene_action(Action::RenameRow(r, name.into()));
+    }
+    app.scene_action(Action::RowColor(2, Some([7, 8, 9])));
+    app.sync_playing_clips();
+    let original = app.scenes.launcher.clone().unwrap();
+    settle_drawers(&mut app, &ctx, now);
+    let center = |r: usize| {
+        ctx.data(|d| d.get_temp::<Rect>(egui::Id::new(("launch-row", r))))
+            .unwrap()
+            .center()
+    };
+    let gesture = |app: &mut SymphosApp, from: usize, to: Pos2, modifiers: Modifiers| {
+        for (pos, pressed) in [(center(from), Some(true)), (to, None), (to, Some(false))] {
+            let mut events = vec![Event::ModifiersChanged(modifiers), Event::PointerMoved(pos)];
+            if let Some(pressed) = pressed {
+                events.push(Event::PointerButton {
+                    pos,
+                    pressed,
+                    button: egui::PointerButton::Primary,
+                    modifiers,
+                });
+            }
+            workspace_frame(app, &ctx, now, events);
+            if let Some(action) = app.pending_scene.take() {
+                assert!(!matches!(action, Action::Row(_)));
+                app.scene_action(action);
+            }
+        }
+        workspace_frame(app, &ctx, now, vec![]);
+    };
+    let names = |app: &SymphosApp, n| {
+        (0..n)
+            .map(|r| {
+                app.scenes
+                    .launcher
+                    .as_ref()
+                    .unwrap()
+                    .master_row(r)
+                    .unwrap()
+                    .name
+                    .as_str()
+            })
+            .collect::<String>()
+    };
+    gesture(&mut app, 0, center(0), Modifiers::COMMAND);
+    gesture(&mut app, 2, center(2), Modifiers::SHIFT);
+    assert_eq!(app.scene_library.row_selection.rows, [0, 1, 2]);
+    gesture(&mut app, 1, center(1), Modifiers::COMMAND);
+    assert_eq!(app.scene_library.row_selection.rows, [0, 2]);
+    gesture(&mut app, 0, center(3) + egui::vec2(0., 6.), Modifiers::NONE);
+    assert_eq!(names(&app, 5), "BDACE");
+    assert_eq!(app.scene_library.row_selection.rows, [2, 3]);
+    let grid = app.scenes.launcher.as_ref().unwrap();
+    assert!(grid.tracks == original.tracks);
+    assert!(grid.at_slot(cell(0, 2)) == original.at_slot(cell(0, 0)));
+    assert!(grid.at_slot(cell(1, 3)) == original.at_slot(cell(1, 2)));
+    assert!(grid.master_row(3) == original.master_row(2));
+    app.undo_edit(false);
+    workspace_frame(&mut app, &ctx, now, vec![]);
+    assert_eq!(names(&app, 5), "ABCDE");
+    assert_eq!(app.scene_library.row_selection.rows, [0, 2]);
+    app.undo_edit(true);
+    workspace_frame(&mut app, &ctx, now, vec![]);
+    assert_eq!(app.scene_library.row_selection.rows, [2, 3]);
+    gesture(&mut app, 3, center(0) - egui::vec2(0., 6.), Modifiers::ALT);
+    assert_eq!(names(&app, 7), "ACBDACE");
+    assert_eq!(app.scene_library.row_selection.rows, [0, 1]);
+    assert_eq!(app.focused_row(&ctx), Some(1));
+    let grid = app.scenes.launcher.as_ref().unwrap();
+    assert_eq!(grid.display_rows(), 10);
+    assert!(grid.tracks == original.tracks);
+    for c in 0..2 {
+        let mut copy = grid.at_slot(cell(c, c)).unwrap().clone();
+        let source = grid.at_slot(cell(c, c + 4)).unwrap();
+        assert_ne!(copy.id, source.id);
+        copy.id = source.id;
+        assert!(copy == *source);
+        assert!(grid.at_slot(cell(c, 1 - c)).is_none());
+    }
+    gesture(&mut app, 5, center(1) - egui::vec2(0., 6.), Modifiers::NONE);
+    assert_eq!(names(&app, 7), "ACCBDAE");
+    assert_eq!(app.scene_library.row_selection.rows, [1]);
+    assert!(app.scenes.valid());
+}
+
+#[test]
+fn master_group_keyboard_edits_keep_gaps_and_respect_capacity() {
+    use crate::scenes::{
+        Action, RowCommand,
+        launcher::{ROWS, cell},
+    };
+    use egui::{Event, Key, Modifiers};
+    let mut app = clip_app();
+    let ctx = egui::Context::default();
+    let now = Instant::now();
+    app.scene_action(Action::Instrument(ModuleKind::Sphere, cell(1, 1)));
+    app.scene_action(Action::RenameRow(2, "Verse".into()));
+    settle_drawers(&mut app, &ctx, now);
+    let pos = ctx
+        .data(|d| d.get_temp::<Rect>(egui::Id::new(("launch-row", 0usize))))
+        .unwrap()
+        .center();
+    for pressed in [true, false] {
+        workspace_frame(
+            &mut app,
+            &ctx,
+            now,
+            vec![Event::PointerMoved(pos), button(pos, pressed)],
+        );
+    }
+    let action = app.pending_scene.take().unwrap();
+    app.scene_action(action);
+    let key = |app: &mut SymphosApp, key, modifiers| {
+        for pressed in [true, false] {
+            workspace_frame(
+                app,
+                &ctx,
+                now,
+                vec![
+                    Event::ModifiersChanged(modifiers),
+                    Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed,
+                        repeat: false,
+                        modifiers,
+                    },
+                ],
+            );
+        }
+    };
+    key(&mut app, Key::ArrowDown, Modifiers::SHIFT);
+    assert_eq!(app.scene_library.row_selection.rows, [0, 1]);
+    key(&mut app, Key::D, Modifiers::COMMAND);
+    assert_eq!(app.scene_library.row_selection.rows, [2, 3]);
+    let grid = app.scenes.launcher.as_ref().unwrap();
+    assert_eq!(grid.display_rows(), 10);
+    assert!(grid.playing(grid.at_slot(cell(1, 3)).unwrap().id));
+    assert!(app.track_blank(0));
+    assert_eq!(grid.master_row(4).unwrap().name, "Verse");
+    key(&mut app, Key::ArrowDown, Modifiers::COMMAND);
+    assert_eq!(app.scene_library.row_selection.rows, [3, 4]);
+    app.scene_action(Action::RowColor(3, Some([3, 2, 1])));
+    key(&mut app, Key::X, Modifiers::COMMAND);
+    assert_eq!(app.scenes.launcher.as_ref().unwrap().display_rows(), 8);
+    key(&mut app, Key::V, Modifiers::COMMAND);
+    assert_eq!(app.scene_library.row_selection.rows, [4, 5]);
+    let grid = app.scenes.launcher.as_ref().unwrap();
+    assert!((4..=5).all(|r| grid.master_row(r).unwrap().color == Some([3, 2, 1])));
+    app.scene_action(Action::RenameRow(ROWS - 2, "Finale".into()));
+    let before = app.scenes.launcher.clone();
+    app.scene_action(Action::EditRow(
+        4,
+        RowCommand::Drop {
+            boundary: 0,
+            copy: true,
+        },
+    ));
+    assert!(app.scenes.launcher == before);
+    assert!(app.storage.notice.as_deref().unwrap().contains("64"));
+    key(&mut app, Key::A, Modifiers::COMMAND);
+    assert_eq!(app.scene_library.row_selection.rows.len(), ROWS - 1);
+    key(&mut app, Key::Backspace, Modifiers::NONE);
+    assert_eq!(app.scenes.launcher.as_ref().unwrap().display_rows(), 1);
+    app.undo_edit(false);
+    assert!(app.scenes.launcher == before);
+    assert!(app.scenes.valid());
+}
+
+#[test]
+fn master_launch_waits_for_one_global_boundary_even_for_empty_and_overridden_slots() {
+    use crate::scenes::{
+        Action,
+        launch::{Animation, Grid},
+        launcher::cell,
+    };
+    let mut app = clip_app();
+    app.scene_action(Action::Instrument(ModuleKind::Sphere, cell(1, 0)));
+    app.scene_action(Action::Instrument(ModuleKind::Waterfall, cell(2, 0)));
+    app.scene_action(Action::CopyTo(1, cell(0, 1)));
+    app.scene_action(Action::Instrument(ModuleKind::Sphere, cell(1, 1)));
+    app.scene_action(Action::Row(0));
+    let grid = app.scenes.launcher.as_mut().unwrap();
+    let a = grid.at_slot(cell(0, 1)).unwrap().id;
+    let b = grid.at_slot(cell(1, 1)).unwrap().id;
+    grid.clip_mut(a).unwrap().launch.grid = Some(Grid::Immediate);
+    grid.clip_mut(b).unwrap().launch.grid = Some(Grid::FourBars);
+    grid.clip_mut(b).unwrap().launch.animation = Some(Animation::default());
+    let start = Instant::now();
+    app.studio.transport.grid = Grid::Bar;
+    app.advance_transport(start);
+    app.scene_action(Action::Row(1));
+    assert_eq!(app.studio.transport.queued_row(), Some(1));
+    app.advance_transport(start + Duration::from_millis(1999));
+    let grid = app.scenes.launcher.as_ref().unwrap();
+    assert!(grid.playing(1) && !grid.playing(b) && !app.track_blank(2));
+    app.advance_transport(start + Duration::from_millis(2001));
+    let grid = app.scenes.launcher.as_ref().unwrap();
+    assert!(grid.playing(a) && grid.playing(b) && app.track_blank(2));
+    assert!(app.panes[1].animation_progress().is_some());
+    assert!(app.studio.transport.queued(grid).is_empty());
+    app.scene_action(Action::Row(0));
+    app.scene_action(Action::Launch(a));
+    assert!(app.studio.transport.queued_row().is_none());
+    app.advance_transport(start + Duration::from_millis(4001));
+    let grid = app.scenes.launcher.as_ref().unwrap();
+    assert!(grid.playing(a) && !grid.playing(b) && !app.track_blank(2));
+    app.scene_action(Action::Launch(b));
+    app.advance_transport(start + Duration::from_millis(6001));
+    assert!(!app.scenes.launcher.as_ref().unwrap().playing(b));
+    app.studio.transport.cancel();
+    app.advance_transport(start + Duration::from_secs(9));
+    assert!(!app.scenes.launcher.as_ref().unwrap().playing(b));
+}
+
+#[test]
+fn clip_timing_and_animate_survive_duplication_and_project_save() {
+    use crate::scenes::{
+        Action,
+        launch::{Animation, Curve, Grid, Launch, Scope},
+        launcher::cell,
+    };
+    let mut app = clip_app();
+    let launch = Launch {
+        follow: None,
+        grid: Some(Grid::Beat),
+        animation: Some(Animation {
+            beats: true,
+            duration: 2.,
+            scope: Scope::Parameters,
+            curve: Curve::EaseOut,
+        }),
+    };
+    app.scenes
+        .launcher
+        .as_mut()
+        .unwrap()
+        .clip_mut(1)
+        .unwrap()
+        .launch = launch;
+    app.scene_action(Action::CopyTo(1, cell(0, 1)));
+    let ctx = egui::Context::default();
+    app.sidebar_open = true;
+    settle_drawers(&mut app, &ctx, Instant::now());
+    let frame = workspace_frame(&mut app, &ctx, Instant::now(), vec![]);
+    for label in ["Sync", "Now", "Animate", "Duration", "Easing"] {
+        assert!(
+            frame
+                .shapes
+                .iter()
+                .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.job.text == label)),
+            "missing {label}"
+        );
+    }
+    let path = std::env::temp_dir().join(format!(
+        "symphos-clip-launch-{}.symphos",
+        std::process::id()
+    ));
+    crate::project::Project::capture(app.workspace(&ctx))
+        .save(&path)
+        .unwrap();
+    let mut reopened = clip_app();
+    reopened.open_project(&path);
+    std::fs::remove_file(&path).unwrap();
+    let grid = reopened.scenes.launcher.as_ref().unwrap();
+    for r in [0, 1] {
+        assert_eq!(grid.at_slot(cell(0, r)).unwrap().launch, launch);
+    }
+}
+
+#[test]
+fn compact_transport_opens_timing_menu_and_changes_launch_grid() {
+    let mut app = clip_app();
+    let ctx = egui::Context::default();
+    app.theme = crate::theme::ThemeChoice::Live.resolve(&app.theme);
+    apply_style(&ctx, &app.theme);
+    let now = Instant::now();
+    settle_drawers(&mut app, &ctx, now);
+    let label = |frame: &egui::FullOutput, value: &str| {
+        frame.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.job.text == value => {
+                Some(Rect::from_min_size(t.pos, t.galley.size()))
+            }
+            _ => None,
+        })
+    };
+    let mut frame = workspace_frame(&mut app, &ctx, now, vec![]);
+    for value in ["Now", "1 bar"] {
+        let item = label(&frame, value).unwrap_or_else(|| panic!("missing {value}"));
+        assert!(item.height() <= 16., "{value} {item:?}");
+        let pos = item.center();
+        workspace_frame(&mut app, &ctx, now, vec![egui::Event::PointerMoved(pos)]);
+        workspace_frame(&mut app, &ctx, now, vec![button(pos, true)]);
+        workspace_frame(&mut app, &ctx, now, vec![button(pos, false)]);
+        frame = workspace_frame(&mut app, &ctx, now, vec![]);
+    }
+    assert_eq!(app.studio.transport.grid, crate::scenes::launch::Grid::Bar);
+    assert!(label(&frame, "1 bar").unwrap().bottom() <= workspace_ui::NAV_HEIGHT);
+    assert!(label(&frame, "4 bars").is_none());
+}
+
+#[test]
+fn clip_follow_starts_at_quantized_launch_skips_gaps_and_yields_to_manual_override() {
+    use crate::scenes::{
+        Action,
+        launch::{Follow, Grid},
+        launcher::cell,
+    };
+    let mut app = clip_app();
+    app.scene_action(Action::CopyTo(1, cell(0, 2)));
+    let grid = app.scenes.launcher.as_mut().unwrap();
+    let second = grid.at_slot(cell(0, 2)).unwrap().id;
+    grid.clip_mut(1).unwrap().launch.follow = Some(Follow {
+        bars: 1,
+        ..Default::default()
+    });
+    let start = Instant::now();
+    app.advance_transport(start);
+    app.studio.transport.grid = Grid::Bar;
+    app.scene_action(Action::Launch(1));
+    app.advance_transport(start + Duration::from_millis(2050));
+    app.advance_transport(start + Duration::from_millis(3999));
+    assert!(app.scenes.launcher.as_ref().unwrap().playing(1));
+    app.advance_transport(start + Duration::from_millis(4001));
+    assert!(app.scenes.launcher.as_ref().unwrap().playing(second));
+    app.studio.transport.grid = Grid::Immediate;
+    app.scene_action(Action::Launch(1));
+    app.scene_action(Action::LaunchEmpty(cell(0, 1)));
+    app.advance_transport(start + Duration::from_secs(7));
+    assert!(app.track_blank(0));
+}
+
+#[test]
+fn master_follow_overrides_clip_actions_and_clears_empty_tracks() {
+    use crate::scenes::{
+        Action,
+        launch::{Follow, Step},
+        launcher::cell,
+    };
+    let mut app = clip_app();
+    app.scene_action(Action::Instrument(ModuleKind::Sphere, cell(1, 0)));
+    app.scene_action(Action::CopyTo(1, cell(0, 1)));
+    let grid = app.scenes.launcher.as_mut().unwrap();
+    let second = grid.at_slot(cell(0, 1)).unwrap().id;
+    grid.clip_mut(1).unwrap().launch.follow = Some(Follow {
+        bars: 0,
+        beats: 1,
+        a: Step::Stop,
+        ..Default::default()
+    });
+    grid.edit_row(0, |r| {
+        r.follow = Some(Follow {
+            bars: 1,
+            chance: 0,
+            b: Step::Next,
+            ..Default::default()
+        })
+    });
+    let start = Instant::now();
+    app.advance_transport(start);
+    app.scene_action(Action::Row(0));
+    app.advance_transport(start + Duration::from_secs(1));
+    assert!(app.scenes.launcher.as_ref().unwrap().playing(1));
+    app.advance_transport(start + Duration::from_millis(2001));
+    assert!(app.scenes.launcher.as_ref().unwrap().playing(second));
+    assert!(app.track_blank(1));
+    assert!(app.scenes.valid());
+}
+
+#[test]
+fn map_mode_learns_grid_from_one_note_and_runs_fixed_pads_and_master() {
+    use crate::{
+        midi::{
+            remote::{self, Learn, Target},
+            test_snapshot,
+        },
+        scenes::{Action, launcher::cell},
+    };
+    let mut app = clip_app();
+    let ctx = egui::Context::default();
+    app.scene_action(Action::CopyTo(1, cell(0, 1)));
+    app.scene_action(Action::Row(0));
+    let mut bytes = vec![];
+    app.toggle_midi_map(&ctx);
+    app.remote_input(&test_snapshot(&bytes));
+    for (choice, note) in [
+        (
+            Learn::Grid {
+                stride: 10,
+                bottom: true,
+            },
+            11,
+        ),
+        (Learn::Remote(Target::Row(0)), 89),
+    ] {
+        remote::choose(&ctx, choice);
+        app.accept_map_click(&ctx);
+        bytes.extend([0x92, note, 100]);
+        app.remote_input(&test_snapshot(&bytes));
+    }
+    assert_eq!(app.scenes.remote.len(), 65);
+    assert!(app.scenes.valid());
+    assert!(app.scenes.launcher.as_ref().unwrap().playing(1));
+    app.toggle_midi_map(&ctx);
+    for (note, row) in [(71, Some(1)), (61, None), (89, Some(0))] {
+        bytes.extend([0x92, note, 100, 0x82, note, 0]);
+        app.remote_input(&test_snapshot(&bytes));
+        let grid = app.scenes.launcher.as_ref().unwrap();
+        if let Some(r) = row {
+            assert!(grid.playing(grid.at_slot(cell(0, r)).unwrap().id))
+        } else {
+            assert!(app.track_blank(0))
+        }
+    }
+    let loaded: crate::scenes::Book =
+        serde_json::from_slice(&serde_json::to_vec(&app.scenes).unwrap()).unwrap();
+    assert_eq!(loaded.remote, app.scenes.remote);
+    app.toggle_midi_map(&ctx);
+    remote::choose(&ctx, Learn::Remote(Target::Row(0)));
+    app.accept_map_click(&ctx);
+    app.remove_selected_mapping();
+    assert_eq!(app.scenes.remote.len(), 64);
+}
+
+#[test]
+fn history_only_detaches_the_clip_being_edited() {
+    use crate::scenes::{Action, launcher::cell};
+    let mut app = clip_app();
+    app.scene_action(Action::CopyTo(1, cell(0, 1)));
+    app.sync_playing_clips();
+    let before = app.scenes.launcher.clone().unwrap();
+    app.sync_playing_clips();
+    let grid = app.scenes.launcher.as_mut().unwrap();
+    assert!(std::sync::Arc::ptr_eq(&before.clips[0], &grid.clips[0]));
+    grid.clip_mut(1).unwrap().note = "Live edit".into();
+    assert!(!std::sync::Arc::ptr_eq(&before.clips[0], &grid.clips[0]));
+    assert!(std::sync::Arc::ptr_eq(&before.clips[1], &grid.clips[1]));
+    assert_ne!(before.clip(1).unwrap().note, "Live edit");
+}
+
+#[test]
+fn edits_during_save_remain_dirty_and_do_not_leak_into_snapshot() {
+    use crate::scenes::Action;
+    let mut app = clip_app();
+    let ctx = egui::Context::default();
+    let dir = std::env::temp_dir().join(format!("symphos-save-worker-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    app.storage.dir = dir.clone();
+    let file = dir.join("snapshot.symphos.json");
+    app.scene_action(Action::RenameRow(0, "Snapshot".into()));
+    app.save_project(&ctx, &file);
+    app.scene_action(Action::RenameRow(0, "Still editing".into()));
+    app.finish_save(&ctx);
+    assert!(app.project_changed(&ctx));
+    let project = crate::project::Project::open(&file).unwrap();
+    assert_eq!(
+        project.scenes.launcher.unwrap().master_row(0).unwrap().name,
+        "Snapshot"
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn command_m_arms_slot_without_launching_and_delete_only_unmaps() {
+    use crate::midi::{remote::Target, test_snapshot};
+    use crate::scenes::launcher::cell;
+    let mut app = clip_app();
+    let ctx = egui::Context::default();
+    let now = Instant::now();
+    settle_drawers(&mut app, &ctx, now);
+    let pos = ctx
+        .data(|d| d.get_temp::<Rect>(egui::Id::new(("scene-slot", cell(0, 1)))))
+        .unwrap()
+        .center();
+    let key = |key, modifiers| egui::Event::Key {
+        key,
+        physical_key: None,
+        modifiers,
+        pressed: true,
+        repeat: false,
+    };
+    workspace_frame(
+        &mut app,
+        &ctx,
+        now,
+        vec![key(egui::Key::M, egui::Modifiers::COMMAND)],
+    );
+    assert!(app.studio.remote.active);
+    app.remote_input(&test_snapshot(&[]));
+    workspace_frame(
+        &mut app,
+        &ctx,
+        now,
+        vec![egui::Event::PointerMoved(pos), button(pos, true)],
+    );
+    workspace_frame(&mut app, &ctx, now, vec![button(pos, false)]);
+    app.accept_map_click(&ctx);
+    app.remote_input(&test_snapshot(&[0x90, 36, 127]));
+    assert!(app.pending_scene.is_none());
+    assert_eq!(app.scenes.remote[0].target, Target::Pad(0, 1));
+    workspace_frame(
+        &mut app,
+        &ctx,
+        now,
+        vec![key(egui::Key::Delete, egui::Modifiers::NONE)],
+    );
+    assert!(app.scenes.remote.is_empty());
+    assert!(app.scenes.launcher.as_ref().unwrap().playing(1));
+}
+
+#[test]
+fn midi_bank_and_cc_switches_respect_edges_and_quantization() {
+    use crate::midi::{
+        remote::{self, Control, Learn, Target},
+        test_snapshot,
+    };
+    use crate::scenes::{Action, launch::Grid, launcher::cell};
+    let mut app = clip_app();
+    let ctx = egui::Context::default();
+    app.scene_action(Action::CopyTo(1, cell(0, 8)));
+    app.scene_action(Action::Row(0));
+    let mut bytes = vec![];
+    app.toggle_midi_map(&ctx);
+    app.remote_input(&test_snapshot(&bytes));
+    for (target, event) in [
+        (Target::NextBank, [0x90, 36, 100]),
+        (Target::Pad(0, 0), [0x90, 37, 100]),
+        (Target::Mix(None, Control::Bypass), [0xb0, 41, 127]),
+    ] {
+        remote::choose(&ctx, Learn::Remote(target));
+        app.accept_map_click(&ctx);
+        bytes.extend(event);
+        app.remote_input(&test_snapshot(&bytes));
+    }
+    app.toggle_midi_map(&ctx);
+    let start = Instant::now();
+    app.advance_transport(start);
+    app.studio.transport.grid = Grid::Bar;
+    bytes.extend([0x90, 36, 127, 37, 127, 0xb0, 41, 127, 41, 99]);
+    app.remote_input(&test_snapshot(&bytes));
+    assert!(app.scene_macros.master.fx.bypass);
+    assert!(app.scenes.launcher.as_ref().unwrap().playing(1));
+    app.advance_transport(start + Duration::from_millis(2001));
+    let grid = app.scenes.launcher.as_ref().unwrap();
+    assert!(grid.playing(grid.at_slot(cell(0, 8)).unwrap().id));
+    bytes.extend([0xb0, 41, 0, 41, 127]);
+    app.remote_input(&test_snapshot(&bytes));
+    assert!(!app.scene_macros.master.fx.bypass);
 }

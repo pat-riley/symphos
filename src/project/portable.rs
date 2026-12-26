@@ -209,53 +209,69 @@ impl Direction {
             return Err("Too many project scenes".into());
         }
         for scene in scenes {
-            let panes = scene
-                .get_mut("panes")
-                .and_then(Value::as_array_mut)
-                .ok_or("Missing panes")?;
-            if panes.len() > crate::workspace::MAX_PANES {
-                return Err("Too many scene panes".into());
+            self.scene(scene)?;
+        }
+        if let Some(clips) = doc
+            .pointer_mut("/launcher/clips")
+            .and_then(Value::as_array_mut)
+        {
+            if clips.len() > crate::scenes::launcher::CELLS {
+                return Err("Too many launcher clips".into());
             }
-            for pane in panes {
-                self.pane(pane)?;
-            }
-            if let Some(macros) = scene.get_mut("macros") {
-                self.target(macros)?;
-                if let Some(banks) = macros.get_mut("instruments").and_then(Value::as_array_mut) {
-                    for bank in banks {
-                        self.target(bank)?;
-                        if let Some(slots) = bank.get_mut("slots").and_then(Value::as_array_mut) {
-                            for slot in slots {
-                                self.target(slot)?;
-                            }
-                        }
-                    }
-                }
-                for key in ["slots", "midi"] {
-                    if let Some(items) = macros.get_mut(key).and_then(Value::as_array_mut) {
-                        for item in items {
-                            self.target(item)?;
-                        }
-                    }
-                }
-                if let Some(looks) = macros
-                    .pointer_mut("/snapshots/looks")
-                    .and_then(Value::as_array_mut)
-                {
-                    for look in looks {
-                        if let Some(items) = look.get_mut("values").and_then(Value::as_array_mut) {
-                            for item in items {
-                                self.target(item)?;
-                            }
-                        }
-                    }
-                }
+            for clip in clips {
+                self.scene(clip)?;
             }
         }
         doc["version"] = json!(match self {
             Save => 3,
             Open => 2,
         });
+        Ok(())
+    }
+    fn scene(self, scene: &mut Value) -> Result<(), String> {
+        let panes = scene
+            .get_mut("panes")
+            .and_then(Value::as_array_mut)
+            .ok_or("Missing panes")?;
+        if panes.len() > crate::workspace::MAX_PANES {
+            return Err("Too many scene panes".into());
+        }
+        for pane in panes {
+            self.pane(pane)?;
+        }
+        if let Some(macros) = scene.get_mut("macros") {
+            self.target(macros)?;
+            if let Some(banks) = macros.get_mut("instruments").and_then(Value::as_array_mut) {
+                for bank in banks {
+                    self.target(bank)?;
+                    if let Some(slots) = bank.get_mut("slots").and_then(Value::as_array_mut) {
+                        for slot in slots {
+                            self.target(slot)?;
+                        }
+                    }
+                }
+            }
+            for key in ["slots", "midi"] {
+                if let Some(items) = macros.get_mut(key).and_then(Value::as_array_mut) {
+                    for item in items {
+                        self.target(item)?;
+                    }
+                }
+            }
+            if let Some(looks) = macros
+                .pointer_mut("/snapshots/looks")
+                .and_then(Value::as_array_mut)
+            {
+                for look in looks {
+                    if let Some(items) = look.get_mut("values").and_then(Value::as_array_mut) {
+                        for item in items {
+                            self.target(item)?;
+                        }
+                    }
+                }
+            }
+        }
+
         Ok(())
     }
 }
@@ -413,6 +429,7 @@ mod tests {
                 },
             });
         macros.midi.push(crate::midi::mapping::Mapping {
+            range: Default::default(),
             target: macros.slots[0].target.clone().unwrap(),
             parameter: macros.slots[0].parameter.clone().unwrap(),
             input: Default::default(),

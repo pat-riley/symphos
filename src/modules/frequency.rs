@@ -76,7 +76,9 @@ pub(super) fn sample_bands(
     smooth_bands(targets, settings.frequency_smoothing);
 }
 
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    symphos_motion::ClipMotion, Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize,
+)]
 pub struct FrequencySettings {
     pub logarithmic: bool,
     pub min_hz: f32,

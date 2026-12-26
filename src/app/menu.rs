@@ -74,7 +74,33 @@ impl SymphosApp {
             );
         }
         if matches!(action, Cut | Copy | Paste | SelectAll) {
-            return ItemState::enabled(editing);
+            if self.focused_row(ctx).is_some() {
+                return ItemState::enabled(
+                    !blocked
+                        && match action {
+                            Cut | Copy | SelectAll => true,
+                            Paste => self.scene_library.row_clipboard.is_some(),
+                            _ => false,
+                        },
+                );
+            }
+            return ItemState::enabled(
+                editing
+                    || (!blocked
+                        && (self.focused_clip(ctx).is_some()
+                            || (matches!(action, Paste | SelectAll)
+                                && self.focused_slot(ctx).is_some()))
+                        && match action {
+                            Copy | SelectAll => true,
+                            Cut => self.focused_clip(ctx).is_some(),
+                            Paste => self
+                                .scenes
+                                .launcher
+                                .as_ref()
+                                .is_some_and(|g| self.scene_library.can_paste(g)),
+                            _ => false,
+                        }),
+            );
         }
         // Settings categories can be switched from the app menu while Settings
         // is already open, but must not replace an unrelated confirmation.
@@ -113,7 +139,8 @@ impl SymphosApp {
                 checked
                     || (!self.recording.busy() && !ids.is_empty() && self.recording.valid_canvas())
             }
-            CopySettings | ResetComponent | CloseComponent => selected,
+            CopySettings | ResetComponent => selected,
+            CloseComponent => selected && !self.pane_hidden(self.selected_pane),
             PasteSettings => {
                 selected
                     && self
@@ -125,16 +152,40 @@ impl SymphosApp {
             Signal(_) => {
                 signal_panel.bank.channels.len() < crate::signals::MAX_SIGNALS && !panel_fullscreen
             }
-            NewScene | DuplicateScene => self.scenes.scenes.len() < crate::scenes::MAX_SCENES,
+            NewScene | DuplicateScene if self.focused_row(ctx).is_some() => self
+                .scenes
+                .launcher
+                .as_ref()
+                .is_some_and(|g| g.display_rows() < crate::scenes::launcher::ROWS),
+            NewScene => self.scenes.scenes.len() < crate::scenes::MAX_SCENES,
+            DuplicateScene if self.focused_slot(ctx).is_some() => self.focused_clip(ctx).is_some(),
+            DuplicateScene => self.scenes.scenes.len() < crate::scenes::MAX_SCENES,
+            RenameScene if self.studio.scenes => self.launcher_rename_action().is_some(),
             RenameScene => self.scenes.current().is_some(),
-            DeleteScene | PreviousScene | NextScene => self.scenes.scenes.len() > 1,
+            DeleteScene if self.focused_row(ctx).is_some() => true,
+            DeleteScene => {
+                if self.focused_slot(ctx).is_some() {
+                    self.focused_clip(ctx).is_some()
+                } else {
+                    self.scenes.scenes.len() > 1
+                }
+            }
+            PreviousScene | NextScene => self.scenes.scenes.len() > 1,
             Components => {
                 checked = self.manager.library_open && !panel_fullscreen;
                 !panel_fullscreen
             }
             Inspector => {
                 checked = self.sidebar_open && !panel_fullscreen;
-                !panel_fullscreen && (selected || signals_open || self.inspecting_macro.is_some())
+                !panel_fullscreen
+                    && (selected
+                        || signals_open
+                        || self.inspecting_macro.is_some()
+                        || self.scene_inspected())
+            }
+            MidiMap => {
+                checked = self.studio.remote.active;
+                true
             }
             Macros => {
                 checked = if panel_fullscreen {
@@ -214,6 +265,7 @@ impl SymphosApp {
     pub(super) fn toggle_scenes(&mut self) {
         self.recording.open = false;
         self.studio.mixer = false;
+        self.studio.inspecting_scene = false;
         self.studio.scenes = !self.studio.scenes;
         if self.studio.scenes {
             self.panel_fullscreen = None;
@@ -281,6 +333,64 @@ impl SymphosApp {
             return;
         }
         use Action::*;
+        if action == RenameScene && self.studio.scenes {
+            if let Some(rename) = self.launcher_rename_action() {
+                self.scene_action(rename);
+            }
+            return;
+        }
+        if let Some(row) = self.focused_row(ctx) {
+            use crate::scenes::{Action as Scene, RowCommand as Row};
+            let edit = match action {
+                DuplicateScene => Some(Scene::EditRow(row, Row::Duplicate)),
+                NewScene => Some(Scene::EditRow(row, Row::Insert)),
+                SelectAll => Some(Scene::EditRow(row, Row::SelectAll)),
+                Copy => Some(Scene::EditRow(row, Row::Copy)),
+                Cut => Some(Scene::EditRow(row, Row::Cut)),
+                Paste => Some(Scene::EditRow(row, Row::Paste)),
+                DeleteScene => Some(Scene::DeleteRow(row)),
+                Pause => Some(Scene::Row(row)),
+                _ => None,
+            };
+            if let Some(edit) = edit {
+                self.scene_action(edit);
+                return;
+            }
+        }
+        if action == SelectAll && self.focused_slot(ctx).is_some() {
+            if let Some(grid) = &self.scenes.launcher {
+                self.scene_library.clips.all(grid);
+            }
+            return;
+        }
+        if let Some(slot) = self.focused_slot(ctx) {
+            let focused = self.scenes.launcher.as_ref().and_then(|g| g.at_slot(slot));
+            if action == Pause {
+                if let Some(scene) = focused {
+                    self.scene_action(crate::scenes::Action::Launch(scene.id));
+                }
+                return;
+            }
+            if action == Paste && focused.is_none() {
+                self.scene_action(crate::scenes::Action::PasteAt(slot));
+                return;
+            }
+        }
+        if let Some(id) = self.focused_clip(ctx) {
+            use crate::scenes::ClipCommand as Cmd;
+            let command = match action {
+                Cut => Some(Cmd::Cut),
+                Copy => Some(Cmd::Copy),
+                Paste => Some(Cmd::Paste),
+                DuplicateScene => Some(Cmd::Duplicate),
+                DeleteScene => Some(Cmd::Delete),
+                _ => None,
+            };
+            if let Some(command) = command {
+                self.scene_action(crate::scenes::Action::Clip(id, command));
+                return;
+            }
+        }
         let category = match action {
             DisplaySettings => Some(settings::Category::Display),
             ThemeSettings => Some(settings::Category::Theme),
@@ -352,10 +462,17 @@ impl SymphosApp {
             PasteSettings => self.paste_module_settings(),
             ResetComponent => self.panes[self.selected_pane].reset_settings(),
             CloseComponent => self.close_pane(self.selected_pane),
-            Components => self.manager.library_open = !self.manager.library_open,
-            Inspector => self.sidebar_open = !self.sidebar_open,
+            Components => self.manager.toggle_library(ctx),
+            Inspector => {
+                let compact = self.manager.library_open && ctx.content_rect().width() < 856.;
+                if compact {
+                    self.manager.library_open = false;
+                }
+                self.sidebar_open = compact || !self.sidebar_open;
+            }
             SceneLauncher => self.toggle_scenes(),
             Layouts => self.manager.open_presets(Scope::Layout),
+            MidiMap => self.toggle_midi_map(ctx),
             Macros => self.toggle_macros(),
             Signals => self.toggle_signals(),
             Info => self.help_open = !self.help_open,
@@ -400,12 +517,14 @@ impl SymphosApp {
             NewScene => self.scene_action(crate::scenes::Action::New),
             DuplicateScene => self.scene_action(crate::scenes::Action::Duplicate),
             RenameScene => self.scene_browser.rename_current(&self.scenes),
-            DeleteScene => self.scene_browser.delete_current(&self.scenes),
+            DeleteScene => {
+                self.scene_action(crate::scenes::Action::Delete(self.scenes.active_scene))
+            }
             PreviousScene | NextScene => self.scene_action(crate::scenes::Action::Switch(
                 self.scenes
                     .cycle(if action == PreviousScene { -1 } else { 1 }),
             )),
-            Presets => self.request_scene_preview(crate::scenes::library::CapturePurpose::Open),
+            Presets => self.scene_action(crate::scenes::Action::Library),
             Add(kind) => self.add_component(kind, self.selected_pane, Edge::Right),
             Signal(method) => {
                 let mut panel = self.signal_ui.lock().unwrap_or_else(|e| e.into_inner());

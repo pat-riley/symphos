@@ -214,7 +214,7 @@ mappings save with the scene. Automatic color follows the connected source.
 Duplicate uses an empty slot and starts its modulation bypassed. Duplicated
 controls share the parameter’s manual value. If multiple controls for that
 parameter have modulation enabled, their depths add before the final safe limits.
-The Macros dock is shown or hidden from the bottom toolbar or Cmd/Ctrl+B.
+The Macros dock is shown or hidden from the bottom toolbar or Cmd/Ctrl+Shift+M.
 
 Projects, recovery files, scene copies and full-view presets include every
 instrument bank. Switching back to an instrument in a pane restores its

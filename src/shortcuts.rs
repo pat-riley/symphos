@@ -6,7 +6,9 @@ pub enum Action {
     PasteSettings,
     Pause,
     PauseAll,
+    Browser,
     Sidebar,
+    MidiMap,
     Performance,
     Inspect,
     PanelFullscreen,
@@ -33,10 +35,31 @@ const BINDINGS: &[Binding] = &[
         description: "Open application Settings",
     },
     Binding {
-        action: Action::Performance,
+        action: Action::Browser,
         key: Key::B,
         modifiers: Modifiers::COMMAND,
         label: "Ctrl + B",
+        description: "Show / hide browser",
+    },
+    Binding {
+        action: Action::Sidebar,
+        key: Key::P,
+        modifiers: Modifiers::COMMAND,
+        label: "Ctrl + P",
+        description: "Show / hide properties",
+    },
+    Binding {
+        action: Action::MidiMap,
+        key: Key::M,
+        modifiers: Modifiers::COMMAND,
+        label: "Ctrl + M",
+        description: "MIDI Map Mode",
+    },
+    Binding {
+        action: Action::Performance,
+        key: Key::M,
+        modifiers: Modifiers::COMMAND.plus(Modifiers::SHIFT),
+        label: "Ctrl + Shift + M",
         description: "Show / hide instrument macros",
     },
     Binding {
@@ -200,6 +223,14 @@ pub fn show(ctx: &egui::Context, open: &mut bool) {
                 }
             });
             ui.separator();
+            ui.strong("Browser and panes");
+            ui.label(platform_label("Ctrl+F to search · ↑ ↓ to move · ← → to collapse or expand\nEnter to load · Escape to return · 1–7 to toggle a collection\nF2 or Ctrl+R to rename a collection or personal preset\nClick a pane, then press Delete or Backspace to close it"));
+            ui.separator();
+            ui.strong("Scene clips");
+            ui.label(platform_label("Arrows to browse · Enter or Space to launch · Ctrl+arrows to reorder\nF2 or Ctrl+R to rename · Ctrl+D to duplicate · Delete to remove\nCtrl+X / C / V to cut, copy or paste a scene in this project\nDrag a pane grip to save a clip or drag a clip to the canvas to recall it."));
+            ui.strong("Master rows");
+            ui.label(platform_label("↑ ↓ to select · Page Up / Down to jump eight rows · Enter to launch\nShift for a range · Ctrl-click to toggle · Ctrl+A to select all\nDrag to reorder · Option/Alt-drag to copy · Escape to cancel\nCtrl+D to duplicate and launch · Ctrl+↑ ↓ to move rows\nCtrl+I to insert a blank row · Ctrl+Shift+I to capture the live mix\nCtrl+X / C / V to cut, copy or insert below · Delete to remove"));
+            ui.separator();
             ui.strong("Macros & signals");
             ui.label("Select a channel, then use Left/Up or Right/Down to navigate.\nDouble-click a title to rename · Delete/Backspace: remove selection\nArrow keys keep their usual behavior in focused fields and open menus.");
             ui.separator();
@@ -249,6 +280,16 @@ mod tests {
             ),
             (
                 vec![event(Key::B, Modifiers::COMMAND, false)],
+                false,
+                Some(Action::Browser),
+            ),
+            (
+                vec![event(Key::P, Modifiers::COMMAND, false)],
+                false,
+                Some(Action::Sidebar),
+            ),
+            (
+                vec![event(Key::M, Modifiers::COMMAND | Modifiers::SHIFT, false)],
                 false,
                 Some(Action::Performance),
             ),

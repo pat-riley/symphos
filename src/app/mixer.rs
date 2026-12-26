@@ -1,6 +1,7 @@
 //! Source faders, Master and inspector controls.
 use super::*;
 use crate::layers::{self, Blend, EffectKind, Effects, LevelCc};
+use crate::midi::remote::{self, Control, Target};
 
 fn default_channel_color(theme: &AppTheme, index: usize) -> Color32 {
     let colors = [
@@ -99,7 +100,7 @@ pub(super) fn amount(
     });
 }
 
-fn rack(ui: &mut egui::Ui, fx: &mut Effects) {
+fn rack(ui: &mut egui::Ui, fx: &mut Effects, owner: Option<&str>) {
     ui.horizontal(|ui| {
         let (icon, _) = ui.allocate_exact_size(Vec2::splat(18.), Sense::hover());
         icons::paint(ui, icon, Icon::Effects, ui.visuals().text_color());
@@ -112,8 +113,17 @@ fn rack(ui: &mut egui::Ui, fx: &mut Effects) {
             {
                 *fx = Effects::default();
             }
-            ui.toggle_value(&mut fx.bypass, "Bypass")
-                .on_hover_text("Compare with the entire rack bypassed");
+            if remote::active(ui) {
+                let r = ui.button("Bypass");
+                remote::target(
+                    ui,
+                    r.rect,
+                    Target::Mix(owner.map(str::to_owned), Control::Bypass),
+                );
+            } else {
+                ui.toggle_value(&mut fx.bypass, "Bypass")
+                    .on_hover_text("Compare with the entire rack bypassed");
+            }
         });
     });
     let available = EffectKind::ALL.iter().any(|&effect| !fx.contains(effect));
@@ -202,7 +212,13 @@ fn rack(ui: &mut egui::Ui, fx: &mut Effects) {
                             "Enable effect"
                         },
                     );
-                    if bypass.clicked() {
+                    if remote::active(ui) {
+                        remote::target(
+                            ui,
+                            bypass.rect,
+                            Target::Mix(owner.map(str::to_owned), Control::Effect(effect)),
+                        );
+                    } else if bypass.clicked() {
                         enabled = !enabled;
                     }
                     #[cfg(test)]
@@ -228,7 +244,9 @@ fn rack(ui: &mut egui::Ui, fx: &mut Effects) {
             }
             let before = *fx;
             header.body_unindented(|ui| {
-                ui.add_enabled_ui(enabled && !fx.bypass, |ui| effect_controls(ui, fx, effect));
+                ui.add_enabled_ui(remote::active(ui) || enabled && !fx.bypass, |ui| {
+                    effect_controls(ui, fx, effect, owner)
+                });
             });
             if before != *fx {
                 fx.retain(effect);
@@ -240,27 +258,152 @@ fn rack(ui: &mut egui::Ui, fx: &mut Effects) {
     }
 }
 
-fn effect_controls(ui: &mut egui::Ui, fx: &mut Effects, effect: EffectKind) {
+fn mix_amount(
+    ui: &mut egui::Ui,
+    owner: Option<&str>,
+    control: Control,
+    label: &str,
+    value: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+    reset: f32,
+) {
+    if remote::active(ui) {
+        let (rect, _) =
+            ui.allocate_exact_size(Vec2::new(ui.available_width(), 22.), Sense::hover());
+        ui.painter().text(
+            rect.left_center() + Vec2::new(5., 0.),
+            egui::Align2::LEFT_CENTER,
+            label,
+            FontId::proportional(12.),
+            ui.visuals().text_color(),
+        );
+        remote::target(ui, rect, Target::Mix(owner.map(str::to_owned), control));
+    } else {
+        amount(ui, label, value, range, reset);
+    }
+}
+fn effect_controls(ui: &mut egui::Ui, fx: &mut Effects, effect: EffectKind, owner: Option<&str>) {
     match effect {
         EffectKind::ColorGrade => {
-            amount(ui, "Exposure", &mut fx.exposure, -2.0..=2., 0.);
-            amount(ui, "Contrast", &mut fx.contrast, 0.0..=2., 1.);
-            amount(ui, "Saturation", &mut fx.saturation, 0.0..=2., 1.);
+            mix_amount(
+                ui,
+                owner,
+                Control::Exposure,
+                "Exposure",
+                &mut fx.exposure,
+                -2.0..=2.,
+                0.,
+            );
+            mix_amount(
+                ui,
+                owner,
+                Control::Contrast,
+                "Contrast",
+                &mut fx.contrast,
+                0.0..=2.,
+                1.,
+            );
+            mix_amount(
+                ui,
+                owner,
+                Control::Saturation,
+                "Saturation",
+                &mut fx.saturation,
+                0.0..=2.,
+                1.,
+            );
         }
         EffectKind::Bloom => {
-            amount(ui, "Amount", &mut fx.bloom, 0.0..=1., 0.28);
-            amount(ui, "Radius", &mut fx.bloom_radius, 0.0..=1., 0.45);
-            amount(ui, "Threshold", &mut fx.bloom_threshold, 0.0..=0.95, 0.38);
+            mix_amount(
+                ui,
+                owner,
+                Control::Bloom,
+                "Amount",
+                &mut fx.bloom,
+                0.0..=1.,
+                0.28,
+            );
+            mix_amount(
+                ui,
+                owner,
+                Control::BloomRadius,
+                "Radius",
+                &mut fx.bloom_radius,
+                0.0..=1.,
+                0.45,
+            );
+            mix_amount(
+                ui,
+                owner,
+                Control::BloomThreshold,
+                "Threshold",
+                &mut fx.bloom_threshold,
+                0.0..=0.95,
+                0.38,
+            );
         }
-        EffectKind::Grain => amount(ui, "Amount", &mut fx.grain, 0.0..=1., 0.18),
-        EffectKind::Vignette => amount(ui, "Amount", &mut fx.vignette, 0.0..=1., 0.35),
+        EffectKind::Grain => mix_amount(
+            ui,
+            owner,
+            Control::Grain,
+            "Amount",
+            &mut fx.grain,
+            0.0..=1.,
+            0.18,
+        ),
+        EffectKind::Vignette => mix_amount(
+            ui,
+            owner,
+            Control::Vignette,
+            "Amount",
+            &mut fx.vignette,
+            0.0..=1.,
+            0.35,
+        ),
         EffectKind::Blur => {
-            amount(ui, "Amount", &mut fx.blur, 0.0..=1., 0.45);
-            amount(ui, "Radius", &mut fx.blur_radius, 0.0..=1., 0.35);
+            mix_amount(
+                ui,
+                owner,
+                Control::Blur,
+                "Amount",
+                &mut fx.blur,
+                0.0..=1.,
+                0.45,
+            );
+            mix_amount(
+                ui,
+                owner,
+                Control::BlurRadius,
+                "Radius",
+                &mut fx.blur_radius,
+                0.0..=1.,
+                0.35,
+            );
         }
-        EffectKind::Chromatic => amount(ui, "Amount", &mut fx.chromatic, 0.0..=1., 0.28),
+        EffectKind::Chromatic => mix_amount(
+            ui,
+            owner,
+            Control::Chromatic,
+            "Amount",
+            &mut fx.chromatic,
+            0.0..=1.,
+            0.28,
+        ),
         EffectKind::HueShift => {
-            amount(ui, "Amount", &mut fx.hue_mix, 0.0..=1., 1.);
+            mix_amount(
+                ui,
+                owner,
+                Control::HueMix,
+                "Amount",
+                &mut fx.hue_mix,
+                0.0..=1.,
+                1.,
+            );
+            if remote::active(ui) {
+                let (v, lo, hi) = Control::HueDegrees.field(fx).unwrap();
+                mix_amount(ui, owner, Control::HueDegrees, "Rotation °", v, lo..=hi, lo);
+                return;
+            }
             crate::modules::property_row(ui, "Rotation °", |ui| {
                 ui.add_sized(
                     [ui.available_width(), 22.],
@@ -272,7 +415,20 @@ fn effect_controls(ui: &mut egui::Ui, fx: &mut Effects, effect: EffectKind) {
             });
         }
         EffectKind::Posterize => {
-            amount(ui, "Amount", &mut fx.posterize, 0.0..=1., 0.75);
+            mix_amount(
+                ui,
+                owner,
+                Control::Posterize,
+                "Amount",
+                &mut fx.posterize,
+                0.0..=1.,
+                0.75,
+            );
+            if remote::active(ui) {
+                let (v, lo, hi) = Control::Levels.field(fx).unwrap();
+                mix_amount(ui, owner, Control::Levels, "Levels", v, lo..=hi, lo);
+                return;
+            }
             crate::modules::property_row(ui, "Levels", |ui| {
                 if ui
                     .add_sized(
@@ -289,7 +445,20 @@ fn effect_controls(ui: &mut egui::Ui, fx: &mut Effects, effect: EffectKind) {
             });
         }
         EffectKind::Kaleidoscope => {
-            amount(ui, "Amount", &mut fx.kaleidoscope, 0.0..=1., 1.);
+            mix_amount(
+                ui,
+                owner,
+                Control::Kaleidoscope,
+                "Amount",
+                &mut fx.kaleidoscope,
+                0.0..=1.,
+                1.,
+            );
+            if remote::active(ui) {
+                let (v, lo, hi) = Control::Sectors.field(fx).unwrap();
+                mix_amount(ui, owner, Control::Sectors, "Sectors", v, lo..=hi, lo);
+                return;
+            }
             crate::modules::property_row(ui, "Sectors", |ui| {
                 if ui
                     .add_sized(
@@ -304,6 +473,11 @@ fn effect_controls(ui: &mut egui::Ui, fx: &mut Effects, effect: EffectKind) {
                     fx.kaleidoscope_segments = fx.kaleidoscope_segments.round();
                 }
             });
+            if remote::active(ui) {
+                let (v, lo, hi) = Control::Rotation.field(fx).unwrap();
+                mix_amount(ui, owner, Control::Rotation, "Rotation °", v, lo..=hi, lo);
+                return;
+            }
             crate::modules::property_row(ui, "Rotation °", |ui| {
                 ui.add_sized(
                     [ui.available_width(), 22.],
@@ -384,6 +558,7 @@ impl SymphosApp {
     pub(super) fn inspect_mix(&mut self, channel: Option<usize>) {
         self.ensure_mix_layers();
         self.studio.fx_target = channel;
+        self.studio.inspecting_scene = false;
         self.studio.inspecting_mix = true;
         if let Some(i) = channel {
             self.selected_pane = i;
@@ -404,6 +579,11 @@ impl SymphosApp {
             && let Some(number) = e.number
         {
             self.begin_edit(true);
+            let owner = target
+                .and_then(|i| self.panes.get(i))
+                .map(|p| p.instance_id().to_owned());
+            let level = Target::Mix(owner, Control::Level);
+            self.scenes.remote.retain(|a| a.target != level);
             let cc = Some(LevelCc {
                 port: e.port,
                 channel: e.channel,
@@ -433,7 +613,7 @@ impl SymphosApp {
         }
     }
 
-    fn mixer_color(&self, channel: Option<usize>) -> Color32 {
+    pub(super) fn mixer_color(&self, channel: Option<usize>) -> Color32 {
         let (color, automatic) = match channel {
             Some(i) => (
                 self.panes[i].layer.and_then(|layer| layer.color),
@@ -450,36 +630,78 @@ impl SymphosApp {
     fn strip(&mut self, ui: &mut egui::Ui, channel: Option<usize>, h: f32, width: f32) -> Rect {
         let color = self.mixer_color(channel);
         let selected = self.studio.inspecting_mix && channel == self.studio.fx_target;
+        let number = channel
+            .and_then(|i| self.panes[i].layer)
+            .map_or(0, |layer| layer.order + 1);
         let name = channel.map_or_else(
             || "Master".to_string(),
-            |i| format!("{}  {}", i + 1, self.panes[i].layer_name()),
+            |i| format!("{}  {}", number, self.panes[i].layer_name()),
         );
         let (area, _) = ui.allocate_exact_size(Vec2::new(width, h), Sense::hover());
         workspace_ui::strip_surface(ui, area, color, selected);
         let header = Rect::from_min_size(area.min, Vec2::new(width, 28.));
-        let ink = contrasting_color(color, Color32::WHITE, Color32::BLACK);
-        let title = header.shrink2(Vec2::new(8., 0.));
-        if let Some(i) = channel.filter(|&i| !self.panes[i].channel_name().is_empty()) {
-            let pane = &self.panes[i];
-            let top = Rect::from_min_max(title.min, Pos2::new(title.right(), title.top() + 15.));
-            workspace_ui::strip_title(ui, top, format!("{}  {}", i + 1, pane.channel_name()), ink);
-            let subtitle =
-                egui::WidgetText::from(RichText::new(pane.visualizer_name()).size(10.0).color(ink))
-                    .into_galley(
-                        ui,
-                        Some(egui::TextWrapMode::Truncate),
-                        title.width(),
-                        FontId::proportional(10.),
-                    );
-            ui.painter_at(title).galley(
-                Pos2::new(title.left(), title.bottom() - subtitle.size().y - 1.),
-                subtitle,
-                ink,
+        if let Some(i) = channel
+            && let Some((id, draft, focus)) = &mut self.studio.rename_channel
+            && self.panes[i].instance_id() == id
+        {
+            let mut field = ui.new_child(
+                egui::UiBuilder::new()
+                    .id_salt(("mix-name", id.as_str()))
+                    .max_rect(header)
+                    .layout(Layout::top_down(Align::Min)),
             );
+            field.set_clip_rect(header.intersect(ui.clip_rect()));
+            if *focus {
+                ui.scroll_to_rect(header, None);
+            }
+            if let Some(save) = workspace_ui::inline_name_field(
+                &mut field,
+                header,
+                draft,
+                focus,
+                color,
+                80,
+                |name| name.trim().is_empty() || workspace::valid_name(name.trim()),
+            ) {
+                let name = std::mem::take(draft);
+                self.studio.rename_channel = None;
+                if save {
+                    self.begin_edit(true);
+                    self.panes[i].rename_channel(&name);
+                    self.finish_edit();
+                }
+            }
         } else {
-            workspace_ui::strip_title(ui, title, name.clone(), ink);
-        }
-        let response = ui
+            let ink = contrasting_color(color, Color32::WHITE, Color32::BLACK);
+            let title = header.shrink2(Vec2::new(8., 0.));
+            if let Some(i) = channel.filter(|&i| !self.panes[i].channel_name().is_empty()) {
+                let pane = &self.panes[i];
+                let top =
+                    Rect::from_min_max(title.min, Pos2::new(title.right(), title.top() + 15.));
+                workspace_ui::strip_title(
+                    ui,
+                    top,
+                    format!("{}  {}", number, pane.channel_name()),
+                    ink,
+                );
+                let subtitle = egui::WidgetText::from(
+                    RichText::new(pane.visualizer_name()).size(10.0).color(ink),
+                )
+                .into_galley(
+                    ui,
+                    Some(egui::TextWrapMode::Truncate),
+                    title.width(),
+                    FontId::proportional(10.),
+                );
+                ui.painter_at(title).galley(
+                    Pos2::new(title.left(), title.bottom() - subtitle.size().y - 1.),
+                    subtitle,
+                    ink,
+                );
+            } else {
+                workspace_ui::strip_title(ui, title, name.clone(), ink);
+            }
+            let response = ui
             .interact(header, ui.id().with("mixer-title"), Sense::click_and_drag())
             .on_hover_and_drag_cursor(egui::CursorIcon::Grab)
             .on_hover_text(if channel.is_some() {
@@ -487,52 +709,55 @@ impl SymphosApp {
             } else {
                 "Drag Master onto the canvas or click to inspect its output."
             });
-        response.dnd_set_drag_payload(workspace_ui::DragPayload::Mixer(channel));
-        #[cfg(test)]
-        ui.data_mut(|d| d.insert_temp(egui::Id::new(("test-mixer-title", channel)), response.rect));
-        if response.clicked() {
-            self.inspect_mix(channel);
-        }
-        if let Some(i) = channel
-            && response.double_clicked()
-        {
-            self.begin_channel_rename(i);
-        }
-        crate::dropdown::context_popup(ui, egui::Popup::context_menu(&response)).show(|ui| {
+            response.dnd_set_drag_payload(workspace_ui::DragPayload::Mixer(channel));
+            #[cfg(test)]
+            ui.data_mut(|d| {
+                d.insert_temp(egui::Id::new(("test-mixer-title", channel)), response.rect)
+            });
+            if response.clicked() {
+                self.inspect_mix(channel);
+            }
             if let Some(i) = channel
-                && ui.button("Rename channel…").clicked()
+                && response.double_clicked()
             {
                 self.begin_channel_rename(i);
-                ui.close();
             }
-            if ui
-                .button(if channel.is_some() {
-                    "Inspect layer…"
-                } else {
-                    "Inspect Master…"
-                })
-                .clicked()
-            {
-                self.inspect_mix(channel);
-                ui.close();
-            }
-            crate::dropdown::menu_separator(ui);
-            ui.small("Channel color");
-            let mut choice = crate::signals::ui::color_palette(ui, color).map(Some);
-            if ui.button("Automatic color").clicked() {
-                choice = Some(None);
-                ui.close();
-            }
-            if let Some(choice) = choice {
-                self.begin_edit(true);
-                if let Some(i) = channel {
-                    self.panes[i].layer.as_mut().unwrap().color = choice;
-                } else {
-                    self.scene_macros.master.color = choice;
+            crate::dropdown::context_popup(ui, egui::Popup::context_menu(&response)).show(|ui| {
+                if let Some(i) = channel
+                    && ui.button("Rename channel").clicked()
+                {
+                    self.begin_channel_rename(i);
+                    ui.close();
                 }
-                self.finish_edit();
-            }
-        });
+                if ui
+                    .button(if channel.is_some() {
+                        "Inspect layer…"
+                    } else {
+                        "Inspect Master…"
+                    })
+                    .clicked()
+                {
+                    self.inspect_mix(channel);
+                    ui.close();
+                }
+                crate::dropdown::menu_separator(ui);
+                ui.small("Channel color");
+                let mut choice = crate::signals::ui::color_palette(ui, color).map(Some);
+                if ui.button("Automatic color").clicked() {
+                    choice = Some(None);
+                    ui.close();
+                }
+                if let Some(choice) = choice {
+                    self.begin_edit(true);
+                    if let Some(i) = channel {
+                        self.panes[i].layer.as_mut().unwrap().color = choice;
+                    } else {
+                        self.scene_macros.master.color = choice;
+                    }
+                    self.finish_edit();
+                }
+            });
+        }
         let body = Rect::from_min_max(area.min + Vec2::new(8., 36.), area.max - Vec2::splat(8.));
         let mut controls = ui.new_child(
             egui::UiBuilder::new()
@@ -571,6 +796,7 @@ impl SymphosApp {
                 self.inspect_mix(channel);
             }
         }
+        let owner = channel.map(|i| self.panes[i].instance_id().to_owned());
         let master = &mut self.scene_macros.master;
         let (level, cc, fx) = if let Some(i) = channel {
             let layer = self.panes[i].layer.as_mut().unwrap();
@@ -592,10 +818,18 @@ impl SymphosApp {
             }
             (&mut master.level, &mut master.cc, master.fx)
         };
-        let r = fader(ui, level, (ui.available_height() - 56.).max(36.), color);
+        let height = (ui.available_height() - 56.).max(36.);
+        let r = if remote::active(ui) {
+            let (rect, r) =
+                ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::hover());
+            remote::target(ui, rect, Target::Mix(owner.clone(), Control::Level));
+            r
+        } else {
+            fader(ui, level, height, color)
+        };
         #[cfg(test)]
         ui.data_mut(|d| d.insert_temp(egui::Id::new(("mix-fader", channel)), r.rect));
-        r.context_menu(|ui| {
+        crate::dropdown::context_popup(ui, egui::Popup::context_menu(&r)).show(|ui| {
             if ui.button("Learn MIDI CC…").clicked() {
                 self.studio.learn = Some((channel, self.studio.serial.unwrap_or(0)));
                 ui.close();
@@ -637,7 +871,10 @@ impl SymphosApp {
             let button_width = (ui.available_width() - 4.) * 0.5;
             if let Some(i) = channel {
                 let layer = self.panes[i].layer.as_mut().unwrap();
-                if ui
+                if remote::active(ui) {
+                    let r = ui.add_sized([button_width, 22.], egui::Button::new("Visible"));
+                    remote::target(ui, r.rect, Target::Mix(owner.clone(), Control::Visible));
+                } else if ui
                     .add_sized(
                         [button_width, 22.],
                         egui::Button::selectable(
@@ -787,7 +1024,9 @@ impl SymphosApp {
                     .min(stack.len()),
                 source,
             );
-            self.order_layers(&stack);
+            self.begin_edit(true);
+            self.apply_mixer_order(&stack);
+            self.finish_edit();
             egui::DragAndDrop::clear_payload(ui.ctx());
         }
         let mut master = panel.new_child(
@@ -862,19 +1101,36 @@ impl SymphosApp {
             if let Some(i) = target {
                 ui.strong("Layer");
                 self.layer_source(ui, i);
+                let id = self.panes[i].instance_id().to_owned();
                 if let Some(layer) = &mut self.panes[i].layer {
                     crate::modules::property_row(ui, "Blend", |ui| {
                         blend(ui, &mut layer.blend, ui.available_width())
                     });
-                    amount(ui, "Opacity", &mut layer.opacity, 0.0..=1., 1.);
+                    mix_amount(
+                        ui,
+                        Some(&id),
+                        Control::Level,
+                        "Opacity",
+                        &mut layer.opacity,
+                        0.0..=1.,
+                        1.,
+                    );
                     ui.checkbox(&mut layer.visible, "Visible in Master");
                     ui.separator();
                     ui.strong("Transform");
-                    amount(ui, "Scale", &mut layer.scale, 0.1..=3., 1.);
-                    amount(ui, "X", &mut layer.x, -1.0..=1., 0.);
-                    amount(ui, "Y", &mut layer.y, -1.0..=1., 0.);
+                    mix_amount(
+                        ui,
+                        Some(&id),
+                        Control::Scale,
+                        "Scale",
+                        &mut layer.scale,
+                        0.1..=3.,
+                        1.,
+                    );
+                    mix_amount(ui, Some(&id), Control::X, "X", &mut layer.x, -1.0..=1., 0.);
+                    mix_amount(ui, Some(&id), Control::Y, "Y", &mut layer.y, -1.0..=1., 0.);
                     ui.separator();
-                    rack(ui, &mut layer.fx);
+                    rack(ui, &mut layer.fx, Some(&id));
                 }
                 if ui.button("Visualizer settings…").clicked() {
                     self.inspect_panel(i);
@@ -893,15 +1149,17 @@ impl SymphosApp {
                     self.recording.active(),
                 );
                 ui.separator();
-                amount(
+                mix_amount(
                     ui,
+                    None,
+                    Control::Level,
                     "Master level",
                     &mut self.scene_macros.master.level,
                     0.0..=1.,
                     1.,
                 );
                 ui.separator();
-                rack(ui, &mut self.scene_macros.master.fx);
+                rack(ui, &mut self.scene_macros.master.fx, None);
                 ui.separator();
                 self.background.controls(ui);
             }
@@ -927,7 +1185,7 @@ mod tests {
                 },
                 |ui| {
                     workspace_ui::inspector_controls_style(ui, &AppTheme::default());
-                    rack(ui, effects);
+                    rack(ui, effects, None);
                 },
             );
             out.textures_delta.clear();

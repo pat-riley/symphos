@@ -15,6 +15,8 @@ pub struct Mapping {
     pub target: ParameterContext,
     pub parameter: ParameterSpec,
     pub input: Binding,
+    #[serde(default, skip_serializing_if = "crate::macros::Travel::is_default")]
+    pub range: crate::macros::Travel,
 }
 #[derive(Clone)]
 enum Command {
@@ -29,6 +31,7 @@ pub struct Controller {
     serial: u64,
     initialized: bool,
     published: Arc<Vec<Mapping>>,
+    pickup: std::collections::HashMap<(String, String, bool), f32>,
 }
 pub fn mapped(ctx: &egui::Context, target: &ParameterContext, field: &str) -> bool {
     ctx.data(|d| d.get_temp::<Arc<Vec<Mapping>>>(egui::Id::new(MAPPED)))
@@ -133,6 +136,91 @@ fn normalized(snapshot: &Snapshot, input: &Binding) -> f32 {
 }
 
 impl Controller {
+    fn accepts(
+        &mut self,
+        pane: &ModulePane,
+        spec: &ParameterSpec,
+        travel: Option<crate::macros::Travel>,
+        pos: f32,
+    ) -> bool {
+        let Some(current) = crate::macros::get(&pane.copy_settings(), &spec.field) else {
+            return false;
+        };
+        let at = travel
+            .unwrap_or_default()
+            .position(spec, current / spec.scale);
+        let key = (
+            pane.instance_id().to_owned(),
+            spec.field.clone(),
+            travel.is_some(),
+        );
+        super::crossed(self.pickup.insert(key, pos), pos, at)
+    }
+    fn accepts_macro(&mut self, panes: &[ModulePane], slot: &Slot, pos: f32) -> bool {
+        slot.routes()
+            .find_map(|(t, p, range)| {
+                let pane = panes.iter().find(|pane| pane.target_context() == *t)?;
+                Some(self.accepts(pane, p, Some(range), pos))
+            })
+            .unwrap_or(false)
+    }
+    // The editor lends the selected bank to update() for learning. Other tracks
+    // must keep responding even when their panels are hidden.
+    pub(crate) fn other_banks(
+        &mut self,
+        snapshot: &Snapshot,
+        banks: &crate::macros::scene::SceneMacros,
+        panes: &mut [ModulePane],
+        selected: usize,
+    ) {
+        if !self.initialized || self.serial >= snapshot.serial {
+            return;
+        }
+        let active = panes[selected].target_context();
+        let mut writes = Vec::new();
+        for owner in panes
+            .iter()
+            .map(ModulePane::target_context)
+            .filter(|t| *t != active)
+        {
+            for slot in banks.slots_for(&owner) {
+                let Some(binding) = slot
+                    .controller
+                    .as_ref()
+                    .filter(|b| snapshot.available(b) && snapshot.changed_since(b, self.serial))
+                else {
+                    continue;
+                };
+                let pos = normalized(snapshot, binding);
+                if snapshot.pickup
+                    && binding.message == Message::ControlChange
+                    && !self.accepts_macro(panes, slot, pos)
+                {
+                    continue;
+                }
+                for (t, p, range) in slot.routes() {
+                    writes.push((t, p.field.clone(), range.value(p, pos)));
+                }
+            }
+        }
+        if writes.is_empty() {
+            return;
+        }
+        for pane in panes {
+            let t = pane.target_context();
+            let values: Vec<_> = writes
+                .iter()
+                .filter(|(target, _, _)| **target == t)
+                .map(|(_, key, v)| (key.clone(), *v))
+                .collect();
+            if !values.is_empty() {
+                let mut settings = pane.copy_settings();
+                if crate::macros::set_many(&mut settings, &values) {
+                    pane.paste_settings(&settings);
+                }
+            }
+        }
+    }
     pub fn pending_change(&self, ctx: &egui::Context, snapshot: &Snapshot) -> bool {
         ctx.data(|d| d.get_temp::<Command>(egui::Id::new(COMMAND)))
             .is_some()
@@ -147,6 +235,7 @@ impl Controller {
     pub fn reset(&mut self, snapshot: &Snapshot) {
         self.serial = snapshot.serial;
         self.initialized = true;
+        self.pickup.clear();
         self.learning = None;
     }
     /// Returns true only for a learned/removed binding, not performance motion.
@@ -203,6 +292,7 @@ impl Controller {
                         .retain(|m| &m.target != target || m.parameter.field != parameter.field);
                     if mappings.len() < 256 {
                         mappings.push(Mapping {
+                            range: Default::default(),
                             target: target.clone(),
                             parameter: parameter.clone(),
                             input,
@@ -221,6 +311,25 @@ impl Controller {
             }
             self.learning = None;
         }
+        let mut moves = Vec::new();
+        for slot in slots.iter() {
+            let Some(input) = slot
+                .controller
+                .as_ref()
+                .filter(|b| snapshot.available(b) && snapshot.changed_since(b, self.serial))
+            else {
+                continue;
+            };
+            let position = normalized(snapshot, input);
+            if snapshot.pickup
+                && input.message == Message::ControlChange
+                && !self.accepts_macro(panes, slot, position)
+            {
+                continue;
+            }
+            moves.push((slot, position));
+        }
+        let serial = self.serial;
         for pane in panes {
             let mut changes: Vec<_> = mappings
                 .iter()
@@ -235,24 +344,23 @@ impl Controller {
                                 .is_some_and(|r| r.package().is_some()))
                         && snapshot.available(&m.input)
                 })
-                .filter(|m| snapshot.changed_since(&m.input, self.serial))
-                .map(|m| {
-                    let normalized = normalized(snapshot, &m.input);
-                    (
+                .filter(|m| snapshot.changed_since(&m.input, serial))
+                .filter_map(|m| {
+                    let normalized =
+                        egui::lerp(m.range.start..=m.range.end, normalized(snapshot, &m.input));
+                    if snapshot.pickup
+                        && m.input.message == Message::ControlChange
+                        && !self.accepts(pane, &m.parameter, None, normalized)
+                    {
+                        return None;
+                    }
+                    Some((
                         m.parameter.field.clone(),
                         m.parameter.value(normalized) * m.parameter.scale,
-                    )
+                    ))
                 })
                 .collect();
-            for slot in slots.iter() {
-                let Some(input) = slot
-                    .controller
-                    .as_ref()
-                    .filter(|b| snapshot.available(b) && snapshot.changed_since(b, self.serial))
-                else {
-                    continue;
-                };
-                let position = normalized(snapshot, input);
+            for &(slot, position) in &moves {
                 for (target, p, range) in slot.routes() {
                     if target.pane == pane.instance_id()
                         && target.kind == pane.kind
@@ -308,6 +416,7 @@ mod tests {
         });
         let panes = vec![ModulePane::new(ModuleKind::Waterfall)];
         let mapping = Mapping {
+            range: Default::default(),
             target: ParameterContext {
                 external_id: None,
                 pane: panes[0].instance_id().into(),
@@ -428,6 +537,50 @@ mod tests {
             &mut panes
         ));
         assert!(bank.slots[2].controller.is_none());
+    }
+    #[test]
+    fn pickup_waits_for_crossing_and_rearms_after_a_manual_change() {
+        let (mut engine, mut panes, mapping) = setup();
+        let mut controller = Controller::default();
+        let ctx = egui::Context::default();
+        let mut mappings = vec![mapping];
+        engine.snapshot.pickup = true;
+        controller.reset(&engine.snapshot);
+        let mut send = |panes: &mut [ModulePane], value| {
+            engine.bytes(7, &[0xb0, 1, value]);
+            controller.update(&ctx, &engine.snapshot, &mut mappings, &mut [], panes);
+            crate::macros::get(&panes[0].copy_settings(), "height").unwrap()
+        };
+        let original = crate::macros::get(&panes[0].copy_settings(), "height").unwrap();
+        assert_eq!(send(&mut panes, 0), original);
+        assert_eq!(send(&mut panes, 127), 2.);
+        assert!(send(&mut panes, 100) < 2.);
+        let mut settings = panes[0].copy_settings();
+        assert!(crate::macros::set(&mut settings, "height", 0.5));
+        panes[0].paste_settings(&settings);
+        assert_eq!(send(&mut panes, 90), 0.5);
+        assert!(send(&mut panes, 10) < 0.5);
+    }
+    #[test]
+    fn unselected_macro_bank_keeps_receiving_its_own_cc() {
+        let (mut engine, _, mapping) = setup();
+        let mut panes = vec![
+            ModulePane::new(ModuleKind::ParticleWaves),
+            ModulePane::new(ModuleKind::Filament),
+        ];
+        let mut bank = crate::macros::scene::SceneMacros::default();
+        for i in 0..2 {
+            bank.add_starters(&panes, i);
+        }
+        bank.slots_for_mut(&panes[0].target_context())[0].controller = Some(mapping.input);
+        let mut controller = Controller::default();
+        controller.reset(&engine.snapshot);
+        let old = panes[0].copy_settings();
+        let other = panes[1].copy_settings();
+        engine.bytes(7, &[0xb0, 1, 120]);
+        controller.other_banks(&engine.snapshot, &bank, &mut panes, 1);
+        assert!(panes[0].copy_settings() != old);
+        assert!(panes[1].copy_settings() == other);
     }
     #[test]
     fn learns_new_message_and_ignores_old_or_unrelated_controls() {

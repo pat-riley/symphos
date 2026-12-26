@@ -20,7 +20,9 @@ macro_rules! numeric {
         }
     }
 }
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    symphos_motion::ClipMotion, Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize,
+)]
 #[serde(default)]
 pub(crate) struct Layer {
     pub enabled: bool,
@@ -77,7 +79,9 @@ numeric!(Layer {
     opacity:1.0,0.0,1.0,"Override","Opacity","Fade this layer independently. Zero makes it invisible while retaining its settings.";
 });
 
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    symphos_motion::ClipMotion, Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize,
+)]
 #[serde(default)]
 pub(crate) struct Settings {
     pub show_gizmo: bool,
@@ -307,7 +311,9 @@ impl Settings {
 }
 
 /// Settings for the sculptural spectrum profile; ignored by Particle Waves.
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    symphos_motion::ClipMotion, Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize,
+)]
 #[serde(default)]
 pub(crate) struct Bloom {
     pub columns: f32,

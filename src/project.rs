@@ -168,10 +168,10 @@ impl Project {
             _ => Err("Choose a project file inside this folder.".into()),
         }
     }
-    pub fn capture(session: Session) -> Self {
+    pub fn capture(mut session: Session) -> Self {
         let mut scenes = session
             .scenes
-            .clone()
+            .take()
             .unwrap_or_else(|| crate::scenes::Book::new(SceneState::capture(session.clone())));
         scenes.store(SceneState::capture(session));
         Self {

@@ -94,8 +94,9 @@ void symphos_menu_finish(void) {
         [NSApp.mainMenu insertItem:root atIndex:helpIndex >= 0 ? helpIndex : NSApp.mainMenu.numberOfItems];
         NSApp.windowsMenu = window;
     }
+    [window itemWithTitle:@"Minimize"].keyEquivalent = @"";
     if (![window itemWithTitle:@"Minimize"]) {
-        NSMenuItem *minimize = [[NSMenuItem alloc] initWithTitle:@"Minimize" action:@selector(performMiniaturize:) keyEquivalent:@"m"];
+        NSMenuItem *minimize = [[NSMenuItem alloc] initWithTitle:@"Minimize" action:@selector(performMiniaturize:) keyEquivalent:@""];
         minimize.keyEquivalentModifierMask = NSEventModifierFlagCommand;
         [window addItem:minimize];
         [window addItem:[[NSMenuItem alloc] initWithTitle:@"Zoom" action:@selector(performZoom:) keyEquivalent:@""]];

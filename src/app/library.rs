@@ -161,7 +161,7 @@ impl SymphosApp {
         }
         workspace_ui::sidebar_rule(&mut controls, body);
         let catalog = media.then(|| {
-            let mut c = if matches!(tab, Media | Project) {
+            let mut c = if matches!(tab, Media | Project | Collection(_)) {
                 crate::media::catalog(&self.scenes, &self.panes)
             } else {
                 crate::media::Catalog {
@@ -170,9 +170,14 @@ impl SymphosApp {
                     disk: vec![],
                 }
             };
+            if matches!(tab, Collection(_)) {
+                // Only disk assets have persistent IDs for collection tags.
+                c.images.clear();
+                c.files.clear();
+            }
             if tab != Project {
                 for file in &self.storage.browser.media {
-                    if tab != Media || !c.disk.contains(file) {
+                    if !c.disk.contains(file) {
                         c.disk.push(file.clone());
                     }
                 }
@@ -237,14 +242,16 @@ impl SymphosApp {
             {
                 self.manager.reveal_instrument(pane.kind);
             }
-            if icons::sized_button(
+            let save = ui.add(egui::Button::new("").min_size(Vec2::splat(height)));
+            icons::browser_icon(
                 ui,
+                save.rect,
                 Icon::Save,
-                false,
-                height,
-                &format!("Save {} as a new preset…", pane.display_name()),
-            )
-            .clicked()
+                ui.style().interact(&save).fg_stroke.color,
+            );
+            if save
+                .help_text(format!("Save {} as a new preset…", pane.display_name()))
+                .clicked()
             {
                 self.manager.begin_save(&self.storage, Scope::Component);
             }

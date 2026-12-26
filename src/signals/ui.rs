@@ -1159,7 +1159,7 @@ impl Panel {
             }),
             SignalSection::Detection => {
                 if d.input == Input::Lfo {
-                    settings_group(ui, "Oscillator", |ui| lfo_editor(ui, &mut d.lfo));
+                    settings_group(ui, "Oscillator", |ui| lfo_editor(ui, d.id, &mut d.lfo));
                 } else {
                     settings_group(ui, "Frequency selection", |ui| {
                         if matches!(d.method, Method::Band | Method::BassHits) {
@@ -1915,6 +1915,8 @@ fn channel_strip(
     action
 }
 
+use crate::midi::remote::{self as midi_map, SignalControl, Target as MidiTarget};
+
 fn channel_footer(
     ui: &mut egui::Ui,
     rect: Rect,
@@ -1979,7 +1981,11 @@ fn channel_footer_impl(
             54.0
         }),
     );
-    influence_knob(ui, knob, &mut d.influence, color);
+    if midi_map::active(ui) {
+        midi_map::target(ui, knob, MidiTarget::Signal(d.id, SignalControl::Influence));
+    } else {
+        influence_knob(ui, knob, &mut d.influence, color);
+    }
     let value_rect = Rect::from_min_size(
         egui::pos2(
             rect.left() + if split { 65.0 } else { 12.0 },
@@ -2092,6 +2098,7 @@ fn channel_footer_impl(
         value_rect,
         color,
         dark,
+        d.id,
         &mut d.enabled,
         &mut d.solo,
         if d.inserts.is_some() && d.input == Input::System {
@@ -2113,6 +2120,7 @@ fn channel_buttons(
     value_rect: Rect,
     color: egui::Color32,
     ink: egui::Color32,
+    id: u64,
     enabled: &mut bool,
     solo: &mut bool,
     mute_hint: &str,
@@ -2136,7 +2144,7 @@ fn channel_buttons(
             row.min + egui::vec2(i as f32 * (width + 4.0), 0.0),
             egui::vec2(width, row.height()),
         );
-        if buttons
+        let clicked = buttons
             .put(
                 bounds,
                 egui::Button::new(egui::RichText::new(label).size(11.0).strong().color(
@@ -2158,8 +2166,21 @@ fn channel_buttons(
                 )),
             )
             .help_text(hint)
-            .clicked()
-        {
+            .clicked();
+        if midi_map::active(&buttons) {
+            midi_map::target(
+                &buttons,
+                bounds,
+                MidiTarget::Signal(
+                    id,
+                    if i == 0 {
+                        SignalControl::Mute
+                    } else {
+                        SignalControl::Solo
+                    },
+                ),
+            );
+        } else if clicked {
             if i == 0 {
                 *enabled = !*enabled;
             } else {
@@ -2446,7 +2467,7 @@ fn meter(ui: &mut egui::Ui, value: f32, label: &str) {
     );
 }
 
-pub(crate) fn lfo_editor(ui: &mut egui::Ui, lfo: &mut Lfo) {
+pub(crate) fn lfo_editor(ui: &mut egui::Ui, id: u64, lfo: &mut Lfo) {
     combo(
         ui,
         "waveform",
@@ -2455,9 +2476,20 @@ pub(crate) fn lfo_editor(ui: &mut egui::Ui, lfo: &mut Lfo) {
         &Waveform::ALL,
         Waveform::label,
     );
-    ui.add(Parameter::new(&mut lfo.rate, 0.01..=20.0, 0.25).text("Rate Hz"));
-    ui.add(Parameter::new(&mut lfo.phase, 0.0..=1.0, 0.0).text("Phase"));
-    ui.add(Parameter::new(&mut lfo.depth, 0.0..=1.0, 1.0).text("Depth")).help_text("LFO depth\nScale the oscillator amplitude before the channel’s output processing. Zero produces no oscillation; one uses the full waveform range.");
+    if midi_map::active(ui) {
+        for (name, c) in [
+            ("Rate Hz", SignalControl::Rate),
+            ("Phase", SignalControl::Phase),
+            ("Depth", SignalControl::Depth),
+        ] {
+            let r = ui.add_sized([ui.available_width(), 22.], egui::Button::new(name));
+            midi_map::target(ui, r.rect, MidiTarget::Signal(id, c));
+        }
+    } else {
+        ui.add(Parameter::new(&mut lfo.rate, 0.01..=20.0, 0.25).text("Rate Hz"));
+        ui.add(Parameter::new(&mut lfo.phase, 0.0..=1.0, 0.0).text("Phase"));
+        ui.add(Parameter::new(&mut lfo.depth, 0.0..=1.0, 1.0).text("Depth")).help_text("LFO depth\nScale the oscillator amplitude before the channel’s output processing. Zero produces no oscillation; one uses the full waveform range.");
+    }
     ui.checkbox(&mut lfo.bipolar, "Bipolar · −1 to +1").help_text("Bipolar LFO\nOn: oscillate from −1 to +1 around zero. Off: oscillate from 0 to 1. Depth and channel influence scale this range.");
     let (rect, _) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 64.0), egui::Sense::hover());

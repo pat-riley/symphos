@@ -163,6 +163,7 @@ impl SceneMacros {
                     &m.target.external_id,
                     &m.parameter.field,
                 )) && m.input.valid()
+                    && m.range.valid()
                     && m.parameter.valid()
                     && panes.iter().any(|p| {
                         p.instance_id == m.target.pane

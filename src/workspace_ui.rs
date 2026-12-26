@@ -9,10 +9,11 @@ use crate::{
 use eframe::egui::{self, Align, Color32, FontId, Layout, Rect, RichText, Sense, Stroke, Vec2};
 
 pub const NAV_CONTROL_HEIGHT: f32 = 26.0;
-pub const NAV_PADDING: f32 = 8.0;
+pub const NAV_PADDING: f32 = 5.0;
 pub const NAV_HEIGHT: f32 = NAV_CONTROL_HEIGHT + 2.0 * NAV_PADDING;
 
 mod library;
+pub(crate) use library::Cursor as BrowserCursor;
 
 // Package-backed metadata is independent of legacy enum/macro-bank ordering.
 fn component_groups() -> &'static [(String, Vec<ModuleKind>)] {
@@ -30,7 +31,7 @@ fn sidebar_blend(a: Color32, b: Color32, amount: f32) -> Color32 {
     )
 }
 pub(crate) fn dock_inset(show_gaps: bool) -> f32 {
-    if show_gaps { 8.0 } else { 0.0 }
+    if show_gaps { workspace::GAP } else { 0.0 }
 }
 
 pub fn dock_style(ui: &mut egui::Ui) {
@@ -132,6 +133,26 @@ pub(crate) fn inline_strip_name(
     focus: &mut bool,
     color: Color32,
 ) -> Option<bool> {
+    inline_name_field(
+        ui,
+        rect,
+        name,
+        focus,
+        color,
+        80,
+        crate::workspace::valid_name,
+    )
+}
+
+pub(crate) fn inline_name_field(
+    ui: &mut egui::Ui,
+    rect: Rect,
+    name: &mut String,
+    focus: &mut bool,
+    color: Color32,
+    limit: usize,
+    validate: impl FnOnce(&str) -> bool,
+) -> Option<bool> {
     ui.painter().rect_filled(rect, 0.0, color);
     let id = ui.id().with("inline-strip-name");
     let starting = *focus;
@@ -147,7 +168,7 @@ pub(crate) fn inline_strip_name(
         rect.shrink2(Vec2::new(3.0, 3.0)),
         egui::TextEdit::singleline(name)
             .id(id)
-            .char_limit(80)
+            .char_limit(limit)
             .font(FontId::proportional(12.0))
             .desired_width(f32::INFINITY),
     );
@@ -164,7 +185,7 @@ pub(crate) fn inline_strip_name(
         }
         *focus = false;
     }
-    let valid = crate::workspace::valid_name(name);
+    let valid = validate(name);
     if escape || enter {
         ui.input_mut(|input| {
             input.consume_key(egui::Modifiers::NONE, egui::Key::Escape);
@@ -446,7 +467,18 @@ pub enum BrowserTab {
     Colors,
 }
 
-/// Shared drawer chrome and body clipping for the Visualizers and Media tools.
+/// The library shares one surface across the search bar, lists and controls.
+/// Keep the normal hover, focus and selection feedback.
+fn browser_style(ui: &mut egui::Ui, theme: &AppTheme) {
+    inspector_controls_style(ui, theme);
+    let visuals = ui.visuals_mut();
+    let base = navigation_color(theme);
+    visuals.panel_fill = base;
+    visuals.text_edit_bg_color = Some(base);
+    visuals.widgets.inactive.bg_fill = base;
+    visuals.widgets.inactive.weak_bg_fill = base;
+}
+
 pub fn browser_frame(
     ui: &mut egui::Ui,
     rect: Rect,
@@ -454,7 +486,7 @@ pub fn browser_frame(
     title: &str,
 ) -> (egui::Ui, bool) {
     let mut child = ui.new_child(egui::UiBuilder::new().id_salt(title).max_rect(rect));
-    inspector_style(&mut child, theme);
+    browser_style(&mut child, theme);
     let mut clip = rect.intersect(ui.clip_rect());
     clip.max.x -= 4.0;
     child.set_clip_rect(clip);
@@ -559,7 +591,7 @@ pub enum Action {
     NewPresetPane(String),
     ReplacePreset(String),
     Tag(String, u8),
-    NameCollection(u8, String),
+    EditCollection(u8, Option<String>),
     PickMedia(MediaPayload),
     AddMedia(MediaPayload),
     Collect(crate::media::files::AssetRef),
@@ -589,6 +621,7 @@ pub struct Manager {
     rename: Option<(String, String, String)>,
     last_suggested_name: Option<String>,
     delete: Option<String>,
+    delete_collection: Option<u8>,
 }
 impl Manager {
     pub(crate) fn begin_save(&mut self, storage: &Storage, scope: Scope) {
@@ -629,7 +662,11 @@ impl Manager {
     }
 
     pub fn modal_open(&self) -> bool {
-        self.presets_open || self.save.is_some() || self.rename.is_some() || self.delete.is_some()
+        self.presets_open
+            || self.save.is_some()
+            || self.rename.is_some()
+            || self.delete.is_some()
+            || self.delete_collection.is_some()
     }
     fn preset_catalog(
         &mut self,
@@ -798,6 +835,28 @@ impl Manager {
         selected_kind: ModuleKind,
     ) -> Vec<Action> {
         let mut actions = Vec::new();
+        if let Some(i) = self.delete_collection {
+            let mut delete = false;
+            let mut cancel = false;
+            let dialog = egui::Modal::new(egui::Id::new("delete-collection")).show(ctx, |ui| {
+                ui.set_width(320.);
+                ui.heading(format!("Delete “{}”?", library::name(storage, i)));
+                ui.label("This removes the collection and its tags. Your presets, media and other collections stay intact.");
+                ui.horizontal(|ui| {
+                    delete = ui.button("Delete collection").clicked();
+                    cancel = ui.button("Cancel").clicked();
+                });
+            });
+            if delete {
+                actions.push(Action::EditCollection(i, None));
+                if self.browser_tab == BrowserTab::Collection(i) {
+                    self.change_location(BrowserTab::Visualizers);
+                }
+            }
+            if delete || cancel || dialog.should_close() {
+                self.delete_collection = None;
+            }
+        }
         if self.presets_open {
             let width = (ctx.content_rect().width() - 72.0).clamp(360.0, 760.0);
             let response = egui::Modal::new(egui::Id::new("visual-preset-catalog-dialog"))
@@ -1201,8 +1260,10 @@ pub fn drag_grip(ui: &mut egui::Ui, id: usize) -> egui::Response {
     let color = ui.visuals().weak_text_color();
     paint_drag_grip(ui, rect, color);
     response.dnd_set_drag_payload(DragPayload::Pane(id));
+    #[cfg(test)]
+    ui.data_mut(|d| d.insert_temp(egui::Id::new(("scene-grip", id)), rect));
     drag_cursor(response).help_text(
-        "Drag this pane to an edge to move it, or onto another pane's center to swap positions.",
+        "Drag to an edge to move, to another pane to swap, or to the Scenes grid to save a clip.",
     )
 }
 
