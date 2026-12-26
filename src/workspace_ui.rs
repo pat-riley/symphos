@@ -1256,17 +1256,26 @@ pub fn drag_cursor(response: egui::Response) -> egui::Response {
 }
 
 pub fn drag_grip(ui: &mut egui::Ui, id: usize) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(24.0, 24.0), Sense::drag());
-    let color = ui.visuals().weak_text_color();
-    paint_drag_grip(ui, rect, color);
-    response.dnd_set_drag_payload(DragPayload::Pane(id));
+    let response = pane_drag_grip(ui, DragPayload::Pane(id));
     #[cfg(test)]
-    ui.data_mut(|d| d.insert_temp(egui::Id::new(("scene-grip", id)), rect));
-    drag_cursor(response).help_text(
+    ui.data_mut(|d| d.insert_temp(egui::Id::new(("scene-grip", id)), response.rect));
+    response.help_text(
         "Drag to an edge to move, to another pane to swap, or to the Scenes grid to save a clip.",
     )
 }
 
+pub(crate) fn pane_drag_grip(ui: &mut egui::Ui, payload: DragPayload) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(24.0), Sense::drag());
+    paint_drag_grip(ui, rect, ui.visuals().weak_text_color());
+    response.dnd_set_drag_payload(payload);
+    drag_cursor(response)
+}
+
+pub(crate) fn pane_header_spacing(ui: &mut egui::Ui) {
+    ui.spacing_mut().interact_size.y = 24.0;
+    ui.spacing_mut().item_spacing.x = 6.0;
+    ui.spacing_mut().button_padding = Vec2::new(6.0, 3.0);
+}
 fn paint_drag_grip(ui: &egui::Ui, rect: Rect, color: Color32) {
     for x in [-2.5, 2.5] {
         for y in [-5.0, 0.0, 5.0] {

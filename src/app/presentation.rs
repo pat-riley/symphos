@@ -249,18 +249,33 @@ impl SymphosApp {
         let mut child = ui.new_child(egui::UiBuilder::new().id_salt("export-dock").max_rect(rect));
         child.set_clip_rect(rect.intersect(ui.clip_rect()));
         let ids = self.open_panes();
-        let wide = rect.width() >= 508.;
+        let wide = rect.width() >= 535.;
         let mut options = rect;
         if wide {
-            let width = (rect.width() - 326.).min(rect.height() * 1.9);
-            let monitor = Rect::from_min_size(rect.min, Vec2::new(width, rect.height()));
+            let width = (rect.width() * 0.32).clamp(310., 380.);
+            options.min.x = rect.right() - width;
+            let mut monitor = rect;
+            monitor.max.x = options.left() - 14.;
+            if rect.height() >= 144. {
+                let mut timeline = monitor;
+                // On wide docks keep the preview at full height and give the
+                // filmstrip its own column. Stack the lanes on smaller screens.
+                if monitor.width() >= 780. && monitor.width() >= monitor.height() * 2.6 {
+                    monitor.max.x =
+                        monitor.left() + (monitor.height() * 16. / 9.).min(monitor.width() * 0.51);
+                    timeline.min.x = monitor.right() + 14.;
+                } else {
+                    timeline.min.y = timeline.bottom() - (rect.height() * 0.36).clamp(74., 134.);
+                    monitor.max.y = timeline.top() - 6.;
+                }
+                self.recording.timeline(&child, timeline, &self.theme);
+            }
             self.output.note_preview(
                 monitor,
                 ui.ctx().pixels_per_point(),
                 self.recording.canvas(),
             );
             self.output.monitor(&mut child, monitor);
-            options.min.x = monitor.right() + 16.;
         }
         let mut controls = child.new_child(
             egui::UiBuilder::new()
@@ -270,50 +285,38 @@ impl SymphosApp {
         controls.set_clip_rect(options.intersect(child.clip_rect()));
         workspace_ui::inspector_controls_style(&mut controls, &self.theme);
         controls.spacing_mut().item_spacing = Vec2::new(8., 4.);
-        controls.set_max_width(options.width().min(440.));
-        // Leave transport above the scroll region so it stays reachable even
-        // when the monitor and custom dimensions need more vertical space.
-        controls.horizontal(|ui| {
-            let peak = frame.peak[0].max(frame.peak[1]);
-            let streaming = matches!(self.status, AudioStatus::Streaming) && peak > 0.0001;
-            let (text, color) = if streaming {
-                (format!("{:.1} dB", 20. * peak.log10()), self.theme.accent)
-            } else {
-                ("No signal".into(), Color32::from_rgb(235, 153, 60))
-            };
-            if ui.available_width() > 240. {
-                ui.strong("Export");
-            }
-            if ui.available_width() > 185. {
-                ui.colored_label(color, text).on_hover_text(
-                    "Source audio peak before visual effects. Check Settings → Audio if the source is silent.",
-                );
-            }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                self.recording.transport(ui, !ids.is_empty(), frame.sample_rate);
-            });
-        });
-        controls.separator();
+        let peak =
+            matches!(self.status, AudioStatus::Streaming).then(|| frame.peak[0].max(frame.peak[1]));
+        self.recording.header(
+            &mut controls,
+            !ids.is_empty(),
+            frame.sample_rate,
+            peak,
+            &self.theme,
+        );
+        if !wide && controls.available_height() >= 124. {
+            let height = (controls.available_height() * 0.34).clamp(68., 100.);
+            let (timeline, _) = controls.allocate_exact_size(
+                Vec2::new(controls.available_width(), height),
+                Sense::hover(),
+            );
+            self.recording.timeline(&controls, timeline, &self.theme);
+        }
         egui::ScrollArea::vertical()
-            .id_salt("export-scroll")
+            .id_salt(("export-scroll", self.recording.busy(), self.recording.has_notice()))
             .auto_shrink([false, false])
             .show(&mut controls, |ui| {
-                if self.output.is_open() && !self.recording.active() && self.output.canvas()!=self.recording.canvas(){
-                    let [w,h]=self.output.canvas();
+                self.recording.controls(ui, !ids.is_empty(), &self.theme);
+                if self.output.is_open() && !self.recording.active() && self.output.canvas() != self.recording.canvas() {
+                    let [w, h] = self.output.canvas();
                     ui.weak(format!("Preview uses live output ({w} × {h}). Recording switches both to the movie size."));
                 }
-                self.recording.controls(ui, !ids.is_empty());
-                if !wide
-                {
+                if !wide {
                     let (rect, _) = ui.allocate_exact_size(
                         Vec2::new(ui.available_width(), 110.),
                         Sense::hover(),
                     );
-                    self.output.note_preview(
-                        rect,
-                        ui.ctx().pixels_per_point(),
-                        self.recording.canvas(),
-                    );
+                    self.output.note_preview(rect, ui.ctx().pixels_per_point(), self.recording.canvas());
                     self.output.monitor(ui, rect);
                 }
             });

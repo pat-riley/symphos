@@ -2354,7 +2354,7 @@ pub(crate) mod tests {
             }
             running.store(false, Ordering::Release);
             let saved = worker.join().unwrap().unwrap();
-            eprintln!("{saved}");
+            eprintln!("Saved {} · {}", saved.path.display(), saved.summary);
             assert_eq!(stats.frames.load(Ordering::Relaxed), fps as u64);
             assert_eq!(stats.missed.load(Ordering::Relaxed), 0);
             assert_eq!(stats.audio_dropped.load(Ordering::Relaxed), 0);

@@ -3,13 +3,16 @@
 //! stall the audio callback or wait for the encoder on the UI thread.
 pub mod audio;
 mod composite;
+mod controls;
+#[cfg(target_os = "macos")]
+mod destination;
 #[cfg(target_os = "macos")]
 pub(crate) mod native;
 pub(crate) mod render;
+mod timeline;
 use eframe::egui_wgpu;
-#[cfg(target_os = "macos")]
-use std::path::PathBuf;
 use std::{
+    path::PathBuf,
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -17,6 +20,9 @@ use std::{
     },
     time::Instant,
 };
+
+const REC: egui::Color32 = egui::Color32::from_rgb(247, 77, 79);
+
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 struct Video {
     pixels: render::Pixels,
@@ -32,6 +38,8 @@ struct Stats {
     encoder_missed: AtomicU64,
     audio_dropped: Arc<AtomicU64>,
     audio_frames: AtomicU64,
+    #[cfg(target_os = "macos")]
+    samples: Option<SyncSender<timeline::Sample>>,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Codec {
@@ -109,6 +117,11 @@ fn encoding_quality_changes_bitrate_without_exceeding_supported_ceiling() {
     );
 }
 
+struct Saved {
+    path: PathBuf,
+    summary: String,
+}
+
 struct Session {
     ready: Receiver<()>,
     armed: bool,
@@ -116,7 +129,7 @@ struct Session {
     started: Instant,
     running: Arc<AtomicBool>,
     send: SyncSender<Video>,
-    result: Receiver<Result<String, String>>,
+    result: Receiver<Result<Saved, String>>,
     stats: Arc<Stats>,
     output: render::Output,
     next_frame: u64,
@@ -188,14 +201,18 @@ pub struct Recorder {
     #[cfg(all(feature = "development", target_os = "macos"))]
     last_capture: Option<serde_json::Value>,
     #[cfg(target_os = "macos")]
-    destination: Option<PathBuf>,
+    destination: destination::Destination,
+    file: Option<PathBuf>,
+    saved_at: Option<Instant>,
+    timeline: timeline::Timeline,
+    samples: Option<Receiver<timeline::Sample>>,
 }
 impl Default for Recorder {
     fn default() -> Self {
         Self {
             open: false,
             size: [1920, 1080],
-            fps: 120,
+            fps: 60,
             state: None,
             session: None,
             notice: None,
@@ -206,7 +223,11 @@ impl Default for Recorder {
             #[cfg(all(feature = "development", target_os = "macos"))]
             last_capture: None,
             #[cfg(target_os = "macos")]
-            destination: None,
+            destination: Default::default(),
+            file: None,
+            saved_at: None,
+            timeline: Default::default(),
+            samples: None,
         }
     }
 }
@@ -304,7 +325,11 @@ impl Recorder {
         }
         let started = Instant::now();
         let running = Arc::new(AtomicBool::new(true));
-        let stats = Arc::new(Stats::default());
+        let (samples, history) = mpsc::sync_channel(256);
+        let stats = Arc::new(Stats {
+            samples: Some(samples),
+            ..Default::default()
+        });
         let (send, video) = mpsc::sync_channel::<Video>(3);
         let (audio_send, audio_rx) = mpsc::sync_channel::<audio::Chunk>(128);
         let (done, result) = mpsc::channel();
@@ -334,7 +359,9 @@ impl Recorder {
                 let _ = done.send(result);
             })
             .map_err(|e| e.to_string())?;
-        self.destination = Some(destination);
+        self.file = Some(destination);
+        self.timeline = Default::default();
+        self.samples = Some(history);
         let mut output = render::Output::new(state, size, fps);
         output.set_native_effects(self.native_effects);
         self.session = Some(Session {
@@ -479,6 +506,21 @@ impl Recorder {
                     Some(Err("The recording worker stopped unexpectedly.".into()))
                 }
             });
+        if let Some(s) = &self.session
+            && s.armed
+        {
+            let end = s.stop_time.load(Ordering::Acquire);
+            self.timeline.elapsed = if end == 0 {
+                s.started.elapsed().as_secs_f64()
+            } else {
+                end as f64 / 1_000_000.
+            };
+        }
+        if let Some(samples) = &self.samples {
+            for sample in samples.try_iter() {
+                self.timeline.push(sample);
+            }
+        }
         if let Some(result) = completed {
             #[cfg(all(feature = "development", target_os = "macos"))]
             {
@@ -487,19 +529,31 @@ impl Recorder {
             // A worker failure must also disarm the audio tap and capture clock.
             // Otherwise a disconnected result channel leaves a permanent
             // "Preparing recorder" or "Recording" state.
+            let cancelled = self
+                .session
+                .as_ref()
+                .is_some_and(|s| s.stopping && !s.armed);
             self.stop();
-            audio::install(None);
             self.session = None;
-            if result.is_err() {
-                #[cfg(target_os = "macos")]
-                {
-                    self.destination = None;
+            self.samples = None;
+            match result {
+                Ok(saved) => {
+                    self.saved_at = Some(Instant::now());
+                    self.file = Some(saved.path);
+                    self.notice = Some(saved.summary);
                 }
-                self.open = true;
+                Err(e) => {
+                    self.file = None;
+                    self.timeline = Default::default();
+                    self.notice = (!cancelled).then(|| format!("Recording failed · {e}"));
+                }
             }
-            self.notice = Some(result.unwrap_or_else(|e| format!("Recording failed: {e}")));
         }
     }
+    pub fn has_notice(&self) -> bool {
+        self.notice.is_some()
+    }
+
     pub fn busy(&self) -> bool {
         self.session.is_some()
     }
@@ -514,10 +568,13 @@ impl Recorder {
     pub fn transport(&mut self, ui: &mut egui::Ui, available: bool, rate: u32) {
         let valid = self.valid_canvas();
         let (label, enabled) = match &self.session {
-            Some(s) if s.stopping => ("Saving…", false),
+            Some(s) if s.stopping || !s.running.load(Ordering::Acquire) => ("Saving…", false),
             Some(s) if s.armed => ("Stop & save", true),
             Some(_) => ("Cancel", true),
-            None => ("Record…", available && valid && cfg!(target_os = "macos")),
+            None => (
+                "Record",
+                available && valid && self.valid_destination() && cfg!(target_os = "macos"),
+            ),
         };
         let color = if self.active() {
             egui::Color32::from_rgb(211, 54, 68)
@@ -546,18 +603,25 @@ impl Recorder {
             self.toggle_capture(rate);
         }
     }
+    #[cfg(all(test, target_os = "macos"))]
+    pub(crate) fn set_test_destination(&mut self, folder: PathBuf, name: String) {
+        self.destination = destination::Destination { folder, name };
+    }
+
     pub fn toggle_capture(&mut self, rate: u32) {
         if self.busy() {
             self.stop();
             return;
         }
         #[cfg(target_os = "macos")]
-        if let Some(path) = native::choose()
-            && let Err(e) = self.start(path, rate)
+        if let Err(e) = self
+            .destination
+            .next_path()
+            .and_then(|path| self.start(path, rate))
         {
-            self.destination = None;
+            self.file = None;
+            self.timeline = Default::default();
             self.notice = Some(e);
-            self.open = true;
         }
         #[cfg(not(target_os = "macos"))]
         let _ = rate;
@@ -585,7 +649,7 @@ impl Recorder {
         self.fps = fps;
         self.encoding = encoding;
         self.native_effects = native_effects;
-        self.preset = 6;
+        self.preset = controls::SIZES.len();
         self.start(path, rate)
     }
 
@@ -612,198 +676,6 @@ impl Recorder {
             status["completed"] = previous.clone();
         }
         status
-    }
-
-    pub fn controls(&mut self, ui: &mut egui::Ui, available: bool) {
-        if let Some(notice) = &self.notice {
-            let dismiss = ui
-                .horizontal_wrapped(|ui| {
-                    #[cfg(target_os = "macos")]
-                    if let Some(path) = &self.destination
-                        && ui.small_button("Show in Finder").clicked()
-                    {
-                        let _ = std::process::Command::new("/usr/bin/open")
-                            .arg("-R")
-                            .arg(path)
-                            .status();
-                    }
-                    if ui.small_button("Dismiss").clicked() {
-                        return true;
-                    }
-                    ui.label(notice);
-                    false
-                })
-                .inner;
-            if dismiss {
-                self.notice = None;
-            }
-        }
-        let width = (ui.available_width() - 98.).clamp(92., 220.);
-        if let Some(session) = &self.session {
-            ui.strong(if session.stopping {
-                "Finishing recording…"
-            } else if !session.armed {
-                "Preparing recorder…"
-            } else {
-                "Recording performance"
-            });
-            let elapsed = if session.stopping {
-                session.stop_time.load(Ordering::Relaxed) as f64 / 1_000_000.
-            } else if session.armed {
-                session.started.elapsed().as_secs_f64()
-            } else {
-                0.0
-            };
-            ui.label(format!(
-                "{elapsed:.1} s · {} × {} · {} FPS target",
-                self.size[0], self.size[1], self.fps
-            ));
-            ui.separator();
-            egui::Grid::new("recording-counters")
-                .num_columns(2)
-                .show(ui, |ui| {
-                    for (label, count) in [
-                        (
-                            "Captured frames",
-                            session.stats.frames.load(Ordering::Relaxed),
-                        ),
-                        (
-                            "Missed frames",
-                            session.stats.missed.load(Ordering::Relaxed),
-                        ),
-                        (
-                            "Dropped audio samples",
-                            session.stats.audio_dropped.load(Ordering::Relaxed),
-                        ),
-                    ] {
-                        ui.label(label);
-                        ui.monospace(count.to_string());
-                        ui.end_row();
-                    }
-                });
-            if session.stats.missed.load(Ordering::Relaxed) > 0 {
-                egui::CollapsingHeader::new("Frame delivery").show(ui, |ui| {
-                    for (label, count) in [
-                        ("Display cadence", &session.stats.cadence_missed),
-                        ("GPU readback", &session.stats.gpu_busy),
-                        ("Encoder queue", &session.stats.queue_dropped),
-                        ("Encoder busy", &session.stats.encoder_missed),
-                    ] {
-                        ui.horizontal(|ui| {
-                            ui.label(label);
-                            ui.monospace(count.load(Ordering::Relaxed).to_string());
-                        });
-                    }
-                });
-            }
-            if elapsed > 1. && session.stats.audio_frames.load(Ordering::Relaxed) == 0 {
-                ui.weak("Video only · No audio received. Check Settings → Audio.");
-            }
-            if elapsed > 0.5 && !session.stopping {
-                let fps = session.stats.frames.load(Ordering::Relaxed) as f64 / elapsed;
-                ui.label(format!("{fps:.1} FPS captured"));
-                if elapsed > 2. && fps < self.fps as f64 * 0.94 {
-                    ui.weak("Try 720p or a lower frame rate on your next take.");
-                }
-            }
-            ui.weak("Recording continues when Export is hidden.");
-        } else {
-            if !available {
-                ui.weak("Add a visualizer to start recording.");
-            }
-            let presets = [
-                ("Landscape · 1080p", [1920, 1080]),
-                ("Portrait · phone", [1080, 1920]),
-                ("Square", [1080, 1080]),
-                ("Landscape · 4K", [3840, 2160]),
-                ("Landscape · 720p", [1280, 720]),
-                ("Portrait · 720p", [720, 1280]),
-                ("Custom", self.size),
-            ];
-            egui::Grid::new("recording-options")
-                .min_col_width(66.)
-                .num_columns(2)
-                .spacing([12.0, 5.0])
-                .show(ui, |ui| {
-                    ui.label("Output size");
-                    crate::dropdown::ComboBox::from_id_salt("recording-size")
-                        .width(width)
-                        .selected_text(presets[self.preset].0)
-                        .show_ui(ui, |ui| {
-                            for (index, (label, size)) in presets.iter().enumerate() {
-                                if ui
-                                    .selectable_value(&mut self.preset, index, *label)
-                                    .clicked()
-                                {
-                                    self.size = *size;
-                                }
-                            }
-                        });
-                    ui.end_row();
-                    if self.preset == presets.len() - 1 {
-                        ui.label("Dimensions");
-                        ui.horizontal(|ui| {
-                            ui.add(
-                                egui::DragValue::new(&mut self.size[0])
-                                    .range(64..=4096)
-                                    .prefix("W "),
-                            );
-                            ui.add(
-                                egui::DragValue::new(&mut self.size[1])
-                                    .range(64..=4096)
-                                    .prefix("H "),
-                            );
-                        });
-                        ui.end_row();
-                    }
-                    ui.label("Frame rate");
-                    crate::dropdown::ComboBox::from_id_salt("recording-rate")
-                        .width(width)
-                        .selected_text(format!("{} FPS", self.fps))
-                        .show_ui(ui, |ui| {
-                            for fps in [30, 60, 120] {
-                                ui.selectable_value(&mut self.fps, fps, format!("{fps} FPS"));
-                            }
-                        });
-                    ui.end_row();
-                    ui.label("Video codec");
-                    crate::dropdown::ComboBox::from_id_salt("recording-codec")
-                        .width(width)
-                        .selected_text(self.encoding.codec.label())
-                        .show_ui(ui, |ui| {
-                            for codec in Codec::ALL {
-                                ui.selectable_value(&mut self.encoding.codec, codec, codec.label());
-                            }
-                        });
-                    ui.end_row();
-                    ui.label("Quality");
-                    crate::dropdown::ComboBox::from_id_salt("recording-quality")
-                        .width(width)
-                        .selected_text(self.encoding.quality.label())
-                        .show_ui(ui, |ui| {
-                            for quality in Quality::ALL {
-                                ui.selectable_value(
-                                    &mut self.encoding.quality,
-                                    quality,
-                                    quality.label(),
-                                );
-                            }
-                        });
-                    ui.end_row();
-                });
-            let estimated = self.encoding.video_bitrate(self.size, self.fps) + 256_000;
-            ui.weak(format!(
-                "MP4 · Stereo AAC · ~{} MB/min",
-                estimated * 60 / 8_000_000
-            ));
-            if cfg!(target_os = "macos") {
-                ui.checkbox(&mut self.native_effects,"Full-resolution shaders")
-                    .on_hover_text("Render Spectrum Tunnel, Holographic Knot and Imagined Worlds at the full movie size. Off uses each sketch’s quality setting to favor smooth motion. This can lower captured FPS.");
-            }
-            if !cfg!(target_os = "macos") {
-                ui.weak("Live encoding currently requires macOS.");
-            }
-        }
     }
 }
 impl Drop for Recorder {
@@ -833,9 +705,8 @@ fn encode_performance(
     video: Receiver<Video>,
     audio_rx: Receiver<audio::Chunk>,
     ready: Option<mpsc::Sender<()>>,
-) -> Result<String, String> {
-    // The native save panel confirms replacement. Keep the previous movie intact
-    // until the entire replacement has been successfully finalized.
+) -> Result<Saved, String> {
+    // Finalize beside the destination, then publish without overwriting any take.
     let unique = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
@@ -849,12 +720,14 @@ fn encode_performance(
         "mov"
     };
     let temporary = path.with_file_name(format!(".symphos-recording-{unique}.{extension}"));
+    let mut finalized = false;
     let result = (|| {
         let mut encoder =
             native::Encoder::open_with_encoding(&temporary, size, fps, rate, encoding)?;
         if let Some(ready) = ready {
             let _ = ready.send(());
         }
+        let mut next_image = 0.;
         let mut audio_end: Option<f64> = None;
         let mut stopping_at = None;
         let mut ended_reason = None;
@@ -889,6 +762,17 @@ fn encode_performance(
                         .audio_frames
                         .fetch_add(chunk.samples.len() as u64, Ordering::Relaxed);
                     audio_end = Some(time + chunk.samples.len() as f64 / f64::from(rate));
+                    if let Some(tx) = &counters.samples {
+                        let block = (rate / 60).max(1) as usize;
+                        for (i, samples) in chunk.samples.chunks(block).enumerate() {
+                            let peak = samples
+                                .iter()
+                                .flatten()
+                                .fold(0.0_f32, |v, x| v.max(x.abs()));
+                            let t = time + (i * block) as f64 / f64::from(rate);
+                            let _ = tx.try_send(timeline::Sample::Audio(t, peak));
+                        }
+                    }
                 } else {
                     audio_end = None;
                     counters
@@ -899,7 +783,18 @@ fn encode_performance(
             match video.recv_timeout(std::time::Duration::from_millis(5)) {
                 Ok(frame) => {
                     if frame.pixels.with_bytes(|bytes, stride| {
-                        retry_encoder(|| encoder.video_strided(bytes, stride, frame.time))
+                        let accepted =
+                            retry_encoder(|| encoder.video_strided(bytes, stride, frame.time))?;
+                        if accepted
+                            && let Some(tx) = &counters.samples
+                            && timeline::sample_video(frame.time, &mut next_image)
+                        {
+                            let _ = tx.try_send(timeline::Sample::Video(
+                                frame.time,
+                                timeline::thumbnail(bytes, stride, size),
+                            ));
+                        }
+                        Ok(accepted)
                     })? {
                         counters.frames.fetch_add(1, Ordering::Relaxed);
                     } else {
@@ -926,8 +821,13 @@ fn encode_performance(
         } else {
             started.elapsed().as_secs_f64()
         })?;
-        std::fs::rename(&temporary, &path)
-            .map_err(|e| format!("Could not finish saving movie: {e}"))?;
+        finalized = true;
+        let path = destination::publish(&temporary, &path).map_err(|e| {
+            format!(
+                "Could not move finished movie. {e}. Recover it at {}",
+                temporary.display()
+            )
+        })?;
         let audio = if counters.audio_frames.load(Ordering::Relaxed) == 0 {
             "Video only · No audio received".to_owned()
         } else {
@@ -944,13 +844,15 @@ fn encode_performance(
             started.elapsed().as_secs_f64()
         };
         let average = (count as f64 / elapsed.max(0.001)).min(fps as f64);
-        Ok(format!(
-            "{}Saved {} · {count} frames · {average:.1} FPS · {missed} missed · {audio}",
-            ended_reason.map_or(String::new(), |reason| format!("{reason}. ")),
-            path.display()
-        ))
+        Ok(Saved {
+            path,
+            summary: format!(
+                "{}{count} frames · {average:.1} FPS · {missed} missed · {audio}",
+                ended_reason.map_or(String::new(), |reason| format!("{reason}. ")),
+            ),
+        })
     })();
-    if result.is_err() {
+    if result.is_err() && !finalized {
         let _ = std::fs::remove_file(&temporary);
     }
     result
@@ -1039,7 +941,7 @@ mod tests {
                 stopped.store(500_000, Ordering::Release);
                 running.store(false, Ordering::Release);
             }
-            let notice = worker.join().unwrap().unwrap();
+            let notice = worker.join().unwrap().unwrap().summary;
             assert!(path.metadata().unwrap().len() > 1000);
             assert_eq!(counters.frames.load(Ordering::Relaxed), 30);
             assert_eq!(notice.contains("sample rate changed"), change_rate);

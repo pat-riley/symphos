@@ -175,6 +175,17 @@ impl SymphosApp {
             .find(|&i| self.panes[i].instance_id() == track.pane)
     }
 
+    pub(super) fn clip_track_color(
+        &self,
+        track: &crate::scenes::launcher::Track,
+        pane: Option<usize>,
+    ) -> egui::Color32 {
+        match track.color {
+            Some([r, g, b]) => egui::Color32::from_rgb(r, g, b),
+            None => pane.map_or(self.theme.muted, |i| self.mixer_color(Some(i))),
+        }
+    }
+
     fn clip_rect(&self, index: usize) -> Option<Rect> {
         self.canvas_layout()?
             .geometry_with_gaps(self.scene_library.canvas?, self.appearance.show_panel_gaps)
@@ -1131,10 +1142,7 @@ impl SymphosApp {
             .track_pane(col(slot))
             .and_then(|i| self.clip_rect(i))
             .filter(|_| grid.playing(id));
-        let color = self
-            .track_pane(col(slot))
-            .map(|i| self.mixer_color(Some(i)))
-            .unwrap_or(self.theme.muted);
+        let color = self.clip_track_color(&grid.tracks[col(slot)], self.track_pane(col(slot)));
         let scene = grid.clip(id).unwrap();
         let ids = self.scene_library.clips.targets(grid, id);
         let queued = self.studio.transport.queued(grid).contains(&slot);

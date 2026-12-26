@@ -209,8 +209,8 @@ impl SymphosApp {
                 !panel_fullscreen
             }
             PanelFullscreen => {
-                checked = panel_fullscreen;
-                selected
+                checked = panel_fullscreen || self.studio.master_view;
+                selected || self.studio.master_pane.is_some() || self.studio.master_view
             }
             Fullscreen => {
                 checked = self.fullscreen;
@@ -476,7 +476,7 @@ impl SymphosApp {
             Macros => self.toggle_macros(),
             Signals => self.toggle_signals(),
             Info => self.help_open = !self.help_open,
-            PanelFullscreen => self.toggle_panel_fullscreen(self.selected_pane, Instant::now()),
+            PanelFullscreen => self.toggle_focused_panel_fullscreen(ctx, Instant::now()),
             Fullscreen => self.toggle_fullscreen(ctx),
             PanelGaps => self.appearance.show_panel_gaps = !self.appearance.show_panel_gaps,
             PaneHeadersOnHover => {

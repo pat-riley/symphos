@@ -4,7 +4,8 @@ use std::{
     path::{Path, PathBuf},
 };
 unsafe extern "C" {
-    fn symphos_record_choose() -> *mut c_char;
+    fn symphos_record_folder(choose: i32) -> *mut c_char;
+    fn symphos_record_name() -> *mut c_char;
     fn symphos_project_path_free(path: *mut c_char);
     fn symphos_record_open(
         path: *const c_char,
@@ -41,16 +42,22 @@ unsafe extern "C" {
     ) -> i32;
     fn symphos_record_cancel(handle: *mut c_void);
 }
-pub fn choose() -> Option<PathBuf> {
+// AppKit returns an owned, nul-terminated UTF-8 string, or null on cancel.
+unsafe fn take_string(p: *mut c_char) -> Option<String> {
+    if p.is_null() {
+        return None;
+    }
     unsafe {
-        let p = symphos_record_choose();
-        if p.is_null() {
-            return None;
-        }
-        let result = PathBuf::from(CStr::from_ptr(p).to_string_lossy().into_owned());
+        let result = CStr::from_ptr(p).to_string_lossy().into_owned();
         symphos_project_path_free(p);
         Some(result)
     }
+}
+pub fn folder(choose: bool) -> Option<PathBuf> {
+    unsafe { take_string(symphos_record_folder(i32::from(choose))).map(PathBuf::from) }
+}
+pub fn default_name() -> String {
+    unsafe { take_string(symphos_record_name()).unwrap_or_else(|| "Symphos".into()) }
 }
 pub struct Encoder {
     handle: *mut c_void,
