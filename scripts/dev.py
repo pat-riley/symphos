@@ -11,6 +11,7 @@ import signal
 import subprocess
 import sys
 import time
+import tempfile
 
 ROOT = Path(__file__).resolve().parent.parent
 DEV = ROOT / "target" / "dev"
@@ -66,6 +67,20 @@ def fingerprint(root=ROOT):
                         for path in files if path.exists()))
 
 
+def bundle_in_use(destination):
+    """A Finder launch is not our child. Never move its signed executable."""
+    executable = destination.resolve() / "Contents/MacOS/symphos"
+    try:
+        processes = subprocess.run(
+            ["/bin/ps", "-axww", "-o", "comm="], capture_output=True, text=True,
+            timeout=5, check=True,
+        ).stdout.splitlines()
+    except (OSError, subprocess.SubprocessError):
+        # Restricted build environments can still produce a staged bundle.
+        return True
+    return not processes or any(line.strip() == str(executable) for line in processes)
+
+
 class Supervisor:
     def __init__(self, args):
         self.args = args
@@ -77,6 +92,7 @@ class Supervisor:
         self.env["MACOSX_DEPLOYMENT_TARGET"] = "14.2"
         self.env.setdefault("RUST_LOG", "symphos=info,wgpu_core=warn")
         self.app_log = None
+        self.deferred = False
 
     def status(self, message):
         atomic_json(self.dev / "status.json", {"message": message, "updated": time.time()})
@@ -123,9 +139,9 @@ class Supervisor:
         elapsed = time.monotonic() - started
         # Package/sign a staging bundle before stopping the working app.
         if sys.platform == "darwin":
-            staging = self.dev / "staging" / "Symphos Dev.app"
-            if staging.exists():
-                shutil.rmtree(staging)
+            directory = self.dev / "staging"
+            directory.mkdir(exist_ok=True)
+            staging = Path(tempfile.mkdtemp(dir=directory, prefix="build-")) / "Symphos Dev.app"
             executable = staging / "Contents" / "MacOS" / "symphos"
             executable.parent.mkdir(parents=True)
             resources = staging / "Contents" / "Resources"
@@ -157,7 +173,14 @@ class Supervisor:
 
     def publish(self, built):
         staging, destination, elapsed = built
+        if sys.platform == "darwin" and self.args.stage_only:
+            self.status(f"Staged in {elapsed:.1f}s: {staging}")
+            return
         self.stop_app()
+        if sys.platform == "darwin" and destination.exists() and bundle_in_use(destination):
+            self.deferred = True
+            self.status(f"Kept installed app intact. Quit Symphos Dev before updating. Staged: {staging}")
+            return
         if destination.is_dir():
             previous = self.dev / "previous.app"
             if previous.exists():
@@ -168,6 +191,8 @@ class Supervisor:
         else:
             staging.replace(destination)
         executable = destination / "Contents/MacOS/symphos" if sys.platform == "darwin" else destination
+        if sys.platform == "darwin":
+            staging.parent.rmdir()
         if self.args.build_only:
             self.status(f"Built in {elapsed:.1f}s: {destination}")
             return
@@ -193,13 +218,13 @@ class Supervisor:
     def run(self):
         previous = fingerprint()
         success = self.rebuild()
-        if self.args.build_only:
+        if self.args.build_only or self.deferred:
             return 0 if success else 1
         print(f"[Symphos Dev] Edit Rust to rebuild. Edit {self.dev / 'theme.json'} for live colors/scale.")
         print(f"[Symphos Dev] Logs: {self.dev}. Ctrl+C stops this dev app.")
         pending = None
         changed_at = None
-        while not self.stopping:
+        while not self.stopping and not self.deferred:
             if self.args.once:
                 if self.app is None or self.app.poll() is not None:
                     break
@@ -226,8 +251,13 @@ def main():
     audio.add_argument("--system-audio", action="store_true", help="Start with real playback on every rebuild")
     audio.add_argument("--demo-audio", action="store_true", help="Start with generated audio on every rebuild; default restores the saved mode")
     parser.add_argument("--build-only", action="store_true", help="Build/package the development app without launching or watching")
+    parser.add_argument("--stage-only", action="store_true", help="Build a separate signed macOS bundle, leaving the installed app and live session alone")
     parser.add_argument("--once", action="store_true", help="Build and run once without watching")
     args = parser.parse_args()
+    if args.stage_only:
+        if sys.platform != "darwin":
+            parser.error("--stage-only requires macOS")
+        args.build_only = True
     if not shutil.which("cargo"):
         parser.error("Cargo is not on PATH. Install Rust or use scripts/dev.sh.")
     if args.check:
@@ -263,7 +293,8 @@ def main():
         return supervisor.run()
     finally:
         supervisor.stop_app()
-        supervisor.status("Stopped" if not args.build_only else "Build command finished")
+        if not args.build_only and not supervisor.deferred:
+            supervisor.status("Stopped")
         lock.close()
 
 
