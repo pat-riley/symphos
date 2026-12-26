@@ -123,6 +123,28 @@ fn consolidated_tabs_and_signals_keep_every_existing_numeric_parameter_reachable
                 });
                 out.textures_delta.clear();
             }
+            if standard {
+                let specs = ctx
+                    .data(|d| {
+                        d.get_temp::<crate::parameter::TestSpecs>(egui::Id::new("macro-test-specs"))
+                    })
+                    .unwrap_or_default();
+                for (_, p) in crate::macros::starters::controls(kind) {
+                    let real = &specs[&p.field];
+                    assert_eq!(p.label, real.label, "{kind:?} {}", p.field);
+                    assert_eq!(
+                        (p.logarithmic, p.integer, p.scale),
+                        (real.logarithmic, real.integer, real.scale)
+                    );
+                    for (actual, expected) in [
+                        (p.min, real.min),
+                        (p.max, real.max),
+                        (p.default, real.default),
+                    ] {
+                        assert!((actual - expected).abs() < 1e-5, "{kind:?} {p:?} {real:?}");
+                    }
+                }
+            }
             ctx.data(|d| {
                 d.get_temp::<std::collections::BTreeSet<String>>(egui::Id::new(
                     "test-rendered-parameter-keys",
@@ -324,6 +346,8 @@ fn lotus_motion_and_lighting_controls_are_in_the_visual_inspector() {
             SettingsSection::Geometry,
             vec![
                 "spectrum_depth",
+                "curl",
+                "release_ms",
                 "spectrum_visibility",
                 "attack_accent",
                 "audio_expand",
@@ -333,7 +357,7 @@ fn lotus_motion_and_lighting_controls_are_in_the_visual_inspector() {
         ),
         (
             SettingsSection::Appearance,
-            vec!["audio_light", "spectrum_light"],
+            vec!["audio_light", "spectrum_light", "veins"],
         ),
     ] {
         let ctx = egui::Context::default();

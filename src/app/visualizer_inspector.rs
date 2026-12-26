@@ -93,7 +93,7 @@ pub(super) fn tabs(ui: &mut egui::Ui, pane: &mut ModulePane) -> egui::Response {
     }
     // Separate the pinned identity/source header from the property tabs.
     ui.painter().hline(row.x_range(), row.top() + 0.5, divider);
-    menu.help_text("Component actions · presets, copy, paste and reset")
+    menu.help_text("Component actions · presets, starter macros, copy, paste and reset")
 }
 
 impl SymphosApp {
@@ -102,8 +102,9 @@ impl SymphosApp {
             self.begin_channel_rename(self.selected_pane);
             ui.close();
         }
-        if ui.button("Browse component presets…").clicked() {
-            self.manager.open_presets(Scope::Component);
+        if ui.button("Browse instrument presets…").clicked() {
+            self.manager
+                .reveal_instrument(self.panes[self.selected_pane].kind);
             ui.close();
         }
         ui.separator();
@@ -123,6 +124,17 @@ impl SymphosApp {
             ui.close();
         }
         ui.separator();
+        if !matches!(self.panes[self.selected_pane].kind, ModuleKind::External | ModuleKind::Cathedral)
+            && ui.button("Add starter macros")
+                .help_text("Fill unused slots with this instrument’s starter macros. Existing mappings are preserved.")
+                .clicked()
+        {
+            self.scene_macros.add_starters(&self.panes, self.selected_pane);
+            if !self.scene_macros.open {
+                self.toggle_macros();
+            }
+            ui.close();
+        }
         if ui
             .button("Reset component")
             .help_text("Restore component defaults. Undo is available from Edit.")
@@ -206,6 +218,19 @@ mod tests {
             }
             let out = render(&mut pane, vec![]);
             assert_eq!(pane.active_inspector_section(), SettingsSection::Appearance);
+            if kind == ModuleKind::Hologram {
+                let label_x = |label: &str| {
+                    out.shapes
+                        .iter()
+                        .find_map(|s| match &s.shape {
+                            egui::Shape::Text(t) if t.galley.job.text == label => Some(t.pos.x),
+                            _ => None,
+                        })
+                        .unwrap()
+                };
+                assert_eq!(label_x("Auto sensitivity"), label_x("Fill"));
+                assert_eq!(label_x("Fine-tune response"), label_x("Scene background"));
+            }
             let mut restored = ModulePane::new(kind);
             restored.restore(&pane.snapshot());
             assert_eq!(

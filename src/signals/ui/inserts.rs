@@ -488,7 +488,7 @@ impl Panel {
                     }
                 }
                 if d.input == Input::Lfo {
-                    lfo_editor(ui, &mut d.lfo);
+                    lfo_editor(ui, d.id, &mut d.lfo);
                 }
                 if d.input == Input::Midi {
                     let mut learn = self

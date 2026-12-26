@@ -7,7 +7,7 @@ pub fn control_description(label: &str) -> &'static str {
             "Choose this control’s display color. Auto follows its modulation source or the app accent; it does not change the visualization’s palette."
         }
         "Parameter" => {
-            "The component parameter controlled by this scene macro. Drag a different inspector parameter onto the macro to replace it while retaining its modulation connection."
+            "The component parameter controlled by this instrument macro. Drop another parameter label onto this macro to link both. Click the macro to adjust each range."
         }
         "Component" => {
             "The component that owns the assigned parameter. Scene macros keep this target when you select another component."
@@ -101,7 +101,7 @@ pub fn control_description(label: &str) -> &'static str {
             "Movement that remains when audio modulation is quiet or absent. Lower it for stillness between hits; raise it for continuous motion."
         }
         "Modulation amount" => {
-            "Overall intensity of this component’s built-in audio mappings. Individual scene macros have their own modulation strength."
+            "Overall intensity of this component’s built-in audio mappings. Individual instrument macros have their own modulation strength."
         }
         "Palette" => {
             "Choose a visualization gradient or saved color preset. These colors belong to this component and are independent of the application GUI theme."

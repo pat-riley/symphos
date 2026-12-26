@@ -52,7 +52,7 @@ impl Gallery {
                     ui.add(Parameter::new(&mut self.value,0.0..=1.0,0.5).text("Example amount"));
                     ui.weak("Drag to adjust; Shift for precision; click value for exact entry; double-click to reset. Inspector labels are draggable macro assignments.");
                     ui.checkbox(&mut self.toggle,"Enabled");
-                    ui.horizontal(|ui|{let _=ui.button("Primary action");ui.add_enabled(false,egui::Button::new("Unavailable"));ui.menu_button("Secondary actions",|ui|{ui.label("Group infrequent actions here.");});});
+                    ui.horizontal(|ui|{let _=ui.button("Primary action");ui.add_enabled(false,egui::Button::new("Unavailable"));crate::dropdown::menu_button(ui, "Secondary actions",|ui|{ui.label("Group infrequent actions here.");});});
                     ui.separator();ui.heading("State examples");
                     ui.colored_label(theme.accent,"Active / assigned");ui.weak("Inactive / unassigned");ui.colored_label(theme.warning,"Needs attention");ui.colored_label(theme.error,"Action failed — explain how to recover");
                     ui.separator();ui.heading("Empty state");

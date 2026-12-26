@@ -7,6 +7,13 @@ the response, and perform or share the result.
 Live progress is tracked in the
 [GitHub roadmap issue](https://github.com/pat-riley/symphos/issues/19).
 
+### Instrument library and community presets
+
+- Implemented the [Browser](library.md) with expandable visualizers, preset rows, seven named collections, shared media, project assets and gradients. Mixer owns layer editing. The center of the toolbar is reserved for transport.
+- Implemented versioned instrument preset exchange for self-contained built-ins. Presets carry the visual settings and portable macro bank. Controller and signal assignments stay local.
+- Next, add multi-file imports, missing-package resolution, migrations across settings versions, and asset bundles with a dependency review before installation. Preserve the distinction between an inert preset and installing a renderer.
+- Plan audio file playback and transport separately from media storage. Keep the performance scene grid independent of instrument browsing.
+
 Symphos is a standalone application first. The
 [desktop and plugin plan](cross-platform-plan.md) retains future VST3/DAW
 integration research, but plugin implementation and framework prototypes are
@@ -272,9 +279,9 @@ Existing projects and custom insert chains retain their behavior.
   audience-window controls; Export owns the movie settings.
 - Added a Master preview and a Mixer with per-layer and Master effects, MIDI
   faders and A/B morphing. Dock the preview beside the scene by dragging it
-  to a canvas edge. A/B controls live under **Scenes → Performance looks**.
+  to a canvas edge. A/B controls live under **Scenes → ••• → Performance looks**.
   The Colors drawer lists factory and saved gradients in rows with a direct
-  stop editor, nonuniform positions and opacity. The Scenes drawer supports
+  stop editor, nonuniform positions and opacity. The Scenes tab supports
   scene launches, transitions and reusable presets.
 - Added repeatable landscape and portrait tests using eight seconds of stereo
   audio through the analyzer, GPU renderer and H.264/AAC encoder. The controlled
@@ -442,9 +449,24 @@ writing code.
 - **Perform:** fullscreen output, scene switching, and a compact set of live
   controls.
 
-Add scene templates and a scene preset library after scene files and mappings
-have stable versioning. Analyzer workspace and component presets are available
-in the current app.
+### Instrument navigation
+
+- Phase 1 separates instrument presets, scene launches, and workspace layouts.
+  The browser targets one channel and searches saved and factory presets
+  by name or note, with local favorites and independent saves. The Scenes tab
+  launches and reorders project scenes in a full-width grid.
+  View → Layouts & Full Views keeps the existing layout and full-view libraries accessible. See the [navigation guide](workspace-layouts.md#scenes-and-reusable-presets).
+- Phase 2 adds up to 32 destinations per macro within one instrument.
+  Each destination shows its source, reversible range and live result.
+  Project saves, snapshots and undo preserve the links.
+  Each pane starts with four to six instrument-specific controls.
+  Each control offers an optional audio response. MIDI Learn controls the full knob. The numbered scene grid
+  puts creation on the next free pad and groups management in one menu.
+  See the [macro guide](performance-modulation.md#playing-the-starter-macros).
+- Later, prototype controller banks, cueing, and named editor workspaces that can
+  change monitor and panel arrangements during a show without recalling a scene.
+
+### Other workspace ideas
 
 - Extend the shipped tiled workspace, resizing, and pane expansion into
   multi-display workflows when required. Detached/floating panes are outside the

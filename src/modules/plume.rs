@@ -44,6 +44,7 @@ const ROWS: usize = 62;
 const PERIOD: f32 = 3.36;
 macro_rules! controls {
     ($($field:ident : $default:expr,$min:expr,$max:expr,$group:literal,$label:literal,$help:literal;)*) => {
+        #[derive(symphos_motion::ClipMotion)]
         #[derive(Clone,Debug,PartialEq,serde::Serialize,serde::Deserialize)]
         #[serde(default)]
         pub(crate) struct Settings {

@@ -7,6 +7,10 @@ use crate::{
 };
 use egui::{self, Rect, Vec2};
 use serde::{Deserialize, Serialize};
+mod banks;
+mod destinations;
+pub(crate) mod starters;
+pub(crate) use destinations::{Destination, Travel};
 mod inspector;
 mod mapping;
 mod menu;
@@ -41,8 +45,16 @@ pub struct ParameterDrag {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Slot {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub starter: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub controller: Option<crate::midi::Binding>,
     pub parameter: Option<ParameterSpec>,
     pub target: Option<ParameterContext>,
+    #[serde(skip_serializing_if = "Travel::is_default")]
+    pub travel: Travel,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub destinations: Vec<Destination>,
     pub name: Option<String>,
     pub color: Option<[u8; 3]>,
     pub color_alpha: u8,
@@ -56,8 +68,12 @@ pub struct Slot {
 impl Default for Slot {
     fn default() -> Self {
         Self {
+            starter: None,
+            controller: None,
             parameter: None,
             target: None,
+            travel: Travel::default(),
+            destinations: Vec::new(),
             name: None,
             color: None,
             color_alpha: 255,
@@ -70,6 +86,20 @@ impl Default for Slot {
         }
     }
 }
+
+impl Slot {
+    fn display_color(
+        &self,
+        source: Option<&signals::Definition>,
+        fallback: egui::Color32,
+    ) -> egui::Color32 {
+        self.color.map_or_else(
+            || source.map_or(fallback, signals::ui::channel_color),
+            |[r, g, b]| egui::Color32::from_rgba_unmultiplied(r, g, b, self.color_alpha),
+        )
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct State {
@@ -119,20 +149,51 @@ fn bank_index(kind: ModuleKind) -> usize {
         kind as usize
     }
 }
+impl Slot {
+    pub(crate) fn valid_for_preset(&self, settings: &ModuleSettings) -> bool {
+        let mut seen = std::collections::HashSet::new();
+        self.controller.is_none()
+            && self.signal.is_none()
+            && self.controls_valid()
+            && self.parameter.is_some() == self.target.is_some()
+            && (self.parameter.is_some() || self.destinations.is_empty())
+            && self.destinations.len() < destinations::LIMIT
+            && self.routes().all(|(t, p, travel)| {
+                t.pane == "self"
+                    && t.kind == settings.kind()
+                    && t.external_id.is_none()
+                    && travel.valid()
+                    && p.valid()
+                    && seen.insert(&p.field)
+                    && get(settings, &p.field).is_some()
+            })
+    }
+    fn controls_valid(&self) -> bool {
+        self.starter.is_none_or(|role| role < 6)
+            && self
+                .controller
+                .as_ref()
+                .is_none_or(crate::midi::Binding::valid)
+            && self.travel.valid()
+            && self
+                .name
+                .as_ref()
+                .is_none_or(|name| crate::workspace::valid_name(name))
+            && self.depth.is_finite()
+            && (-12.0..=12.0).contains(&self.depth)
+            && self.output_min.is_finite()
+            && self.output_max.is_finite()
+            && (0.0..=1.0).contains(&self.output_min)
+            && (self.output_min..=1.0).contains(&self.output_max)
+            && self.signal.is_none_or(|id| id > 0)
+    }
+}
 impl State {
     pub fn valid(&self, settings: &[ModuleSettings]) -> bool {
         self.banks.iter().enumerate().all(|(i, bank)| {
             bank.iter().all(|slot| {
-                slot.name
-                    .as_ref()
-                    .is_none_or(|name| crate::workspace::valid_name(name))
-                    && slot.depth.is_finite()
-                    && (-12.0..=12.0).contains(&slot.depth)
-                    && slot.output_min.is_finite()
-                    && slot.output_max.is_finite()
-                    && (0.0..=1.0).contains(&slot.output_min)
-                    && (slot.output_min..=1.0).contains(&slot.output_max)
-                    && slot.signal.is_none_or(|id| id > 0)
+                slot.controls_valid()
+                    && slot.destinations.is_empty()
                     && slot.parameter.as_ref().is_none_or(|p| {
                         p.valid()
                             && settings
@@ -222,9 +283,9 @@ impl State {
         let mut destinations: std::collections::BTreeMap<&str, (&ParameterSpec, f64)> =
             Default::default();
         for slot in &self.banks[bank_index(kind)] {
-            let Some(p) = slot.parameter.as_ref().filter(|_| slot.enabled) else {
+            if !slot.enabled {
                 continue;
-            };
+            }
             let Some(sample) = snapshot.and_then(|s| slot.signal.and_then(|id| s.values.get(&id)))
             else {
                 continue;
@@ -237,7 +298,19 @@ impl State {
             let modulation = (slot.output_min * sample.availability
                 + input * (slot.output_max - slot.output_min))
                 * slot.depth;
-            destinations.entry(&p.field).or_insert((p, 0.0)).1 += f64::from(modulation);
+            for (p, travel) in slot.bindings() {
+                let mut delta = modulation * travel.span();
+                // Preserve the original safe overshoot on full-range mappings.
+                if travel.span().abs() < 1.0
+                    && let Some(raw) = field(document, &p.field).and_then(|v| v.as_f64())
+                {
+                    let base = p.normalized(raw / p.scale);
+                    let low = travel.start.min(travel.end).min(base);
+                    let high = travel.start.max(travel.end).max(base);
+                    delta = delta.clamp(low - base, high - base);
+                }
+                destinations.entry(&p.field).or_insert((p, 0.0)).1 += f64::from(delta);
+            }
         }
         destinations
             .into_iter()
@@ -294,8 +367,8 @@ pub fn inspector_indicators(
     let values = state.banks[bank_index(kind)]
         .iter()
         .enumerate()
-        .filter_map(|(i, slot)| {
-            let p = slot.parameter.as_ref()?;
+        .flat_map(|(i, slot)| slot.bindings().map(move |(p, travel)| (i, slot, p, travel)))
+        .filter_map(|(i, slot, p, travel)| {
             let id = slot.signal?;
             let source = panel
                 .as_ref()
@@ -306,22 +379,14 @@ pub fn inspector_indicators(
                 InspectorIndicator {
                     macro_index: i + 1,
                     source: source.map_or_else(|| "Unavailable source".into(), |d| d.name.clone()),
-                    color: slot
-                        .color
-                        .map(|[r, g, b]| {
-                            egui::Color32::from_rgba_unmultiplied(r, g, b, slot.color_alpha)
-                        })
-                        .unwrap_or_else(|| {
-                            source
-                                .map_or(ui.visuals().selection.bg_fill, signals::ui::channel_color)
-                        }),
+                    color: slot.display_color(source, ui.visuals().hyperlink_color),
                     enabled: slot.enabled,
                     current: effective
                         .iter()
                         .find(|(key, _)| key == &p.field)
                         .map_or(base, |(_, v)| *v)
                         / p.scale,
-                    depth: slot.depth,
+                    depth: slot.depth * travel.span(),
                 },
             ))
         })
@@ -458,26 +523,36 @@ fn bar_impl(
     let snapshot = shared
         .as_ref()
         .map(|s| s.lock().unwrap_or_else(|e| e.into_inner()).snapshot.clone());
-    let effective = state.effective(kind, settings, snapshot.as_deref());
-    if let Some(components) = scene.as_deref_mut() {
+    let (document, effective) = if let Some(components) = scene.as_deref_mut() {
         for component in components {
-            component.effective =
-                scene::state_for(&state.banks[bank_index(kind)], &component.target).effective(
-                    component.target.kind,
-                    &component.settings,
-                    snapshot.as_deref(),
-                );
+            component.update_effective(&state.banks[bank_index(kind)], snapshot.as_deref());
         }
-    }
-    let document = state.banks[bank_index(kind)]
-        .iter()
-        .any(|s| s.parameter.is_some())
-        .then(|| settings.parameter_document().ok().unwrap_or_default());
+        (None, Vec::new())
+    } else {
+        let document = state.banks[bank_index(kind)]
+            .iter()
+            .any(|s| s.parameter.is_some())
+            .then(|| settings.parameter_document().ok().unwrap_or_default());
+        (
+            document,
+            state.effective(kind, settings, snapshot.as_deref()),
+        )
+    };
     // Larger docks should open up the controls rather than add only empty space.
     let expansion = ((child.available_height() - 220.0) / 200.0).clamp(0.0, 1.0);
     let padding_x = (8.0 + expansion * 4.0).round() as i8;
     let padding_y = (3.0 + expansion * 8.0).round() as i8;
-    let width = ((child.available_width() - 1.0) / 12.0).max(116.0 + expansion * 32.0);
+    let mut width = ((child.available_width() - 1.0) / 12.0).max(116.0 + expansion * 32.0);
+    // Fit the whole starter row in the performance dock when there is room.
+    if state.banks[bank_index(kind)][..6]
+        .iter()
+        .all(|s| s.starter.is_some())
+    {
+        let six = (child.available_width() - 1.) / 6.;
+        if six >= 92. {
+            width = width.min(six);
+        }
+    }
     let row_bounds = Rect::from_min_max(
         child.available_rect_before_wrap().min,
         rect.max - Vec2::splat(1.0),
@@ -508,24 +583,20 @@ fn bar_impl(
                         let start = ui.next_widget_position();
                         let slot = &mut state.banks[bank_index(kind)][i];
                         let strip = Rect::from_min_size(start, Vec2::new(width, row_height));
-                        let header_color = slot
-                            .color
-                            .map(|[r, g, b]| egui::Color32::from_rgba_unmultiplied(r, g, b, slot.color_alpha))
-                            .or_else(|| {
-                                shared.as_ref().and_then(|shared| {
-                                    let panel = shared.lock().unwrap_or_else(|e| e.into_inner());
-                                    slot.signal
-                                        .and_then(|id| {
-                                            panel.bank.channels.iter().find(|d| d.id == id)
-                                        })
-                                        .map(signals::ui::channel_color)
-                                })
-                            })
-                            .unwrap_or(if slot.parameter.is_some() {
-                                theme.accent
-                            } else {
-                                theme.card
+                        let default_color = if slot.parameter.is_some() {
+                            theme.accent
+                        } else {
+                            theme.card
+                        };
+                        let header_color = if let Some(shared) = &shared {
+                            let panel = shared.lock().unwrap_or_else(|e| e.into_inner());
+                            let source = slot.signal.and_then(|id| {
+                                panel.bank.channels.iter().find(|channel| channel.id == id)
                             });
+                            slot.display_color(source, default_color)
+                        } else {
+                            slot.display_color(None, default_color)
+                        };
                         crate::workspace_ui::strip_surface(
                             ui,
                             strip,
@@ -593,17 +664,30 @@ fn bar_impl(
                                     let width = width - 2.0 * f32::from(padding_x);
                                     ui.set_width(width);
                                     ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0 + expansion * 4.0);
-                                    if let Some(p) = slot.parameter.clone() {
+                                    if let Some(mut p) = slot.parameter.clone() {
+                                        // If an extension is unavailable, read back the knob from
+                                        // the first destination whose parameter is installed.
+                                        let mut travel = slot.travel;
+                                        let mut fallback = None;
                                         let component = scene.as_deref().and_then(|components| {
-                                            slot.target.as_ref().and_then(|target| {
-                                                components.iter().find(|c| &c.target == target)
+                                            slot.routes().find_map(|(target, spec, range)| {
+                                                let c = components.iter().find(|c| &c.target == target)?;
+                                                c.base(spec)?;
+                                                travel = range;
+                                                if slot.target.as_ref() != Some(target) {
+                                                    fallback = Some(target.clone());
+                                                    p.clone_from(spec);
+                                                }
+                                                Some(c)
                                             })
                                         });
-                                        let owner = component.map_or_else(
-                                            || if scene.is_some() { "Component unavailable".into() }
-                                                else { kind.label().to_owned() },
-                                            |c| c.label.clone(),
-                                        );
+                                        let owner = if let Some(c) = component {
+                                            c.label.clone()
+                                        } else if scene.is_some() {
+                                            "Component unavailable".into()
+                                        } else {
+                                            kind.label().to_owned()
+                                        };
                                         ui.add_space(expansion * 8.0);
                                         let base = component
                                             .map(|c| &c.document)
@@ -612,15 +696,15 @@ fn bar_impl(
                                             .and_then(serde_json::Value::as_f64)
                                             .unwrap_or(p.default * p.scale)
                                             / p.scale;
-                                        let normalized = p.normalized(base);
+                                        let normalized = travel.position(&p, base);
                                         let current = component
                                             .map_or(&effective, |c| &c.effective)
                                             .iter()
                                             .find(|(key, _)| key == &p.field)
                                             .map_or(base, |(_, v)| *v / p.scale);
                                         let mut value = normalized;
-                                        let (source, color, range) = shared.as_ref().map_or(
-                                            ("Connect…".to_owned(), theme.accent, (0.0, 1.0)),
+                                        let (source, range) = shared.as_ref().map_or(
+                                            ("Connect…".to_owned(), (0.0, 1.0)),
                                             |shared| {
                                                 let panel = shared
                                                     .lock()
@@ -634,11 +718,7 @@ fn bar_impl(
                                                             .find(|d| d.id == id)
                                                     })
                                                     .map_or(
-                                                        (
-                                                            "Connect…".to_owned(),
-                                                            theme.accent,
-                                                            (0.0, 1.0),
-                                                        ),
+                                                        ("Connect…".to_owned(), (0.0, 1.0)),
                                                         |d| {
                                                             let peak = d.influence
                                                                 * if d.input == signals::Input::Lfo
@@ -655,31 +735,25 @@ fn bar_impl(
                                                             } else {
                                                                 0.0
                                                             };
-                                                            (
-                                                                d.name.clone(),
-                                                                signals::ui::channel_color(d),
-                                                                (low, peak),
-                                                            )
+                                                            (d.name.clone(), (low, peak))
                                                         },
                                                     )
                                             },
                                         );
-                                        let color = slot
-                                            .color
-                                            .map(|[r, g, b]| egui::Color32::from_rgba_unmultiplied(r, g, b, slot.color_alpha))
-                                            .unwrap_or(color);
+                                        let color = header_color;
                                         let map = |v: f32| {
                                             slot.output_min
                                                 + (if slot.invert { -v } else { v })
                                                     * (slot.output_max - slot.output_min)
                                         };
                                         let range = (map(range.0), map(range.1));
-                                        if crate::modules::performance::knob(
+                                        let mapping=crate::midi::remote::active(ui);
+                                        let knob=ui.add_enabled_ui(!mapping,|ui|crate::modules::performance::knob(
                                             ui,
                                             "",
                                             &mut value,
-                                            p.normalized(p.default),
-                                            p.normalized(current),
+                                            travel.position(&p, p.default),
+                                            travel.position(&p, current),
                                             &mut slot.depth,
                                             if slot.enabled && slot.signal.is_some() {
                                                 1.0
@@ -690,23 +764,14 @@ fn bar_impl(
                                             theme,
                                             color,
                                             range,
-                                        )
-                                        .changed()
+                                        ));
+                                        if mapping && let Some(component)=scene.as_deref().and_then(|s|s.first()){
+                                            crate::midi::remote::paint(ui,knob.response.rect,crate::midi::remote::Learn::Macro(component.target.clone(),i));
+                                        }
+                                        if knob.inner.changed()
                                         {
                                             if let Some(components) = scene.as_deref_mut() {
-                                                if let Some(component) =
-                                                    slot.target.as_ref().and_then(|target| {
-                                                        components
-                                                            .iter_mut()
-                                                            .find(|c| &c.target == target)
-                                                    })
-                                                {
-                                                    set(
-                                                        &mut component.settings,
-                                                        &p.field,
-                                                        p.value(value) * p.scale,
-                                                    );
-                                                }
+                                                scene::move_knob(slot, components, value);
                                             } else {
                                                 set(settings, &p.field, p.value(value) * p.scale);
                                             }
@@ -754,11 +819,11 @@ fn bar_impl(
                                                     ui.close();
                                                 }
                                             }
-                                            if let Some(target)=&slot.target {
+                                            if let Some(_target) = fallback.as_ref().or(slot.target.as_ref()) {
                                                 crate::dropdown::menu_separator(ui);
-                                                crate::midi::mapping::menu(ui,target,&p);
+                                                crate::midi::mapping::macro_menu(ui,i,slot);
                                                 #[cfg(target_os="macos")]
-                                                crate::controller::menu(ui,target,&p);
+                                                crate::controller::menu(ui,_target,&p);
                                             }
                                         });
                                         ui.horizontal(|ui| {
@@ -781,6 +846,17 @@ fn bar_impl(
                                                     .changed()
                                                 {
                                                     slot.depth = depth / 100.0;
+                                                }
+                                            } else if let Some((kind, label)) = slot.suggested_response()
+                                                && let Some(shared) = &shared
+                                            {
+                                                let add = ui.add_sized(
+                                                    [width, 20.0],
+                                                    egui::Button::new(format!("+ {label}")).frame(false),
+                                                ).help_text(format!("Connect {} from Signals or create it on system audio. {}", kind.label(), kind.description()));
+                                                if add.clicked() {
+                                                    let mut panel = shared.lock().unwrap_or_else(|e| e.into_inner());
+                                                    slot.connect_suggestion(&mut panel.bank);
                                                 }
                                             } else {
                                                 ui.weak("No modulation");
@@ -812,9 +888,9 @@ fn bar_impl(
                         response.clone().help_fallback(|| {
                             let slot = &state.banks[bank_index(kind)][i];
                             if let Some(parameter) = &slot.parameter {
-                                format!("{}\nScene macro {} controls {}. Click to inspect; drag the knob vertically to adjust its manual value. Drag the outer ring for modulation strength, or Shift-drag for fine control. Use the source button to connect a signal. Drag the header to reorder; right-click for names, colors and editing.", slot_title(slot, i), i + 1, parameter.label)
+                                format!("{}\nMacro {} controls {}. Drop another label to link it. Click to edit destinations and ranges, drag the knob vertically to adjust its manual value. Drag the outer ring for modulation strength, or Shift-drag for fine control. Use the source button to connect a signal. Drag the header to reorder; right-click for names, colors and editing.", slot_title(slot, i), i + 1, parameter.label)
                             } else {
-                                format!("Macro {} · empty\nDrag a numeric parameter label from any component’s inspector onto this slot. One macro controls one parameter across the scene. Dropping onto an occupied slot replaces its parameter and keeps its modulation source and strength. Click to inspect; right-click for editing and color.", i + 1)
+                                format!("Macro {} · empty\nDrag a numeric parameter label from this instrument’s inspector onto this slot. Drop more labels to link parameters. Click to inspect; right-click for editing and color.", i + 1)
                             }
                         });
                         // The knob, value and source badge own their input responses.
@@ -856,12 +932,14 @@ fn bar_impl(
                             && let Some(payload) =
                                 egui::DragAndDrop::payload::<ParameterDrag>(ui.ctx())
                         {
+                            let slot = &mut state.banks[bank_index(kind)][i];
                             let accepted = payload.spec.valid()
                                 && if let Some(components) = scene.as_deref() {
-                                    components.iter().any(|c| {
-                                        c.target == payload.context
-                                            && get(&c.settings, &payload.spec.field).is_some()
-                                    })
+                                    !slot.full()
+                                        && !slot.contains(&payload.context, &payload.spec.field)
+                                        && components.iter().any(|c| {
+                                            c.target == payload.context && c.base(&payload.spec).is_some()
+                                        })
                                 } else {
                                     payload.context.pane == pane
                                         && payload.context.kind == kind
@@ -881,10 +959,13 @@ fn bar_impl(
                                 egui::StrokeKind::Inside,
                             );
                             if accepted && ui.input(|input| input.pointer.any_released()) {
-                                state.assign(kind, i, payload.spec.clone());
-                                if scene.is_some() {
-                                    state.banks[bank_index(kind)][i].target =
-                                        Some(payload.context.clone());
+                                if let Some(components) = scene.as_deref() {
+                                    let travel = slot.initial_travel(&payload, |t, p| {
+                                        components.iter().find(|c| &c.target == t)?.base(p)
+                                    });
+                                    slot.add_destination(&payload, travel);
+                                } else {
+                                    state.assign(kind, i, payload.spec.clone());
                                 }
                                 egui::DragAndDrop::take_payload::<ParameterDrag>(ui.ctx());
                             }

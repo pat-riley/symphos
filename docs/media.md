@@ -23,7 +23,7 @@ save.
 
 You can copy additional media files directly into Assets before opening a project. Symphos discovers supported file types in that folder on open and includes them in the Media browser. It discovers manually added files only when the folder contains one Symphos JSON document, including renamed project folders. Save records their media identities. Discovery skips symbolic links and generated file copies that are already managed by Symphos.
 
-Importing media streams original bytes to the local Symphos media cache. The source file can then be moved or deleted. This also lets a new, unsaved project retain its imports across workspace recovery. A saved project holds its own copy independent of that cache. Media remains in the project library when scenes are removed or a visualizer is replaced. Image and video pane settings retain stable references across scene changes. A missing file is represented by its saved reference and can be restored by reimporting an identical original.
+Importing media copies the original bytes into the shared [User Library](library.md). You can move the original file after import. Using media in a pane or choosing **Add to current project** retains it for project save. A saved project holds its own copy independent of that cache. Media remains in the project library when scenes are removed or a visualizer is replaced. Image and video pane settings retain stable references across scene changes. A missing file is represented by its saved reference and can be restored by reimporting an identical original.
 
 On macOS, image panes support PNG, JPEG, BMP, HEIC, TIFF and WebP using native or bundled decoders. Video panes use AVFoundation for compatible movie files and support animated GIF playback. The library can also retain original texture and audio files for later use. Audio track playback and routing from media files are planned.
 
@@ -33,11 +33,10 @@ For backup or transfer, copy the entire project folder, including Assets. Copyin
 
 ## Image and video panes
 
-Open **Media** from the left toolbar and choose **Import media…**. Recent assets
-show a thumbnail when the decoder can read them. Drag an image or movie into the
-middle of a pane to replace it, or drag it to an edge to split the canvas. You
-can also double-click a media item or choose **Add selected to canvas**. The new
-component participates in the Mixer and Master output automatically.
+Open **Browser → Media** and choose **Import media…**. Double-click an
+image or video filename to create a pane. Drag it onto the middle of a pane
+to replace it, or to an edge to split the canvas. The new component participates
+in the Mixer and Master output automatically.
 
 The Video inspector has Play/Pause, Restart, Stop, a position scrubber, speed
 (0.05×–4×), reverse, trim-in and trim-out percentages, and repeat modes Once,

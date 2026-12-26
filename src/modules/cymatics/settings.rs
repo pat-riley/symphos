@@ -1,6 +1,7 @@
 use super::*;
 macro_rules! settings {
  ($($field:ident: $default:expr, $min:expr, $max:expr, $section:literal, $label:literal, $help:literal;)*) => {
+ #[derive(symphos_motion::ClipMotion)]
  #[derive(Clone,Debug,PartialEq,serde::Serialize,serde::Deserialize)]
  #[serde(default)]
  pub(crate) struct CymaticsSettings {

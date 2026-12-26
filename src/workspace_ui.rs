@@ -9,11 +9,11 @@ use crate::{
 use eframe::egui::{self, Align, Color32, FontId, Layout, Rect, RichText, Sense, Stroke, Vec2};
 
 pub const NAV_CONTROL_HEIGHT: f32 = 26.0;
-pub const NAV_PADDING: f32 = 8.0;
+pub const NAV_PADDING: f32 = 5.0;
 pub const NAV_HEIGHT: f32 = NAV_CONTROL_HEIGHT + 2.0 * NAV_PADDING;
 
-pub const TOOL_RAIL_WIDTH: f32 = 44.0;
-const TOOL_SIZE: f32 = 32.0;
+mod library;
+pub(crate) use library::Cursor as BrowserCursor;
 
 // Package-backed metadata is independent of legacy enum/macro-bank ordering.
 fn component_groups() -> &'static [(String, Vec<ModuleKind>)] {
@@ -31,7 +31,7 @@ fn sidebar_blend(a: Color32, b: Color32, amount: f32) -> Color32 {
     )
 }
 pub(crate) fn dock_inset(show_gaps: bool) -> f32 {
-    if show_gaps { 8.0 } else { 0.0 }
+    if show_gaps { workspace::GAP } else { 0.0 }
 }
 
 pub fn dock_style(ui: &mut egui::Ui) {
@@ -133,6 +133,26 @@ pub(crate) fn inline_strip_name(
     focus: &mut bool,
     color: Color32,
 ) -> Option<bool> {
+    inline_name_field(
+        ui,
+        rect,
+        name,
+        focus,
+        color,
+        80,
+        crate::workspace::valid_name,
+    )
+}
+
+pub(crate) fn inline_name_field(
+    ui: &mut egui::Ui,
+    rect: Rect,
+    name: &mut String,
+    focus: &mut bool,
+    color: Color32,
+    limit: usize,
+    validate: impl FnOnce(&str) -> bool,
+) -> Option<bool> {
     ui.painter().rect_filled(rect, 0.0, color);
     let id = ui.id().with("inline-strip-name");
     let starting = *focus;
@@ -148,7 +168,7 @@ pub(crate) fn inline_strip_name(
         rect.shrink2(Vec2::new(3.0, 3.0)),
         egui::TextEdit::singleline(name)
             .id(id)
-            .char_limit(80)
+            .char_limit(limit)
             .font(FontId::proportional(12.0))
             .desired_width(f32::INFINITY),
     );
@@ -165,7 +185,7 @@ pub(crate) fn inline_strip_name(
         }
         *focus = false;
     }
-    let valid = crate::workspace::valid_name(name);
+    let valid = validate(name);
     if escape || enter {
         ui.input_mut(|input| {
             input.consume_key(egui::Modifiers::NONE, egui::Key::Escape);
@@ -435,97 +455,30 @@ pub fn navigation_surface(ui: &egui::Ui, rect: Rect, theme: &AppTheme) {
     );
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum BrowserTab {
     #[default]
     Visualizers,
+    Presets,
+    User,
+    Collection(u8),
+    Project,
     Media,
-    Layers,
     Colors,
-    Scenes,
 }
 
-pub struct ToolRailResponse {
-    pub visualizers: egui::Response,
-    pub media: egui::Response,
-    pub layers: egui::Response,
-    pub colors: egui::Response,
-    pub scenes: egui::Response,
+/// The library shares one surface across the search bar, lists and controls.
+/// Keep the normal hover, focus and selection feedback.
+fn browser_style(ui: &mut egui::Ui, theme: &AppTheme) {
+    inspector_controls_style(ui, theme);
+    let visuals = ui.visuals_mut();
+    let base = navigation_color(theme);
+    visuals.panel_fill = base;
+    visuals.text_edit_bg_color = Some(base);
+    visuals.widgets.inactive.bg_fill = base;
+    visuals.widgets.inactive.weak_bg_fill = base;
 }
 
-/// Persistent tools share a single resizable drawer.
-pub fn tool_rail(
-    ui: &mut egui::Ui,
-    rect: Rect,
-    browser_open: bool,
-    tab: BrowserTab,
-    theme: &AppTheme,
-) -> ToolRailResponse {
-    ui.painter().rect_filled(rect, 0.0, navigation_color(theme));
-    ui.painter().vline(
-        rect.right(),
-        rect.y_range(),
-        Stroke::new(1.0, theme.foreground.gamma_multiply(0.14)),
-    );
-    let mut tool = |index, icon, selected, description, label| {
-        let control = Rect::from_min_size(
-            rect.min
-                + Vec2::new(
-                    (TOOL_RAIL_WIDTH - TOOL_SIZE) * 0.5,
-                    NAV_PADDING + index as f32 * (TOOL_SIZE + 8.0),
-                ),
-            Vec2::splat(TOOL_SIZE),
-        );
-        if selected {
-            ui.painter()
-                .rect_filled(control, 5.0, theme.foreground.gamma_multiply(0.07));
-        }
-        let mut tools = navigation_region(ui, control, label, theme);
-        tools.set_clip_rect(rect.intersect(ui.clip_rect()));
-        let response = icons::toolbar_toggle(&mut tools, icon, selected, TOOL_SIZE, description);
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
-        response
-    };
-    ToolRailResponse {
-        visualizers: tool(
-            0,
-            Icon::Plus,
-            browser_open && tab == BrowserTab::Visualizers,
-            "Add a visualizer · Cmd/Ctrl+Shift+A",
-            "Add a visualizer",
-        ),
-        media: tool(
-            1,
-            Icon::Media,
-            browser_open && tab == BrowserTab::Media,
-            "Project media · Import images, videos and audio",
-            "Project media",
-        ),
-        colors: tool(
-            3,
-            Icon::Palette,
-            browser_open && tab == BrowserTab::Colors,
-            "Colors · Edit and save gradients",
-            "Colors",
-        ),
-        scenes: tool(
-            4,
-            Icon::GridView,
-            browser_open && tab == BrowserTab::Scenes,
-            "Scenes · Launch, arrange and save scenes",
-            "Scenes",
-        ),
-        layers: tool(
-            2,
-            Icon::Strata,
-            browser_open && tab == BrowserTab::Layers,
-            "Layers · Compose panes for output and recording",
-            "Layers",
-        ),
-    }
-}
-
-/// Shared drawer chrome and body clipping for the Visualizers and Media tools.
 pub fn browser_frame(
     ui: &mut egui::Ui,
     rect: Rect,
@@ -533,7 +486,7 @@ pub fn browser_frame(
     title: &str,
 ) -> (egui::Ui, bool) {
     let mut child = ui.new_child(egui::UiBuilder::new().id_salt(title).max_rect(rect));
-    inspector_style(&mut child, theme);
+    browser_style(&mut child, theme);
     let mut clip = rect.intersect(ui.clip_rect());
     clip.max.x -= 4.0;
     child.set_clip_rect(clip);
@@ -601,6 +554,7 @@ pub enum MediaPayload {
 #[derive(Clone, Debug)]
 pub enum DragPayload {
     Component(ModuleKind),
+    Preset(String),
     Media(MediaPayload),
     Pane(usize),
     Mixer(Option<usize>),
@@ -617,7 +571,7 @@ impl Scope {
         match self {
             Self::View => "Full views",
             Self::Layout => "Layouts",
-            Self::Component => "Components",
+            Self::Component => "Instrument presets",
         }
     }
     fn matches(self, content: &PresetContent) -> bool {
@@ -631,7 +585,17 @@ impl Scope {
 }
 pub enum Action {
     Apply(String),
+    Favorite(String),
     Add(ModuleKind),
+    ExportInstrument(String),
+    NewPresetPane(String),
+    ReplacePreset(String),
+    Tag(String, u8),
+    EditCollection(u8, Option<String>),
+    PickMedia(MediaPayload),
+    AddMedia(MediaPayload),
+    Collect(crate::media::files::AssetRef),
+    Keep(crate::media::files::AssetRef),
     Save(String, Scope, String),
     Rename(String, String, String),
     Delete(String),
@@ -644,15 +608,20 @@ struct SaveDialog {
 }
 #[derive(Default)]
 pub struct Manager {
+    browser: library::Browser,
+    pub(crate) instrument_id: Option<String>,
+    pub(crate) external_id: Option<String>,
     presets_open: bool,
     pub library_open: bool,
     pub browser_tab: BrowserTab,
     preset_search: String,
+    favorites_only: bool,
     scope: Option<Scope>,
     save: Option<SaveDialog>,
     rename: Option<(String, String, String)>,
     last_suggested_name: Option<String>,
     delete: Option<String>,
+    delete_collection: Option<u8>,
 }
 impl Manager {
     pub(crate) fn begin_save(&mut self, storage: &Storage, scope: Scope) {
@@ -668,24 +637,36 @@ impl Manager {
             note: storage
                 .presets
                 .iter()
-                .find(|p| p.id == storage.active)
+                .find(|p| {
+                    !p.factory()
+                        && scope.matches(&p.content)
+                        && p.id
+                            == if scope == Scope::Component {
+                                self.instrument_id.as_deref().unwrap_or("")
+                            } else {
+                                &storage.active
+                            }
+                })
                 .map_or_else(String::new, |p| p.note.clone()),
         });
     }
     pub fn finish_save(&mut self) {
         self.save = None;
-    }
-    pub fn toggle_browser(&mut self, tab: BrowserTab) {
-        self.library_open = !self.library_open || self.browser_tab != tab;
-        self.browser_tab = tab;
+        self.presets_open = false;
     }
     pub fn open_presets(&mut self, scope: Scope) {
+        self.favorites_only = false;
+        self.preset_search.clear();
         self.presets_open = true;
         self.scope = Some(scope);
     }
 
     pub fn modal_open(&self) -> bool {
-        self.presets_open || self.save.is_some() || self.rename.is_some() || self.delete.is_some()
+        self.presets_open
+            || self.save.is_some()
+            || self.rename.is_some()
+            || self.delete.is_some()
+            || self.delete_collection.is_some()
     }
     fn preset_catalog(
         &mut self,
@@ -697,69 +678,98 @@ impl Manager {
         let current_scope = self.scope.unwrap_or(Scope::View);
         let mut scope = current_scope;
         ui.horizontal(|ui| {
-            for tab in [Scope::View, Scope::Layout, Scope::Component] {
-                ui.selectable_value(&mut scope, tab, tab.label());
+            if scope == Scope::Component {
+                ui.strong(selected_kind.label());
+            } else {
+                for tab in [Scope::Layout, Scope::View] {
+                    ui.selectable_value(&mut scope, tab, tab.label());
+                }
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.button("Save preset…").clicked() {
+                if ui
+                    .button(match scope {
+                        Scope::Layout => "Save layout…",
+                        Scope::View => "Save full view…",
+                        Scope::Component => "Save preset…",
+                    })
+                    .clicked()
+                {
                     self.begin_save(storage, scope);
                 }
             });
         });
         if scope != current_scope {
+            self.favorites_only = false;
             self.preset_search.clear();
         }
         self.scope = Some(scope);
-        ui.add_sized(
-            [ui.available_width(), 24.0],
-            egui::TextEdit::singleline(&mut self.preset_search).hint_text("Search presets…"),
-        );
+        ui.horizontal(|ui| {
+            ui.add_sized(
+                [(ui.available_width() - 88.).max(80.), 24.],
+                egui::TextEdit::singleline(&mut self.preset_search)
+                    .hint_text("Search names and notes…"),
+            );
+            ui.toggle_value(&mut self.favorites_only, "Favorites");
+        });
         ui.separator();
         let query = self.preset_search.trim().to_lowercase();
-        let candidates: Vec<_> = storage
-            .presets
-            .iter()
-            .filter(|p| {
-                scope.matches(&p.content)
-                    && (p.name.to_lowercase().contains(&query)
-                        || p.note.to_lowercase().contains(&query))
-            })
-            .collect();
-        let compatible = |p: &Preset| match &p.content {
-            PresetContent::Component(settings) => settings.kind() == selected_kind,
-            _ => true,
+        let mut candidates = if scope == Scope::Component {
+            storage.instrument_presets(selected_kind, self.external_id.as_deref())
+        } else {
+            let mut list: Vec<_> = storage
+                .presets
+                .iter()
+                .filter(|p| scope.matches(&p.content))
+                .collect();
+            list.sort_by_key(|p| p.factory());
+            list
         };
-        let matches: Vec<_> = candidates
-            .iter()
-            .copied()
-            .filter(|p| compatible(p))
-            .collect();
+        if self.favorites_only {
+            candidates.retain(|p| storage.favorites.contains(&p.id));
+        }
+        candidates.retain(|p| {
+            query.is_empty()
+                || p.name.to_lowercase().contains(&query)
+                || p.note.to_lowercase().contains(&query)
+        });
+        let active = if scope == Scope::Component {
+            self.instrument_id.as_deref().unwrap_or("")
+        } else {
+            &storage.active
+        };
         ui.horizontal(|ui| {
             ui.weak(format!("{} presets", candidates.len()));
+            if ui.available_width() > 330. {
+                ui.weak("·  Right-click for favorites and options");
+            }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui
-                    .add_enabled(!matches.is_empty(), egui::Button::new("›"))
+                    .add_enabled(!candidates.is_empty(), egui::Button::new("›"))
                     .help_text("Next preset in this category")
                     .clicked()
                 {
-                    actions.push(Action::Apply(cycle(&matches, &storage.active, 1)));
+                    actions.push(Action::Apply(cycle(&candidates, active, 1)));
                 }
                 if ui
-                    .add_enabled(!matches.is_empty(), egui::Button::new("‹"))
+                    .add_enabled(!candidates.is_empty(), egui::Button::new("‹"))
                     .help_text("Previous preset in this category")
                     .clicked()
                 {
-                    actions.push(Action::Apply(cycle(&matches, &storage.active, -1)));
+                    actions.push(Action::Apply(cycle(&candidates, active, -1)));
                 }
             });
         });
         egui::ScrollArea::vertical()
             .id_salt("visual-preset-catalog")
             .auto_shrink([false, false])
-            .max_height((ui.ctx().content_rect().height() - 250.0).clamp(160.0, 560.0))
+            .max_height((ui.ctx().content_rect().height() - 198.0).clamp(120.0, 560.0))
             .show(ui, |ui| {
                 if candidates.is_empty() {
-                    ui.weak("No matching presets.");
+                    ui.weak(if self.favorites_only {
+                        "Right-click a preset and choose Add to favorites."
+                    } else {
+                        "No matching presets."
+                    });
                 }
                 for is_factory in [false, true] {
                     let items: Vec<_> = candidates
@@ -778,101 +788,44 @@ impl Manager {
                         ui.horizontal_top(|ui| {
                             ui.spacing_mut().item_spacing.x = 6.0;
                             for preset in row {
-                                let is_compatible = compatible(preset);
-                                let selected = storage.active == preset.id;
-                                let response =
-                                    preset_card(ui, preset, width, is_compatible, selected);
-                                if response.clicked() && is_compatible {
+                                let selected = active == preset.id;
+                                let favorite = storage.favorites.contains(&preset.id);
+                                let response = preset_card(ui, preset, width, selected, favorite);
+                                if response.clicked() {
                                     actions.push(Action::Apply(preset.id.clone()));
                                     self.presets_open = false;
                                 }
-                                if !preset.factory() {
-                                    crate::dropdown::context_popup(
-                                        ui,
-                                        egui::Popup::context_menu(&response),
-                                    )
-                                    .show(|ui| {
-                                        if ui.button("Manage preset…").clicked() {
-                                            self.rename = Some((
-                                                preset.id.clone(),
-                                                preset.name.clone(),
-                                                preset.note.clone(),
-                                            ));
-                                            ui.close();
-                                        }
-                                    });
-                                }
-                            }
-                        });
-                    }
-                }
-            });
-        actions
-    }
-    pub fn library(
-        &mut self,
-        ui: &mut egui::Ui,
-        rect: Rect,
-        theme: &AppTheme,
-        can_add: bool,
-    ) -> Vec<Action> {
-        let mut actions = Vec::new();
-        let (mut child, close) = browser_frame(ui, rect, theme, "Visualizers");
-        if close {
-            self.library_open = false;
-        }
-        egui::ScrollArea::vertical().id_salt("component-results").auto_shrink([false, false]).show(&mut child, |ui| {
-            ui.spacing_mut().item_spacing.y = 0.0;
-            for (index, (category, kinds)) in component_groups().iter().filter(|(_,kinds)| kinds.iter().copied().any(crate::visualizer_catalog::season::available)).enumerate() {
-                let category = category.as_str();
-                if index > 0 {
-                    sidebar_rule(ui, rect);
-                }
-                ui.scope(|ui| {
-                    ui.spacing_mut().button_padding = Vec2::new(10.0, 12.0);
-                    ui.spacing_mut().indent = 26.0;
-                    ui.visuals_mut().collapsing_header_frame = true;
-                    let widgets = &mut ui.visuals_mut().widgets;
-                    for widget in [&mut widgets.inactive, &mut widgets.hovered, &mut widgets.active, &mut widgets.open] {
-                        widget.bg_stroke = Stroke::NONE;
-                        widget.weak_bg_fill = Color32::TRANSPARENT;
-                    }
-                    egui::CollapsingHeader::new(RichText::new(category).strong())
-                        .id_salt(("visualizer-category", category))
-                        .default_open(true)
-                        .show_unindented(ui, |ui| {
-                            for kind in kinds.iter().copied().filter(|k| crate::visualizer_catalog::season::available(*k)) {
-                                ui.push_id(crate::visualizer_catalog::builtin().descriptor(kind).id.as_str(), |ui| {
-                                    let (row, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 34.0), Sense::click_and_drag());
-                                    let response = drag_cursor(response);
-                                    if response.hovered() || response.dragged() { ui.painter().rect_filled(row, 0.0, ui.visuals().widgets.noninteractive.bg_fill); }
-                                    let badge = Rect::from_center_size(egui::pos2(row.left() + 20.0, row.center().y), Vec2::splat(20.0));
-                                    icons::paint(ui, badge, kind.icon(), theme.foreground);
-                                    let labels = Rect::from_min_max(egui::pos2(badge.right() + 9.0, row.top()),
-                                        egui::pos2(row.right() - 32.0, row.bottom()));
-                                    // Paint labels without child widgets so the whole row keeps
-                                    // its click/drag interaction, including directly over text.
-                                    let mut job = egui::text::LayoutJob::simple(kind.label().into(), FontId::proportional(12.0), theme.foreground, labels.width());
-                                    job.wrap.max_rows = 1;
-                                    let galley = ui.painter().layout_job(job);
-                                    let position = egui::pos2(labels.left(), labels.center().y - galley.size().y * 0.5);
-                                    ui.painter_at(labels).galley(position, galley, theme.foreground);
-                                    paint_drag_grip(ui, Rect::from_center_size(egui::pos2(row.right() - 18.0, row.center().y), Vec2::splat(16.0)), theme.muted);
-                                    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, format!("Add {}", kind.label())));
-                                    response.dnd_set_drag_payload(DragPayload::Component(kind));
-                                    if response.clicked() && can_add { actions.push(Action::Add(kind)); }
-                                    response.help_text(format!("{} Drag to a pane edge to add, or its center to replace. Click to add beside the selected pane.", kind.description()));
+                                crate::dropdown::context_popup(
+                                    ui,
+                                    egui::Popup::context_menu(&response),
+                                )
+                                .show(|ui| {
+                                    if ui
+                                        .button(if favorite {
+                                            "Remove from favorites"
+                                        } else {
+                                            "Add to favorites"
+                                        })
+                                        .clicked()
+                                    {
+                                        actions.push(Action::Favorite(preset.id.clone()));
+                                        ui.close();
+                                    }
+                                    if !preset.factory() && ui.button("Manage preset…").clicked()
+                                    {
+                                        self.rename = Some((
+                                            preset.id.clone(),
+                                            preset.name.clone(),
+                                            preset.note.clone(),
+                                        ));
+                                        ui.close();
+                                    }
                                 });
                             }
                         });
-                });
-            }
-            sidebar_rule(ui, rect);
-            egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 12)).show(ui, |ui| {
-                ui.label(RichText::new(if can_add { "Drag to a pane edge to split, or its center to replace." }
-                    else { "16 panes are open. Close one to add, or drag to replace." }).size(11.0).weak());
+                    }
+                }
             });
-        });
         actions
     }
     pub fn dialogs(
@@ -882,11 +835,34 @@ impl Manager {
         selected_kind: ModuleKind,
     ) -> Vec<Action> {
         let mut actions = Vec::new();
+        if let Some(i) = self.delete_collection {
+            let mut delete = false;
+            let mut cancel = false;
+            let dialog = egui::Modal::new(egui::Id::new("delete-collection")).show(ctx, |ui| {
+                ui.set_width(320.);
+                ui.heading(format!("Delete “{}”?", library::name(storage, i)));
+                ui.label("This removes the collection and its tags. Your presets, media and other collections stay intact.");
+                ui.horizontal(|ui| {
+                    delete = ui.button("Delete collection").clicked();
+                    cancel = ui.button("Cancel").clicked();
+                });
+            });
+            if delete {
+                actions.push(Action::EditCollection(i, None));
+                if self.browser_tab == BrowserTab::Collection(i) {
+                    self.change_location(BrowserTab::Visualizers);
+                }
+            }
+            if delete || cancel || dialog.should_close() {
+                self.delete_collection = None;
+            }
+        }
         if self.presets_open {
             let width = (ctx.content_rect().width() - 72.0).clamp(360.0, 760.0);
             let response = egui::Modal::new(egui::Id::new("visual-preset-catalog-dialog"))
                 .area(
                     egui::Modal::default_area(egui::Id::new("visual-preset-catalog-dialog"))
+                        .default_height((ctx.content_rect().height() - 48.).clamp(310., 714.))
                         .fade_in(false),
                 )
                 .frame(
@@ -907,16 +883,14 @@ impl Manager {
                     ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
                     ui.style_mut().override_font_id = Some(FontId::proportional(12.0));
                     ui.horizontal(|ui| {
-                        ui.strong("Visual presets");
+                        ui.strong(if self.scope == Some(Scope::Component) {
+                            "Instrument presets"
+                        } else {
+                            "Layouts & full views"
+                        });
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if icons::sized_button(
-                                ui,
-                                Icon::Close,
-                                false,
-                                24.0,
-                                "Close visual presets",
-                            )
-                            .clicked()
+                            if icons::sized_button(ui, Icon::Close, false, 24.0, "Close browser")
+                                .clicked()
                             {
                                 self.presets_open = false;
                             }
@@ -935,7 +909,11 @@ impl Manager {
             let response =
                 egui::Modal::new(egui::Id::new("save-workspace-preset")).show(ctx, |ui| {
                     ui.set_width(360.0);
-                    ui.heading("Save preset");
+                    ui.heading(match save.scope {
+                        Scope::Component => format!("Save {} preset", selected_kind.label()),
+                        Scope::Layout => "Save layout".into(),
+                        Scope::View => "Save full view".into(),
+                    });
                     ui.small("Creates a new preset. Earlier saves stay in the library.");
                     ui.label("Name");
                     let name_field = ui.add(
@@ -949,21 +927,11 @@ impl Manager {
                     }
                     let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
                     let editing_note = crate::scenes::note_field(ui, &mut save.note).has_focus();
-                    ui.radio_value(
-                        &mut save.scope,
-                        Scope::Layout,
-                        "Layout only — pane placement and sizes",
-                    );
-                    ui.radio_value(
-                        &mut save.scope,
-                        Scope::View,
-                        "Full view — layout and component settings",
-                    );
-                    ui.radio_value(
-                        &mut save.scope,
-                        Scope::Component,
-                        format!("Component — {} settings", selected_kind.label()),
-                    );
+                    ui.weak(match save.scope {
+                        Scope::Component => "Only this instrument’s settings",
+                        Scope::Layout => "Pane placement and sizes only",
+                        Scope::View => "Pane layout, instruments, background and macros",
+                    });
                     let name = save.name.trim();
                     let duplicate = storage.presets.iter().any(|p| {
                         p.name.eq_ignore_ascii_case(name) && save.scope.matches(&p.content)
@@ -1086,10 +1054,10 @@ fn preset_card(
     ui: &mut egui::Ui,
     preset: &Preset,
     width: f32,
-    compatible: bool,
     selected: bool,
+    favorite: bool,
 ) -> egui::Response {
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 110.0), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 104.0), Sense::hover());
     let response = ui.interact(
         rect,
         ui.id().with(("preset-card", &preset.id)),
@@ -1101,7 +1069,7 @@ fn preset_card(
         return response;
     }
     let visuals = ui.visuals();
-    let fill = if (response.hovered() && compatible) || selected {
+    let fill = if response.hovered() || selected {
         visuals.widgets.hovered.bg_fill
     } else {
         visuals.widgets.inactive.bg_fill
@@ -1120,7 +1088,7 @@ fn preset_card(
     );
     let preview = Rect::from_min_max(
         rect.min + Vec2::splat(6.0),
-        egui::pos2(rect.right() - 6.0, rect.top() + 64.0),
+        egui::pos2(rect.right() - 6.0, rect.top() + 58.0),
     );
     ui.painter()
         .rect_filled(preview, 2.0, visuals.extreme_bg_color);
@@ -1132,13 +1100,67 @@ fn preset_card(
             preview.shrink(3.0),
             visuals.selection.bg_fill,
         );
+    } else if let Some(index) = preset
+        .id
+        .strip_prefix("factory:pack:")
+        .and_then(|i| i.parse().ok())
+    {
+        let image = crate::scenes::packs::thumbnail(ui, index);
+        ui.painter().image(
+            image.id(),
+            preview,
+            Rect::from_min_max(egui::Pos2::ZERO, egui::Pos2::new(1., 1.)),
+            Color32::WHITE,
+        );
     } else if let PresetContent::Component(settings) = &preset.content {
+        use crate::colors::Palette;
+        let palette = match preset.id.rsplit(':').next() {
+            Some("studio") if preset.factory() => Some(settings.studio_palette()),
+            Some("aurora") if preset.factory() => Some(Palette::Aurora),
+            Some("ember") if preset.factory() => Some(Palette::Ember),
+            _ => None,
+        };
+        let mut color = visuals.selection.bg_fill;
+        if let Some(palette) = palette {
+            let gradient = palette.gradient(&AppTheme::default());
+            color = gradient.color(0.72);
+            let strip = Rect::from_min_max(
+                egui::pos2(preview.left(), preview.bottom() - 5.),
+                preview.max,
+            );
+            for i in 0..64 {
+                let x = strip.left() + strip.width() * i as f32 / 64.;
+                ui.painter().rect_filled(
+                    Rect::from_min_size(
+                        egui::pos2(x, strip.top()),
+                        Vec2::new(strip.width() / 64. + 0.5, strip.height()),
+                    ),
+                    0.,
+                    gradient.color(i as f32 / 63.),
+                );
+            }
+        }
         icons::paint(
             ui,
-            Rect::from_center_size(preview.center(), Vec2::splat(34.0)),
+            Rect::from_center_size(preview.center() - Vec2::new(0., 2.), Vec2::splat(38.0)),
             settings.kind().icon(),
-            visuals.selection.bg_fill,
+            color,
         );
+    }
+    if favorite {
+        let center = preview.right_top() + egui::vec2(-11., 11.);
+        ui.painter()
+            .circle_filled(center, 9., Color32::from_black_alpha(188));
+        let points: Vec<_> = (0..10)
+            .map(|i| {
+                let angle = i as f32 * std::f32::consts::PI / 5. - std::f32::consts::FRAC_PI_2;
+                center + Vec2::angled(angle) * if i % 2 == 0 { 6.5 } else { 3. }
+            })
+            .collect();
+        ui.painter().add(egui::Shape::closed_line(
+            points,
+            Stroke::new(1.4, visuals.selection.bg_fill),
+        ));
     }
     let name_rect = Rect::from_min_max(
         egui::pos2(rect.left() + 6.0, preview.bottom() + 4.0),
@@ -1146,21 +1168,15 @@ fn preset_card(
     );
     let detail_rect = name_rect.translate(Vec2::new(0.0, 19.0));
     let detail = match &preset.content {
+        PresetContent::Component(_) if !preset.note.is_empty() => {
+            preset.note.lines().next().unwrap_or_default()
+        }
         PresetContent::Component(settings) => settings.kind().label(),
         PresetContent::View { .. } => "Full view",
         PresetContent::Layout(_) => "Layout",
     };
     for (label, area, color, size) in [
-        (
-            &*preset.name,
-            name_rect,
-            if compatible {
-                visuals.text_color()
-            } else {
-                visuals.weak_text_color()
-            },
-            12.0,
-        ),
+        (&*preset.name, name_rect, visuals.text_color(), 12.0),
         (detail, detail_rect, visuals.weak_text_color(), 10.0),
     ] {
         let galley = egui::WidgetText::from(label).into_galley(
@@ -1176,16 +1192,19 @@ fn preset_card(
         );
     }
     response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::Button, compatible, selected, &preset.name)
+        egui::WidgetInfo::selected(egui::WidgetType::Button, true, selected, &preset.name)
     });
-    response.help_text(if compatible {
-        format!("{}\n{}\nClick to apply.", preset.name, preset.note)
-    } else {
-        "Select a pane with this component type to apply the preset.".into()
-    })
+    response.help_text(format!(
+        "{}\n{}\nClick to apply · Right-click for options.",
+        preset.name, preset.note
+    ))
 }
-fn cycle(presets: &[&Preset], active: &str, delta: isize) -> String {
-    let current = presets.iter().position(|p| p.id == active).unwrap_or(0);
+pub(crate) fn cycle(presets: &[&Preset], active: &str, delta: isize) -> String {
+    let Some(current) = presets.iter().position(|p| p.id == active) else {
+        return presets[if delta > 0 { 0 } else { presets.len() - 1 }]
+            .id
+            .clone();
+    };
     let next = (current as isize + delta).rem_euclid(presets.len() as isize) as usize;
     presets[next].id.clone()
 }
@@ -1241,8 +1260,10 @@ pub fn drag_grip(ui: &mut egui::Ui, id: usize) -> egui::Response {
     let color = ui.visuals().weak_text_color();
     paint_drag_grip(ui, rect, color);
     response.dnd_set_drag_payload(DragPayload::Pane(id));
+    #[cfg(test)]
+    ui.data_mut(|d| d.insert_temp(egui::Id::new(("scene-grip", id)), rect));
     drag_cursor(response).help_text(
-        "Drag this pane to an edge to move it, or onto another pane's center to swap positions.",
+        "Drag to an edge to move, to another pane to swap, or to the Scenes grid to save a clip.",
     )
 }
 
@@ -1275,11 +1296,12 @@ mod tests {
     use super::*;
     use eframe::egui::Pos2;
     #[test]
-    fn visual_preset_catalog_cards_apply_from_search_and_nonmatching_components_stay_disabled() {
+    fn instrument_search_only_shows_compatible_presets_and_applies_the_chosen_card() {
         let dir =
             std::env::temp_dir().join(format!("symphos-visual-catalog-{}", std::process::id()));
         let mut storage = Storage::new(dir);
         storage.presets.push(Preset {
+            performance: None,
             id: "example-component".into(),
             name: "Example waveform".into(),
             note: String::new(),
@@ -1309,6 +1331,13 @@ mod tests {
             actions
         };
         draw(&mut manager, ModuleKind::Waterfall, vec![]);
+        assert!(
+            ctx.data(
+                |d| d.get_temp::<Rect>(egui::Id::new(("visual-preset-rect", "example-component")))
+            )
+            .is_none()
+        );
+        draw(&mut manager, ModuleKind::Waveform, vec![]);
         let rect = ctx
             .data(|d| {
                 d.get_temp::<Rect>(egui::Id::new(("visual-preset-rect", "example-component")))
@@ -1321,16 +1350,11 @@ mod tests {
             button: egui::PointerButton::Primary,
             modifiers: egui::Modifiers::NONE,
         };
-        assert!(
-            draw(
-                &mut manager,
-                ModuleKind::Waterfall,
-                vec![egui::Event::PointerMoved(pos), pointer(true)]
-            )
-            .is_empty()
+        draw(
+            &mut manager,
+            ModuleKind::Waveform,
+            vec![egui::Event::PointerMoved(pos), pointer(true)],
         );
-        assert!(draw(&mut manager, ModuleKind::Waterfall, vec![pointer(false)]).is_empty());
-        draw(&mut manager, ModuleKind::Waveform, vec![pointer(true)]);
         assert!(
             matches!(draw(&mut manager,ModuleKind::Waveform,vec![pointer(false)]).as_slice(),[Action::Apply(id)] if id=="example-component")
         );
@@ -1421,6 +1445,7 @@ mod tests {
     fn component_drawer_exposes_every_registered_visualizer() {
         let ctx = egui::Context::default();
         let mut manager = Manager::default();
+        let storage = Storage::new(std::path::PathBuf::new());
         let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(300.0, 1800.0));
         let mut output = ctx.run_ui(
             egui::RawInput {
@@ -1428,7 +1453,7 @@ mod tests {
                 ..Default::default()
             },
             |ui| {
-                manager.library(ui, rect, &AppTheme::default(), true);
+                manager.results(ui, rect, &AppTheme::default(), &storage, None, None);
             },
         );
         for kind in ModuleKind::ALL {
@@ -1443,6 +1468,7 @@ mod tests {
             ctx.style_mut_of(theme, |style| style.animation_time = 0.0);
         }
         let mut manager = Manager::default();
+        let storage = Storage::new(std::path::PathBuf::new());
         let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(300.0, 1800.0));
         let mut frame = |events| {
             let mut output = ctx.run_ui(
@@ -1452,7 +1478,7 @@ mod tests {
                     ..Default::default()
                 },
                 |ui| {
-                    manager.library(ui, rect, &AppTheme::default(), true);
+                    manager.results(ui, rect, &AppTheme::default(), &storage, None, None);
                 },
             );
             output.textures_delta.clear();

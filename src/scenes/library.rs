@@ -3,8 +3,10 @@ use super::{Book, Scene, valid_name};
 use crate::{help::HoverHelp, project::SceneState};
 use egui::{Rect, Vec2};
 mod view;
+use super::launcher::{Launcher, col, row};
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, path::Path};
+pub(crate) use view::TrackHeader;
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Preview {
@@ -97,6 +99,8 @@ impl Presets {
                     && s.id < self.next_id
                     && ids.insert(s.id)
                     && valid_name(&s.name)
+                    && s.launch.valid()
+                    && s.fade_seconds.is_none_or(|v| (0.0..=2.0).contains(&v))
                     && super::valid_note(&s.note)
                     && s.state.validate()
                     && s.preview.as_ref().is_none_or(Preview::valid)
@@ -132,7 +136,11 @@ impl Presets {
             id,
             name: name.trim().into(),
             note: String::new(),
+            color: None,
+            fade_seconds: None,
+            launch: Default::default(),
             preset: None,
+            clip_pane: None,
             state,
             preview,
         });
@@ -147,6 +155,7 @@ pub enum Selection {
 }
 #[derive(Clone, Copy)]
 pub enum CapturePurpose {
+    Thumbnail,
     Open,
     Save,
     Refresh,
@@ -168,15 +177,147 @@ pub enum Command {
     Reorder(Selection, usize),
     Save(String, String),
     Refresh,
-    LegacyPresets,
+}
+#[derive(Default, PartialEq, Eq, Clone, Copy, Serialize, Deserialize)]
+pub(crate) enum GridView {
+    #[default]
+    Text,
+    Thumbnails,
+    Live,
+}
+impl Scene {
+    pub(crate) fn clip_color(&self, track: egui::Color32) -> egui::Color32 {
+        self.color
+            .map_or(track, |[r, g, b]| egui::Color32::from_rgb(r, g, b))
+    }
 }
 enum Dialog {
     Save(String, String),
     Rename(Selection, String),
     Delete(Selection, String),
 }
+/// Independent of the playing scene. IDs survive moves, the range anchor is a grid slot.
+#[derive(Default)]
+pub(crate) struct ClipSelection {
+    pub ids: Vec<u64>,
+    anchor: Option<usize>,
+}
+impl ClipSelection {
+    pub fn single(&mut self, book: &Launcher, slot: usize) {
+        self.anchor = Some(slot);
+        self.ids.clear();
+        if let Some(scene) = book.at_slot(slot) {
+            self.ids.push(scene.id);
+        }
+    }
+    pub fn toggle(&mut self, book: &Launcher, slot: usize) {
+        if let Some(scene) = book.at_slot(slot) {
+            self.anchor = Some(slot);
+            if self.ids.contains(&scene.id) {
+                self.ids.retain(|&id| id != scene.id);
+            } else {
+                self.ids.push(scene.id);
+            }
+        }
+    }
+    pub fn range(&mut self, book: &Launcher, slot: usize, add: bool) {
+        let start = *self.anchor.get_or_insert(slot);
+        if !add {
+            self.ids.clear();
+        }
+        for pos in start.min(slot)..=start.max(slot) {
+            if (col(start).min(col(slot))..=col(start).max(col(slot))).contains(&col(pos))
+                && (row(start).min(row(slot))..=row(start).max(row(slot))).contains(&row(pos))
+                && let Some(scene) = book.at_slot(pos)
+                && !self.ids.contains(&scene.id)
+            {
+                self.ids.push(scene.id);
+            }
+        }
+    }
+    pub fn all(&mut self, book: &Launcher) {
+        self.ids = book.clips.iter().map(|s| s.id).collect();
+        self.anchor = Some(0);
+    }
+    pub fn targets(&self, book: &Launcher, id: u64) -> Vec<u64> {
+        if !self.ids.contains(&id) {
+            return vec![id];
+        }
+        book.clips
+            .iter()
+            .filter(|s| self.ids.contains(&s.id))
+            .map(|s| s.id)
+            .collect()
+    }
+}
+#[derive(Debug, PartialEq, Eq, Hash)]
+enum NameTarget {
+    Clip(u64),
+    Row(usize),
+    Track(String),
+}
+struct NameEdit {
+    target: NameTarget,
+    draft: String,
+    focus: bool,
+}
+/// Sorted Master row indices, independent of the currently playing clips.
+#[derive(Clone, Default)]
+pub(crate) struct RowSelection {
+    pub rows: Vec<usize>,
+    anchor: Option<usize>,
+}
+impl RowSelection {
+    pub fn set(&mut self, rows: Vec<usize>, focus: usize) {
+        self.rows = rows;
+        self.anchor = Some(focus);
+    }
+    pub fn extend(&mut self, from: usize, to: usize) {
+        let anchor = *self.anchor.get_or_insert(from);
+        self.rows = (anchor.min(to)..=anchor.max(to)).collect();
+    }
+    fn toggle(&mut self, r: usize) -> Option<usize> {
+        let focus = match self.rows.binary_search(&r) {
+            Ok(i) => {
+                self.rows.remove(i);
+                self.rows.get(i).or_else(|| self.rows.last()).copied()
+            }
+            Err(i) => {
+                self.rows.insert(i, r);
+                Some(r)
+            }
+        };
+        self.anchor = focus;
+        focus
+    }
+    pub fn targets(&self, row: usize) -> Vec<usize> {
+        if self.rows.contains(&row) {
+            self.rows.clone()
+        } else {
+            vec![row]
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Library {
+    pub(crate) queued: Vec<usize>,
+    pub(crate) queued_row: Option<usize>,
+    name_edit: Option<NameEdit>,
+    pub(crate) view: GridView,
+    pub(crate) focus: Option<(usize, egui::Id)>,
+    pub(crate) row_focus: Option<(usize, egui::Id)>,
+    pub(crate) reveal_row: Option<usize>,
+    pub(crate) row_selection: RowSelection,
+    pub(crate) row_clipboard: Option<Vec<super::launcher::RowCopy>>,
+    pub(crate) track_focus: Option<(String, egui::Id)>,
+    pub(crate) reveal: Option<usize>,
+    pub(crate) dragged_kind: Option<crate::modules::ModuleKind>,
+    pub(crate) clipboard: Vec<(usize, Scene)>,
+    pub(crate) clips: ClipSelection,
+    pub(crate) visible: Vec<u64>,
+    pub(crate) hovered: Option<u64>,
+    pub(crate) images: HashMap<u64, (egui::TextureId, [u32; 2])>,
     pub open: bool,
     pub presets: Presets,
     pub selection: Option<Selection>,
@@ -209,6 +350,11 @@ impl PreviewTexture {
     }
 }
 impl Library {
+    pub(crate) fn clear_rows(&mut self) {
+        self.row_focus = None;
+        self.reveal_row = None;
+        self.row_selection = Default::default();
+    }
     pub fn select_saved(&mut self, id: u64) {
         self.factory_tab = false;
         self.preset_tab = true;
@@ -220,6 +366,11 @@ impl Library {
             return;
         }
         self.loaded = true;
+        if let Ok(bytes) = std::fs::read(dir.join("launcher-view.json"))
+            && let Ok(view) = serde_json::from_slice(&bytes)
+        {
+            self.view = view;
+        }
         self.view_path = Some(dir.join("scene-library-view.json"));
         self.list_view = self
             .view_path
@@ -235,8 +386,17 @@ impl Library {
             }
         }
     }
+    pub(crate) fn can_paste(&self, book: &Launcher) -> bool {
+        !self.clipboard.is_empty()
+            && book.clips.len() + self.clipboard.len() <= super::launcher::CELLS
+    }
     pub fn busy(&self) -> bool {
-        self.open || self.dialog.is_some() || self.capture.is_some()
+        self.open
+            || self.dialog.is_some()
+            || self
+                .capture
+                .as_ref()
+                .is_some_and(|c| !matches!(c.purpose, CapturePurpose::Thumbnail))
     }
     fn prune_textures(&mut self, book: &Book) {
         self.textures.retain(|key, _| match key {
@@ -283,7 +443,47 @@ impl Library {
     pub fn finish_dialog(&mut self) {
         self.dialog = None;
     }
+    pub(crate) fn remap_columns(&mut self, destination: &[usize; super::launcher::COLS]) {
+        let remap = |slot| super::launcher::cell(destination[col(slot)], row(slot));
+        self.clips.anchor = self.clips.anchor.map(remap);
+        self.reveal = self.reveal.map(remap);
+        // Widget IDs for slots are positional. A stale focus could delete the
+        // clip now occupying the source slot.
+        self.focus = None;
+        self.track_focus = None;
+    }
+    pub(crate) fn rename_clip(&mut self, scene: &Scene) {
+        self.name_edit = Some(NameEdit {
+            target: NameTarget::Clip(scene.id),
+            draft: scene.name.clone(),
+            focus: true,
+        });
+    }
+    pub(crate) fn rename_row(&mut self, row: usize, name: &str) {
+        self.name_edit = Some(NameEdit {
+            target: NameTarget::Row(row),
+            draft: name.into(),
+            focus: true,
+        });
+    }
+    pub(crate) fn rename_track(&mut self, pane: &str, name: &str) {
+        self.name_edit = Some(NameEdit {
+            target: NameTarget::Track(pane.into()),
+            draft: name.into(),
+            focus: true,
+        });
+    }
+    pub(crate) fn editing_name(&self) -> bool {
+        self.name_edit.is_some()
+    }
+    pub(crate) fn cancel_name_edit(&mut self) {
+        self.name_edit = None;
+    }
     pub fn reset_project(&mut self) {
+        self.cancel_name_edit();
+        self.reveal_row = None;
+        self.row_clipboard = None;
+        self.clear_rows();
         self.open = false;
         self.selection = None;
         self.capture = None;
@@ -310,7 +510,7 @@ impl Library {
                 Dialog::Save(_, _) | Dialog::Rename(_, _) => {
                     ui.heading(title);
                     if matches!(dialog, Dialog::Save(_, _)) {
-                        ui.small("Creates a new preset. Earlier saves stay in Saved presets.");
+                        ui.small("Creates a new preset. Earlier saves stay in Saved scenes.");
                     }
                     let name = match dialog {
                         Dialog::Save(name, _) | Dialog::Rename(_, name) => name,
@@ -358,15 +558,8 @@ impl Library {
                     });
                 }
                 Dialog::Delete(key, name) => {
-                    ui.heading("Delete this scene?");
-                    ui.label(format!(
-                        "Remove “{name}” from {}?",
-                        if matches!(key, Selection::Preset(_)) {
-                            "your preset library"
-                        } else {
-                            "this project"
-                        }
-                    ));
+                    ui.heading("Delete this scene preset?");
+                    ui.label(format!("Remove “{name}” from your preset library?"));
                     ui.horizontal(|ui| {
                         if ui.button("Delete").clicked() {
                             command = Some(Command::Delete(*key));
@@ -622,7 +815,10 @@ mod tests {
         let original = preview(Color32::RED);
         book.current_mut().unwrap().preview = Some(original.clone());
         let ctx = egui::Context::default();
-        let mut library = Library::default();
+        let mut library = Library {
+            view: GridView::Thumbnails,
+            ..Default::default()
+        };
         let render = |library: &mut Library, book: &Book| {
             let mut output = ctx.run_ui(
                 egui::RawInput {
@@ -633,7 +829,15 @@ mod tests {
                     ..Default::default()
                 },
                 |ui| {
-                    library.launch_grid(ui, book, 2);
+                    let grid = Launcher::from_book(book, &book.current().unwrap().state);
+                    let h = TrackHeader {
+                        hidden: false,
+                        pane: Some(0),
+                        frozen: false,
+                        name: "Lead".into(),
+                        color: Color32::WHITE,
+                    };
+                    library.launch_grid(ui, &grid, &[h], Color32::GRAY);
                 },
             );
             output.textures_delta.clear();

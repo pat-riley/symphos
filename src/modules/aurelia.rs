@@ -47,6 +47,7 @@ const QUALITY: [&str; 4] = [
 const MAX_BELLS: usize = 12;
 macro_rules! controls {
     ($($field:ident : $default:expr,$min:expr,$max:expr,$group:literal,$label:literal,$help:literal;)*) => {
+        #[derive(symphos_motion::ClipMotion)]
         #[derive(Clone,Debug,PartialEq,serde::Serialize,serde::Deserialize)]
         #[serde(default)]
         pub(crate) struct Settings {

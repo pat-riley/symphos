@@ -47,11 +47,33 @@ samples are nonzero. If a stream stops delivering buffers, the status changes
 to waiting. Error details appear in **Settings → Issue log** and in the bounded
 `~/Library/Logs/Symphos/issues.log` when the directory is writable.
 
-Tap-format and default-output notifications trigger a fresh capture session.
+If the meters show **Silent input**, the analyzer has received three seconds of
+zeroes on both channels. **Ready — waiting for audio** means the capture
+callback has stopped delivering frames. Check **Settings → Audio**. If a build
+replaced the running app, quit it and open the staged build before granting
+capture access. A retry in the old process may fail because macOS can no longer
+identify its executable. **Capture session diagnostics** logs the analyzer
+sequence, rate and stereo peaks once per second, without saving samples.
+
+Tap-format and default-output changes trigger a fresh capture session after a
+short settling period. If opening the new route fails, the worker retries up
+to three times. Quiet passages alone never reset capture.
 The retry action also discards the old capture/history while retaining analysis
 controls. Mac microphone/interface inputs, per-app filtering, and Windows
 capture are not implemented yet. Protected or exclusive audio paths are not
 promised by this developer preview.
+
+## Audience window smoke test
+
+With a separate display connected, run the hidden AppKit test from the repository root.
+
+```sh
+clang -fobjc-arc -framework AppKit -framework Foundation src/window_chrome.m scripts/tests/output_window_macos.m -o /tmp/symphos-output-test
+/tmp/symphos-output-test
+```
+
+This checks sizing, window flags and restoration. Before a show, also verify
+the actual four-finger swipe with the output visible on the audience display.
 
 ## Validation on 14 October 2026
 

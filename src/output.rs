@@ -143,7 +143,13 @@ impl Window {
             self.target = selected.map(|p| p.instance_id().into());
         }
     }
-    pub fn transition(&mut self) {
+    pub(crate) fn transition_pane(&mut self, id: &str, seconds: f32) {
+        if let Some(render) = &mut self.render {
+            render.transition_pane(id, seconds);
+            self.next = None;
+        }
+    }
+    pub fn transition(&mut self, seconds: f32) {
         if !self.follow {
             self.close();
             self.target = None;
@@ -152,7 +158,7 @@ impl Window {
         self.target = None;
         self.next = None;
         if let Some(render) = &mut self.render {
-            render.transition(self.fade_seconds);
+            render.transition(seconds);
         }
     }
     pub fn routing(
@@ -427,6 +433,9 @@ impl Window {
         ui.painter().rect_filled(rect, 3., Color32::BLACK);
         self.paint_preview(ui, rect);
     }
+    pub(crate) fn preview_image(&self) -> Option<(egui::TextureId, [u32; 2])> {
+        self.image
+    }
     pub(crate) fn paint_preview(&self, ui: &egui::Ui, rect: Rect) -> bool {
         let Some((id, size)) = self.image else {
             return false;
@@ -440,38 +449,43 @@ impl Window {
         }
         let image = self.image;
         let viewport = egui::ViewportId::from_hash_of(VIEWPORT);
-        ctx.show_viewport_immediate(
-            viewport,
-            egui::ViewportBuilder::default()
-                .with_title("Symphos Output")
-                .with_inner_size([960.0, 540.0])
-                .with_min_inner_size([320.0, 180.0])
-                .with_fullscreen(self.fullscreen),
-            |ui, _| {
-                if ui.input(|i| i.viewport().close_requested()) {
-                    self.close();
-                    return;
-                }
-                if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
-                    && self.fullscreen
-                {
-                    self.fullscreen = false;
-                    ui.ctx()
-                        .send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
-                }
-                if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::F)) {
-                    self.fullscreen = !self.fullscreen;
-                    ui.ctx()
-                        .send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
-                }
-                let rect = ui.ctx().content_rect();
-                self.note_preview(rect, ui.ctx().pixels_per_point(), [1920, 1080]);
-                ui.painter().rect_filled(rect, 0.0, Color32::BLACK);
-                if let Some((id, size)) = image {
-                    paint(ui, id, fit(rect, size));
-                }
-            },
-        );
+        let builder = egui::ViewportBuilder::default()
+            .with_title("Symphos Output")
+            .with_inner_size([960.0, 540.0])
+            .with_min_inner_size([320.0, 180.0]);
+        #[cfg(not(target_os = "macos"))]
+        let builder = builder.with_fullscreen(self.fullscreen);
+        ctx.show_viewport_immediate(viewport, builder, |ui, _| {
+            if ui.input(|i| i.viewport().close_requested()) {
+                self.close();
+                return;
+            }
+            if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+                && self.fullscreen
+            {
+                self.fullscreen = false;
+                #[cfg(not(target_os = "macos"))]
+                ui.ctx()
+                    .send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+            }
+            if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::F)) {
+                self.fullscreen = !self.fullscreen;
+                #[cfg(not(target_os = "macos"))]
+                ui.ctx()
+                    .send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
+            }
+            let rect = ui.ctx().content_rect();
+            self.note_preview(rect, ui.ctx().pixels_per_point(), [1920, 1080]);
+            ui.painter().rect_filled(rect, 0.0, Color32::BLACK);
+            if let Some((id, size)) = image {
+                paint(ui, id, fit(rect, size));
+            }
+        });
+        // Apply after the immediate viewport has presented and released its drawable.
+        #[cfg(target_os = "macos")]
+        if self.open {
+            self.fullscreen = crate::window_chrome::output_fullscreen(self.fullscreen);
+        }
     }
     pub(crate) fn copy_format_from(&mut self, other: &Self) {
         self.resolution = other.resolution;
@@ -541,6 +555,7 @@ impl Window {
                 .clicked()
         {
             self.fullscreen = !self.fullscreen;
+            #[cfg(not(target_os = "macos"))]
             ui.ctx().send_viewport_cmd_to(
                 egui::ViewportId::from_hash_of(VIEWPORT),
                 egui::ViewportCommand::Fullscreen(self.fullscreen),
@@ -738,12 +753,12 @@ mod tests {
         assert_eq!(window.source_index(&panes, &[0, 1]), Some(0));
         crate::layers::feature(&mut panes, 1);
         assert_eq!(window.source_index(&panes, &[0, 1]), Some(1));
-        window.transition();
+        window.transition(window.fade_seconds);
         assert_eq!(window.source_index(&panes, &[]), None);
         assert!(window.is_open());
         assert_eq!(window.source_index(&panes, &[0, 1]), Some(1));
         window.follow = false;
-        window.transition();
+        window.transition(window.fade_seconds);
         assert!(!window.is_open());
     }
     #[test]

@@ -88,7 +88,7 @@ impl Default for Spectrum {
             data: SpectrumData::default(),
             band_count: BANDS,
             aggregation: BandAggregation::Peak,
-            band_response: BandResponse::default(),
+            band_response: BandResponse::smooth(),
             reference: None,
             pinned: None,
             peak_hold: false,
@@ -636,7 +636,8 @@ mod tests {
             value.as_object_mut().unwrap().remove(field);
         }
         let legacy: SpectrumSettings = serde_json::from_value(value).unwrap();
-        assert_eq!(legacy, Spectrum::default().settings_snapshot());
+        assert_eq!(legacy.band_response, BandResponse::default());
+        assert_eq!(Spectrum::default().band_response, BandResponse::smooth());
         let spectrum = Spectrum {
             band_count: 192,
             aggregation: BandAggregation::MeanPower,

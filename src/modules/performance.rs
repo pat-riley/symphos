@@ -123,7 +123,7 @@ pub(super) fn bar(
             *open = !*open;
         }
         if *open {
-            ui.menu_button("Reaction preset", |ui| {
+            crate::dropdown::menu_button(ui, "Reaction preset", |ui| {
                 ui.small("Changes macro values and strength; keeps your assigned sources.");
                 for (i, preset) in presets.iter().enumerate() {
                     if ui.button(*preset).clicked() {
@@ -135,7 +135,8 @@ pub(super) fn bar(
             ui.label(format!("Panel {}", pane + 1));
             if name == "Flux" {
                 let shape = (values[7] * 4.0).round().clamp(0.0, 4.0) as usize;
-                ui.menu_button(
+                crate::dropdown::menu_button(
+                    ui,
                     if values[6] < 0.05 {
                         "Cloud"
                     } else {

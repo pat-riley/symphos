@@ -18,6 +18,7 @@ macro_rules! module_palette {
 macro_rules! module_settings {
     ($module:ident, $settings:ident, { $($(#[$meta:meta])* $field:ident : $ty:ty => $($path:ident).+),* $(,)? }) => {
         #[derive(serde::Serialize, serde::Deserialize)]
+        #[derive(symphos_motion::ClipMotion)]
         #[derive(Clone, Debug, PartialEq)]
         pub(crate) struct $settings { $( $(#[$meta])* $field: $ty, )* }
         impl $module {
@@ -38,6 +39,7 @@ mod caldera;
 mod camera;
 mod camera_gizmo;
 mod camera_motion;
+mod clip_motion;
 mod creative;
 mod cymatics;
 mod cymatics2;
@@ -98,7 +100,6 @@ use crate::icons::Icon;
 use crate::{analysis::AnalysisFrame, theme::AppTheme};
 use cymatics::Cymatics;
 use flux::Flux;
-pub(crate) use media_component::load_image as load_media_image;
 use milkdrop::Milkdrop;
 use orbital::Orbital;
 use oscilloscope::Oscilloscope;
@@ -274,7 +275,7 @@ impl ModuleKind {
                 "Sand dances across a resonating plate. Choose a pattern in Geometry, then adjust the grain response in Particles."
             }
             Self::Caldera => {
-                "A luminous fractal funnel folds in on itself. Sound wraps around the rim and travels inward through smaller reflections."
+                "Bass pulls the opening tight, mids bend the folds and highs light the edges. The rim traces the live spectrum. In Spectrogram mode, past notes travel inward."
             }
             Self::Plume => {
                 "Featherlike strokes drift up a folding current. Each lane carries one part of the spectrum. Sound releases strokes into eddies and springs pull them back."
@@ -313,7 +314,7 @@ impl ModuleKind {
                 "Audio-reactive orbs spring toward the center, collide and release GPU particle trails. Choose Gravity cluster for elastic motion or Geometric orbit for arranged paths. Shape forces, lighting, bloom and trails. Drag to rotate freely; Shift/right-drag pans. Parameters can be assigned to scene macros and driven by Signals."
             }
             Self::Resonance => {
-                "Translucent lotus petals driven by the selected audio spectrum. Map bass to treble across layers, from pole to pole, or around petals; add spectral movement, attack accents and frequency-driven light. The resting flower remains an artistic form, not a calibrated spectrum plot. Drag to rotate; Shift/right-drag to pan."
+                "Each translucent petal opens and curls with its own frequency band. Try Echo bloom to watch recent sound travel from the center to the outer petals. Drag to rotate or Shift-drag to pan."
             }
             Self::Rings => {
                 "Live waveforms flow around configurable orbital, concentric, or stacked rings. Choose stereo or Mid/Side input, shape the audio displacement, and rotate freely in 3D."
@@ -359,6 +360,7 @@ impl ModuleKind {
 }
 
 pub struct ModulePane {
+    pub(crate) instrument_preset: Option<String>,
     pub(crate) gamepad: Vec<crate::controller::Binding>,
     /// Runtime copy of the owning scene background, also used by recording.
     pub background: crate::background::Background,
@@ -400,6 +402,8 @@ pub struct ModulePane {
     strata: Strata,
     flux: Flux,
     active_sections: [usize; ModuleKind::ALL.len()],
+    clip_motion: Option<clip_motion::Motion>,
+    await_camera_scroll: bool,
     camera_runtime: [camera::Runtime; ModuleKind::ALL.len()],
     inspector_focus: Option<SettingsSection>,
     frozen: Option<FrozenFrame>,
@@ -407,7 +411,9 @@ pub struct ModulePane {
     pub last_capture: u64,
 }
 
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    symphos_motion::ClipMotion, Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize,
+)]
 pub enum ModuleSettings {
     External {
         id: String,
@@ -449,6 +455,10 @@ pub enum ModuleSettings {
 }
 
 impl ModuleSettings {
+    pub(crate) fn studio_palette(&self) -> Palette {
+        creative::initial_palette(self.kind())
+    }
+
     /// Modulation edits numeric parameters, never portable binary assets. Keep
     /// large image payloads out of the per-frame JSON parameter round-trip.
     pub(crate) fn media_valid(&self) -> bool {
@@ -1027,6 +1037,50 @@ impl ModulePane {
         true
     }
 
+    pub(crate) fn changed_clip_settings(&self, saved: &PaneState) -> Option<ModuleSettings> {
+        let settings = self.export_settings();
+        let changed = saved.tuning != self.tuning
+            || saved.response != self.response
+            || (self.kind == ModuleKind::External && saved.external != self.external)
+            || (self.kind == ModuleKind::Milkdrop
+                && saved.milkdrop_presets != self.milkdrop.presets)
+            || saved.settings.iter().find(|s| s.kind() == self.kind) != Some(&settings);
+        changed.then_some(settings)
+    }
+
+    pub(crate) fn store_clip_settings(&self, saved: &mut PaneState, settings: ModuleSettings) {
+        saved.tuning = self.tuning;
+        saved.response = self.response;
+        if self.kind == ModuleKind::External {
+            saved.external.clone_from(&self.external);
+        }
+        if self.kind == ModuleKind::Milkdrop {
+            saved.milkdrop_presets.clone_from(&self.milkdrop.presets);
+        }
+        if let Some(old) = saved.settings.iter_mut().find(|s| s.kind() == self.kind) {
+            *old = settings;
+        }
+    }
+
+    pub(crate) fn apply_clip(&mut self, saved: &PaneState) {
+        self.kind = saved.kind;
+        self.await_camera_scroll = true;
+        if self.kind == ModuleKind::Waterfall {
+            self.waterfall.reset_camera_motion();
+        }
+        self.camera_runtime[self.kind as usize] = Default::default();
+        self.external.clone_from(&saved.external);
+        self.tuning = saved.tuning;
+        self.response = saved.response;
+        self.instrument_preset = None;
+        if self.kind == ModuleKind::Milkdrop {
+            self.milkdrop.presets.clone_from(&saved.milkdrop_presets);
+        }
+        if let Some(settings) = saved.settings.iter().find(|s| s.kind() == self.kind) {
+            self.paste_settings(settings);
+        }
+    }
+
     pub fn snapshot(&self) -> PaneState {
         PaneState {
             gamepad: self.gamepad.clone(),
@@ -1053,6 +1107,7 @@ impl ModulePane {
 
     /// Restore an edit while preserving simulation/capture state and inspector navigation.
     pub fn restore_edit(&mut self, state: &PaneState) {
+        self.clip_motion = None;
         self.channel_name.clone_from(&state.channel_name);
         self.response = state.response;
         self.layer = state.layer.map(crate::layers::Layer::bounded);
@@ -1081,6 +1136,7 @@ impl ModulePane {
     }
 
     pub fn restore(&mut self, state: &PaneState) {
+        self.clip_motion = None;
         self.channel_name.clone_from(&state.channel_name);
         self.response = state.response;
         self.layer = state.layer.map(crate::layers::Layer::bounded);
@@ -1222,6 +1278,7 @@ impl ModulePane {
             gamepad: Vec::new(),
             input_revision: None,
             silent_input: None,
+            instrument_preset: None,
             instance_id: new_instance_id(),
             channel_name: String::new(),
             external: Default::default(),
@@ -1251,6 +1308,8 @@ impl ModulePane {
             strata: Strata::default(),
             flux: Flux::default(),
             active_sections: [0; ModuleKind::ALL.len()],
+            clip_motion: None,
+            await_camera_scroll: false,
             camera_runtime: std::array::from_fn(|_| Default::default()),
             inspector_focus: None,
             frozen: None,
@@ -1511,29 +1570,22 @@ impl ModulePane {
     pub(crate) fn set_scene_macros(&mut self, macros: &crate::macros::scene::SceneMacros) {
         if self.kind == ModuleKind::External {
             self.scene_macros = Some(crate::macros::scene::state_for(
-                &macros.slots,
+                macros.slots_for(&self.target_context()),
                 &self.target_context(),
             ));
             return;
         }
+        let slots = macros.slots_for(&self.target_context());
         let state = self
             .scene_macros
             .get_or_insert_with(crate::macros::State::default);
         // Only the active visualizer's bank can be consumed by drawing. Reuse
         // the allocated state and synchronize its twelve slots in one pass.
         let bank = &mut state.banks[self.kind as usize];
-        for (destination, source) in bank.iter_mut().zip(&macros.slots) {
-            if source
-                .target
-                .as_ref()
-                .is_some_and(|target| target.pane == self.instance_id && target.kind == self.kind)
-            {
-                if destination != source {
-                    destination.clone_from(source);
-                }
-            } else if destination.parameter.is_some() || destination.target.is_some() {
-                *destination = crate::macros::Slot::default();
-            }
+        for (destination, source) in bank.iter_mut().zip(slots) {
+            source.project_into(destination, |t| {
+                t.pane == self.instance_id && t.kind == self.kind && t.external_id.is_none()
+            });
         }
     }
     fn performance_state(&self) -> &crate::macros::State {
@@ -1690,6 +1742,7 @@ impl ModulePane {
             egui::Frame::new()
                 .inner_margin(egui::Margin::symmetric(10, 5))
                 .show(ui, |ui| {
+                    self.tune_response(ui);
                     if section == SettingsSection::Appearance {
                         // No visualizer-specific group filter applies to scene properties.
                         ui.data_mut(|d| {
@@ -2103,6 +2156,7 @@ impl ModulePane {
         let frame = frozen_frame.as_ref().unwrap_or(frame);
         let frozen = self.frozen.is_some();
         let live = live || self.frozen.is_some();
+        let motion_target = self.begin_motion_frame(Instant::now());
         let restore = if self
             .performance_state()
             .has_modulation(self.kind, frame.signals.as_deref())
@@ -2163,6 +2217,21 @@ impl ModulePane {
             ui.interact(rect, ui.id().with("module-help"), egui::Sense::hover())
                 .help_text(self.kind.description());
         }
+        // egui smooths wheel input across frames, even after switching clips.
+        // Mask only the residual delta for this pane until the next wheel event.
+        let residual_scroll = if self.await_camera_scroll {
+            ui.input_mut(|i| {
+                self.await_camera_scroll = i.is_scrolling()
+                    && !i
+                        .events
+                        .iter()
+                        .any(|e| matches!(e, egui::Event::MouseWheel { .. }));
+                self.await_camera_scroll
+                    .then(|| std::mem::take(&mut i.smooth_scroll_delta))
+            })
+        } else {
+            None
+        };
         match self.kind {
             ModuleKind::Milkdrop => self.milkdrop.draw(ui, rect, frame, now, live, frozen),
             ModuleKind::Cymatics => camera::draw(
@@ -2305,6 +2374,9 @@ impl ModulePane {
                 &mut self.camera_runtime[self.kind as usize],
             ),
         }
+        if let Some(scroll) = residual_scroll {
+            ui.input_mut(|i| i.smooth_scroll_delta = scroll);
+        }
         ui.data_mut(|d| {
             d.remove::<crate::background::Background>(egui::Id::new(crate::background::CONTEXT));
             if let Some(previous) = previous_background {
@@ -2315,6 +2387,35 @@ impl ModulePane {
             let mut settings = self.copy_settings();
             crate::macros::set_many(&mut settings, &restore);
             self.apply_live_settings(&settings);
+        }
+        if let Some(target) = motion_target {
+            // When the performer takes over, retain the camera gesture but
+            // never write intermediate parameter values into the destination.
+            let navigating = ui.rect_contains_pointer(rect)
+                && ui.input(|i| {
+                    i.pointer.is_decidedly_dragging()
+                        || i.smooth_scroll_delta.y != 0.
+                        || i.pointer
+                            .button_double_clicked(egui::PointerButton::Primary)
+                });
+            if navigating && self.kind == ModuleKind::Waterfall {
+                let visible = self.waterfall.settings_snapshot();
+                self.apply_live_settings(&target);
+                self.waterfall.take_view(&visible);
+                self.clip_motion = None;
+            } else if navigating
+                && let Some(raw) = self.controlled_camera().map(|m| m.camera().raw())
+            {
+                self.apply_live_settings(&target);
+                if let Some(camera) = self.controlled_camera() {
+                    let mut view = camera.camera();
+                    view.restore(raw);
+                    view.stop_motion();
+                }
+                self.clip_motion = None;
+            } else {
+                self.apply_live_settings(&target);
+            }
         }
         if self.frozen.is_some() && !presenting(ui) {
             ui.painter().text(
@@ -3111,7 +3212,14 @@ mod tests {
         };
         draw(&mut pane, false);
         let visual = draw(&mut pane, false);
-        for label in ["Peak marker style", "Note labels", "Reference"] {
+        for label in [
+            "Peak marker style",
+            "Note labels",
+            "Reference",
+            "Bar taper",
+            "Tip light px",
+            "Base fade",
+        ] {
             assert!(visual.iter().any(|text| text == label), "missing {label}");
         }
         assert!(
@@ -3125,8 +3233,8 @@ mod tests {
         for label in [
             "Frequency bands",
             "Band measurement",
-            "Time smooth",
-            "Decay dB/s",
+            "Rise ms",
+            "Fall ms",
             "Freq. smooth",
             "Gain dB",
             "Peak behavior",
@@ -3136,7 +3244,7 @@ mod tests {
         }
         let signal = draw(&mut pane, true);
         assert!(signal.iter().any(|text| text == "Gain dB"));
-        assert!(signal.iter().any(|text| text == "Time smooth"));
+        assert!(signal.iter().any(|text| text == "Rise ms"));
         assert!(
             !signal
                 .iter()

@@ -33,6 +33,14 @@ keeps the last working app open and reports the failure in the watcher terminal 
 The supervisor controls only the child it launched. Ctrl+C stops that development
 session. One supervisor can run per checkout.
 
+On macOS, use `./scripts/dev.sh --stage-only` to build a signed copy under
+`target/dev/staging/` without touching the installed bundle. The script prints
+the new path. If the installed app was launched independently or the process
+list is unavailable, publishing also leaves the signed build in staging.
+Replacing a running bundle can invalidate system audio capture when macOS
+checks the app again. Quit the old copy before opening a staged build since
+both use the same development workspace.
+
 Code edits use rebuild and relaunch. Palette and UI-scale edits apply to the
 running app without a restart. Rust function hot-patching is not implemented.
 Incremental build times depend on the changes and the machine; small source

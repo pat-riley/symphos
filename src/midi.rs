@@ -14,7 +14,9 @@ use std::{
 mod native;
 #[cfg(target_os = "macos")]
 use std::time::{Duration, Instant};
+pub mod clock;
 pub mod mapping;
+pub mod remote;
 pub mod ui;
 
 pub const VIRTUAL_PORT: i32 = i32::MIN;
@@ -22,15 +24,28 @@ pub const VIRTUAL_PORT: i32 = i32::MIN;
 #[serde(default)]
 pub struct Preferences {
     pub enabled: BTreeSet<i32>,
+    // Exclusions preserve all three uses for previously enabled devices.
+    pub no_signal: BTreeSet<i32>,
+    pub no_remote: BTreeSet<i32>,
+    pub no_sync: BTreeSet<i32>,
+    pub feedback: BTreeMap<i32, i32>,
+    pub pickup: bool,
 }
 impl Default for Preferences {
     fn default() -> Self {
         Self {
             enabled: [VIRTUAL_PORT].into(),
+            no_signal: Default::default(),
+            no_remote: Default::default(),
+            no_sync: Default::default(),
+            feedback: Default::default(),
+            pickup: false,
         }
     }
 }
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize,
+)]
 pub enum Message {
     #[default]
     ControlChange,
@@ -175,6 +190,10 @@ struct Value {
 type Key = (i32, u8, Message, u8);
 #[derive(Clone, Default, Debug)]
 pub struct Snapshot {
+    pub clocks: BTreeMap<i32, clock::Clock>,
+    pub sync_ports: BTreeSet<i32>,
+    pub outputs: Vec<Port>,
+    pub pickup: bool,
     pub ports: Vec<Port>,
     pub enabled: BTreeSet<i32>,
     pub events: VecDeque<Event>,
@@ -285,6 +304,7 @@ impl Parser {
 #[derive(Default)]
 struct Engine {
     snapshot: Snapshot,
+    clock_serial: u64,
     parsers: BTreeMap<i32, Parser>,
     /// Physical keys and sustain are separate to handle polyphony and pedal release.
     keys: BTreeSet<(i32, u8, u8)>,
@@ -301,6 +321,11 @@ impl Engine {
         self.snapshot
             .values
             .retain(|(p, _, _, _), _| active.contains(p));
+        self.snapshot.sync_ports = active.difference(&prefs.no_sync).copied().collect();
+        self.snapshot.pickup = prefs.pickup;
+        self.snapshot
+            .clocks
+            .retain(|p, _| self.snapshot.sync_ports.contains(p));
         self.parsers.retain(|p, _| active.contains(p));
         self.keys.retain(|(p, _, _)| active.contains(p));
         self.sustain.retain(|(p, _)| active.contains(p));
@@ -326,11 +351,27 @@ impl Engine {
             self.set(port, ch, message, note, 0.0);
         }
     }
+    #[cfg(test)]
     fn bytes(&mut self, port: i32, bytes: &[u8]) {
+        self.timed_bytes(port, bytes, std::time::Instant::now());
+    }
+    fn timed_bytes(&mut self, port: i32, bytes: &[u8], now: std::time::Instant) {
         if !self.snapshot.enabled.contains(&port) {
             return;
         }
         for &byte in bytes {
+            if matches!(byte, 0xf8 | 0xfa | 0xfb | 0xfc) {
+                if !self.snapshot.sync_ports.contains(&port) {
+                    continue;
+                }
+                self.snapshot
+                    .clocks
+                    .entry(port)
+                    .or_default()
+                    .receive(byte, now);
+                self.clock_serial = self.clock_serial.wrapping_add(1);
+                continue;
+            }
             let Some((status, data)) = self.parsers.entry(port).or_default().byte(byte) else {
                 continue;
             };
@@ -455,6 +496,7 @@ impl Engine {
         }
     }
     fn panic(&mut self) {
+        self.snapshot.clocks.clear();
         self.snapshot.values.clear();
         self.parsers.clear();
         self.keys.clear();
@@ -463,7 +505,18 @@ impl Engine {
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
+impl Snapshot {
+    fn excluding(&self, excluded: &BTreeSet<i32>) -> Self {
+        let mut s = self.clone();
+        s.enabled.retain(|p| !excluded.contains(p));
+        s.events.retain(|e| s.enabled.contains(&e.port));
+        s
+    }
+}
 pub struct Runtime {
+    pub signals: Arc<ArcSwap<Snapshot>>,
+    pub lights: Arc<ArcSwap<remote::Lights>>,
     pub snapshot: Arc<ArcSwap<Snapshot>>,
     preferences: Arc<ArcSwap<Preferences>>,
     pub preferences_value: Preferences,
@@ -481,6 +534,10 @@ impl Runtime {
             .unwrap_or_default();
         let preferences = Arc::new(ArcSwap::from_pointee(preferences_value));
         let snapshot = Arc::new(ArcSwap::from_pointee(Snapshot::default()));
+        let signals = Arc::new(ArcSwap::from_pointee(Snapshot::default()));
+        let lights = Arc::new(ArcSwap::from_pointee(remote::Lights::default()));
+        let signal_output = signals.clone();
+        let feedback = lights.clone();
         let panic = Arc::new(AtomicBool::new(false));
         let stop = Arc::new(AtomicBool::new(false));
         let (config, output, reset, quit) = (
@@ -506,10 +563,12 @@ impl Runtime {
                 let mut last_scan = Instant::now() - Duration::from_secs(1);
                 let mut previous = Preferences {
                     enabled: BTreeSet::new(),
+                    ..Default::default()
                 };
                 while !quit.load(Ordering::Relaxed) {
                     let serial = engine.snapshot.serial;
                     let dropped = engine.snapshot.dropped;
+                    let clock_serial = engine.clock_serial;
                     let mut changed = false;
                     let prefs = config.load();
                     if last_scan.elapsed() >= Duration::from_millis(500) || **prefs != previous {
@@ -517,10 +576,12 @@ impl Runtime {
                         // preference change can turn it into a fresh held value.
                         backend.drain(&mut engine);
                         engine.ports(backend.ports(), &prefs);
+                        engine.snapshot.outputs = backend.outputs();
                         changed = true;
                         previous = (**prefs).clone();
                         last_scan = Instant::now();
                     }
+                    backend.feedback(&feedback.load(), &prefs);
                     backend.drain(&mut engine);
                     if reset.swap(false, Ordering::Relaxed) {
                         engine.panic();
@@ -528,16 +589,23 @@ impl Runtime {
                     }
                     if changed
                         || serial != engine.snapshot.serial
+                        || clock_serial != engine.clock_serial
                         || dropped != engine.snapshot.dropped
                     {
-                        output.store(Arc::new(engine.snapshot.clone()));
+                        let remote = Arc::new(engine.snapshot.excluding(&prefs.no_remote));
+                        signal_output.store(if prefs.no_signal == prefs.no_remote {
+                            remote.clone()
+                        } else {
+                            Arc::new(engine.snapshot.excluding(&prefs.no_signal))
+                        });
+                        output.store(remote);
                     }
                     std::thread::sleep(Duration::from_millis(4));
                 }
             }
             #[cfg(not(target_os = "macos"))]
             {
-                let _ = (config, reset, quit);
+                let _ = (config, reset, quit, feedback, signal_output);
                 output.store(Arc::new(Snapshot {
                     error: Some("MIDI input is currently supported on macOS.".into()),
                     ..Default::default()
@@ -545,6 +613,8 @@ impl Runtime {
             }
         });
         Self {
+            signals,
+            lights,
             preferences_value: (**preferences.load()).clone(),
             preferences,
             snapshot,
@@ -576,6 +646,14 @@ impl Drop for Runtime {
             let _ = worker.join();
         }
     }
+}
+
+// Accept crossing from either direction and tolerate one CC step of quantization.
+pub(crate) fn crossed(prev: Option<f32>, next: f32, current: f32) -> bool {
+    (next - current).abs() <= 1. / 127.
+        || prev.is_some_and(|p| {
+            (p - current).abs() <= 1. / 127. || (p - current) * (next - current) <= 0.
+        })
 }
 
 #[cfg(test)]
@@ -610,6 +688,7 @@ mod tests {
             ],
             &Preferences {
                 enabled: [1, 2].into(),
+                ..Default::default()
             },
         );
         engine
@@ -620,6 +699,57 @@ mod tests {
             number,
             ..Default::default()
         }
+    }
+    #[test]
+    fn remote_signals_and_sync_use_independent_port_filters() {
+        let mut e = engine();
+        let prefs = Preferences {
+            enabled: [1, 2].into(),
+            no_remote: [1].into(),
+            no_signal: [2].into(),
+            no_sync: [2].into(),
+            ..Default::default()
+        };
+        e.ports(e.snapshot.ports.clone(), &prefs);
+        e.bytes(1, &[0xfa, 0xf8, 0xb0, 7, 64]);
+        e.bytes(2, &[0xfa, 0xf8, 0xb0, 7, 127]);
+        let remote = e.snapshot.excluding(&prefs.no_remote);
+        let signals = e.snapshot.excluding(&prefs.no_signal);
+        let fader = binding(Message::ControlChange, Some(7));
+        assert_eq!(remote.value(&fader), 1.);
+        assert_eq!(signals.value(&fader), 64. / 127.);
+        assert_eq!(remote.events.len(), 1);
+        assert_eq!(signals.events.len(), 1);
+        assert!(remote.clocks.contains_key(&1));
+        assert!(!remote.clocks.contains_key(&2));
+    }
+
+    #[test]
+    fn realtime_clock_keeps_transport_separate_from_midi_learn_and_other_ports() {
+        let mut e = engine();
+        let start = std::time::Instant::now();
+        e.timed_bytes(1, &[0xfa, 0xb0, 7], start);
+        for n in 0..=24 {
+            e.timed_bytes(
+                1,
+                &[0xf8],
+                start + std::time::Duration::from_secs_f64(n as f64 / 48.),
+            );
+        }
+        assert_eq!(e.snapshot.serial, 0);
+        let clock = &e.snapshot.clocks[&1];
+        assert!((clock.bpm.unwrap() - 120.).abs() < 0.01);
+        assert_eq!(clock.ticks, 25);
+        e.bytes(1, &[0xfc, 0xf8, 127]);
+        e.bytes(2, &[0xf8]);
+        assert_eq!(e.snapshot.clocks[&1].ticks, 25);
+        assert!(!e.snapshot.clocks[&1].running);
+        assert_eq!(e.snapshot.clocks[&2].ticks, 1);
+        assert_eq!(e.snapshot.events.len(), 1);
+        e.bytes(1, &[0xfb, 0xf8]);
+        assert_eq!(e.snapshot.clocks[&1].ticks, 26);
+        e.bytes(1, &[0xfa]);
+        assert_eq!(e.snapshot.clocks[&1].ticks, 0);
     }
     #[test]
     fn parser_handles_packet_splits_running_status_realtime_and_sysex() {
@@ -718,6 +848,7 @@ mod tests {
             }],
             &Preferences {
                 enabled: [1, 2].into(),
+                ..Default::default()
             },
         );
         assert_eq!(engine.snapshot.value(&Binding::default()), 64.0 / 127.0);
@@ -734,6 +865,7 @@ mod tests {
             }],
             &Preferences {
                 enabled: [1].into(),
+                ..Default::default()
             },
         );
         assert_eq!(engine.snapshot.value(&Binding::default()), 0.0);
@@ -791,6 +923,7 @@ mod tests {
             }],
             &Preferences {
                 enabled: [1].into(),
+                ..Default::default()
             },
         );
         engine.bytes(1, &[0xb0, 1, 64]);

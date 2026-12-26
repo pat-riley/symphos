@@ -115,6 +115,7 @@ pub struct AnalysisFrame {
     pub features: Option<Arc<crate::modulation::AudioFeatures>>,
     pub capture_epoch: u64,
     pub sequence: u64,
+    pub silent_frames: u64,
     pub sample_rate: u32,
     pub channels: u32,
     pub fft_size: usize,
@@ -140,6 +141,14 @@ pub struct AnalysisFrame {
     pub dropped_samples: u64,
 }
 
+impl AnalysisFrame {
+    /// Detect continuous digital zero on both channels, independent of gain,
+    /// downmix cancellation, FFT cadence and the editor's frame rate.
+    pub fn silent_input(&self) -> bool {
+        self.sample_rate > 0 && self.silent_frames >= 3 * u64::from(self.sample_rate)
+    }
+}
+
 impl Default for AnalysisFrame {
     fn default() -> Self {
         Self {
@@ -148,6 +157,7 @@ impl Default for AnalysisFrame {
             features: None,
             capture_epoch: 0,
             sequence: 0,
+            silent_frames: 0,
             sample_rate: 48_000,
             channels: 2,
             fft_size: 4096,
@@ -522,6 +532,7 @@ impl Analyzer {
             features,
             capture_epoch: 0,
             sequence,
+            silent_frames: 0,
             sample_rate,
             channels,
             fft_size: self.size,
@@ -567,6 +578,7 @@ fn run_analysis(
     let mut available = 0_usize;
     let mut since_analysis = 0_usize;
     let mut sequence = 0_u64;
+    let mut silent_frames = 0_u64;
     let mut analyzer = Analyzer::new(4096, WindowFunction::Hann);
     let mut capture_epoch = requested_epoch.load(Ordering::Acquire);
 
@@ -578,6 +590,7 @@ fn run_analysis(
             write_cursor = 0;
             available = 0;
             since_analysis = 0;
+            silent_frames = 0;
             analyzer = Analyzer::new(analyzer.size, analyzer.last_window);
             // Discard samples queued before the requested source/analysis reset.
             while consumer.pop().is_ok() {}
@@ -589,6 +602,7 @@ fn run_analysis(
             write_cursor = 0;
             available = 0;
             since_analysis = 0;
+            silent_frames = 0;
             analyzer = Analyzer::new(analyzer.size, analyzer.last_window);
         }
         let mut received = 0_usize;
@@ -600,6 +614,11 @@ fn run_analysis(
             if recording.is_some() {
                 recorded.push(sample);
             }
+            silent_frames = if sample == [0.; 2] {
+                silent_frames.saturating_add(1)
+            } else {
+                0
+            };
             ring[write_cursor] = sample;
             write_cursor = (write_cursor + 1) % ring.len();
             available = (available + 1).min(ring.len());
@@ -631,6 +650,7 @@ fn run_analysis(
                 dropped_samples.load(Ordering::Relaxed),
             );
             frame.capture_epoch = capture_epoch;
+            frame.silent_frames = silent_frames;
             if requested_epoch.load(Ordering::Acquire) != capture_epoch {
                 continue;
             }
@@ -850,6 +870,29 @@ mod tests {
                 "Analysis/publish at {rate} Hz: {:.3} microseconds/frame",
                 start.elapsed().as_secs_f64() * 1e6 / 1000.0
             );
+        }
+    }
+
+    #[test]
+    fn silent_capture_uses_audio_time_and_recovers_on_either_channel() {
+        let (mut producer, consumer) = rtrb::RingBuffer::new(32_768);
+        let runtime = AnalysisRuntime::start(
+            consumer,
+            Arc::new(std::sync::atomic::AtomicU32::new(8_000)),
+            Arc::new(std::sync::atomic::AtomicU32::new(2)),
+            Arc::new(AtomicU64::new(0)),
+        );
+        for (sample, silent) in [([0.; 2], true), ([0., 0.00001], false)] {
+            let deadline = std::time::Instant::now() + Duration::from_secs(2);
+            while runtime.snapshot.load().silent_input() != silent {
+                assert!(std::time::Instant::now() < deadline);
+                for _ in 0..4096 {
+                    if producer.push(sample).is_err() {
+                        break;
+                    }
+                }
+                thread::sleep(Duration::from_millis(2));
+            }
         }
     }
 

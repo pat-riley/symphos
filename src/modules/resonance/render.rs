@@ -51,7 +51,15 @@ impl Resonance {
             .detail
             .min((15000.0 / s.layers as f32).sqrt() as usize)
             .max(12);
-        let cols = rows * 2;
+        // Individual petals have much more curvature around the flower than
+        // along a vein. Spend the same vertex budget on smooth, symmetric tips.
+        let (rows, cols) = if s.spectrum_layout.individual() {
+            let step = 2 * s.petals;
+            let cols = (rows * 4 / step).max(2) * step;
+            ((rows * rows * 2 / cols).max(6), cols)
+        } else {
+            (rows, rows * 2)
+        };
         let extent = (s.radius + s.spacing * s.layers.saturating_sub(1) as f32)
             * s.flattening.max(1.0)
             + s.layer_depth.abs() * 0.5;
@@ -62,6 +70,7 @@ impl Resonance {
         let project = |p: [f32; 3]| -> [f32; 3] {
             std::array::from_fn(|i| axes[0][i] * p[0] + axes[1][i] * p[1] + axes[2][i] * p[2])
         };
+        let palette = s.palette.color_sampler(s.contrast, theme);
         let mut primitives = Vec::with_capacity(s.layers * rows * cols * 2);
         let mut all_vertices = Vec::with_capacity(s.layers * (rows + 1) * cols);
         let profiles: Vec<_> = (0..cols)
@@ -117,8 +126,21 @@ impl Resonance {
                     (*profile, sin, cos)
                 })
                 .collect();
-            let layer_spectrum = self.spectrum_level(layer, 0.0, 0.0);
+            let layer_spectrum = if s.spectrum_layout == SpectrumLayout::Layers {
+                self.spectrum_level(layer, 0.0, 0.0)
+            } else {
+                0.0
+            };
+            let levels = self.petal_levels(layer);
+            let petals: Vec<_> = if s.spectrum_layout.individual() {
+                (0..cols)
+                    .map(|x| self.petal_at(&levels, x as f32 / cols as f32))
+                    .collect()
+            } else {
+                Vec::new()
+            };
             let spectral_level = |y: usize, x: usize| match s.spectrum_layout {
+                SpectrumLayout::PetalBands | SpectrumLayout::Spectrogram => petals[x],
                 SpectrumLayout::Layers => layer_spectrum,
                 SpectrumLayout::PoleToPole => row_spectrum[y],
                 SpectrumLayout::AroundPetals => column_spectrum[x],
@@ -131,11 +153,27 @@ impl Resonance {
                 let radial = radius * sin_phi * (1.0 + ripple);
                 let depth = radius * cos_phi * s.flattening + (t - 0.5) * s.layer_depth;
                 for (x, &(profile, sin_theta, cos_theta)) in columns.iter().enumerate() {
-                    let spectral = 1.0 + s.spectrum_depth * spectral_level(y, x);
+                    let strength = spectral_level(y, x);
+                    let envelope = if s.spectrum_layout.individual() {
+                        sin_phi.max(0.0)
+                    } else {
+                        1.0
+                    };
+                    let spectral = 1.0 + s.spectrum_depth * strength * envelope;
+                    // Roll the lip back toward the light. The petal spine opens
+                    // further on its own band and the poles stay joined.
+                    let curl = radius
+                        * s.curl
+                        * sin_phi
+                        * v
+                        * v
+                        * (profile * (0.56 + strength * s.spectrum_depth) - 0.25);
                     let view = project([
                         radial * profile * cos_theta * spectral,
                         radial * profile * sin_theta * spectral,
-                        (depth - (t - 0.5) * s.layer_depth) * spectral + (t - 0.5) * s.layer_depth,
+                        (depth - (t - 0.5) * s.layer_depth) * spectral
+                            + (t - 0.5) * s.layer_depth
+                            + curl,
                     ]);
                     vertices.push(Vertex {
                         screen: center + Vec2::new(view[0], view[1]) * scale,
@@ -170,6 +208,9 @@ impl Resonance {
                     };
                     let edge = (1.0 - facing).powi(2);
                     let mut color_t = match s.color_by {
+                        ColorBy::Layer if s.spectrum_layout.individual() => {
+                            (0.66 * t + 0.34 * (1.0 - row_data[y].0)).clamp(0.0, 1.0)
+                        }
                         ColorBy::Layer => t,
                         ColorBy::Petal => (x as f32 / cols as f32 * s.petals as f32).fract(),
                         ColorBy::Energy => self.band(y as f32 / rows as f32),
@@ -179,10 +220,20 @@ impl Resonance {
                         color_t = 1.0 - color_t;
                     }
                     color_t = (color_t + s.color_shift).clamp(0.0, 1.0);
-                    let color = s.palette.color_with_contrast(color_t, s.contrast, theme);
+                    let spine = columns[x].0.powi(14);
+                    let vein = s.veins * spine * row_data[y].1.max(0.0);
+                    color_t = (color_t + vein * (0.26 + 0.28 * spectral_level(y, x))).min(1.0);
+                    let color = palette(color_t);
+                    let lip = if s.spectrum_layout.individual() {
+                        row_data[y].0.powi(12) * row_data[y].1.max(0.0)
+                    } else {
+                        0.0
+                    };
                     let light = s.brightness
                         * (0.55 + 0.45 * facing.sqrt() + edge * s.rim * 0.6)
                         * (1.0
+                            + vein * 0.32
+                            + lip * s.rim
                             + s.audio_light * self.energy
                             + s.spectrum_light * spectral_level(y, x));
                     let alpha = match s.style {
@@ -193,6 +244,12 @@ impl Resonance {
                     } * fade;
                     // Frequency lighting also lifts translucent coverage, so
                     // already-bright palette colors can still visibly react.
+                    let alpha = if s.spectrum_layout.individual() {
+                        let coverage = 0.26 + 0.74 * row_data[y].1.max(0.0);
+                        alpha * coverage * (1.0 + lip * s.rim + vein * 0.6)
+                    } else {
+                        alpha
+                    };
                     let alpha = (alpha * (1.0 + s.spectrum_light * spectral_level(y, x) * 0.6))
                         .clamp(0.0, 1.0);
                     let channel = |c: u8| (c as f32 * light).clamp(0.0, 255.0) as u8;

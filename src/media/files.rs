@@ -500,8 +500,7 @@ fn referenced(book: &crate::scenes::Book) -> HashSet<&AssetRef> {
             _ => None,
         })
         .chain(
-            book.scenes
-                .iter()
+            book.all_scenes()
                 .flat_map(|scene| scene_assets(&scene.state)),
         )
         .collect()
@@ -565,15 +564,10 @@ fn save_project_in(book: &crate::scenes::Book, path: &Path, cache: &Path) -> io:
     let assets = parent.join(ASSETS_FOLDER);
     let refs = referenced(book);
     let scene_images = || {
-        book.scenes
-            .iter()
+        book.all_scenes()
             .flat_map(|s| super::scene_images(&s.state))
     };
-    let scene_files = || {
-        book.scenes
-            .iter()
-            .flat_map(|s| super::scene_files(&s.state))
-    };
+    let scene_files = || book.all_scenes().flat_map(|s| super::scene_files(&s.state));
     let folder_project = parent
         .file_name()
         .and_then(|n| n.to_str())

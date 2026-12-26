@@ -257,6 +257,11 @@ impl Recorder {
     pub fn canvas(&self) -> [u32; 2] {
         self.size
     }
+    pub(crate) fn transition_pane(&mut self, id: &str, seconds: f32) {
+        if let Some(s) = self.session.as_mut().filter(|s| s.armed && !s.stopping) {
+            s.output.transition_pane(id, seconds);
+        }
+    }
     pub fn transition(&mut self, seconds: f32) {
         if let Some(s) = self.session.as_mut().filter(|s| s.armed && !s.stopping) {
             s.output.transition(seconds);

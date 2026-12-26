@@ -31,7 +31,7 @@ impl Fit {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(symphos_motion::ClipMotion, Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 struct Framing {
     fit: Fit,
@@ -141,7 +141,7 @@ impl Framing {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(symphos_motion::ClipMotion, Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct ImageSettings {
     pub asset: Option<AssetRef>,
@@ -173,7 +173,7 @@ impl LoopMode {
         }
     }
 }
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(symphos_motion::ClipMotion, Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct VideoSettings {
     pub asset: Option<AssetRef>,

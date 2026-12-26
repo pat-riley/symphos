@@ -482,6 +482,18 @@ impl Output {
         self.mixer
             .get_or_insert_with(|| Mixer::new(&self.state.device));
     }
+    /// A clip fade belongs to the instrument. Other layers stay live.
+    pub(crate) fn transition_pane(&mut self, id: &str, seconds: f32) {
+        if self.target.as_deref() == Some(id) {
+            self.transition(seconds);
+        } else if let Some(plane) = self
+            .planes
+            .iter_mut()
+            .find(|p| p.render.target.as_deref() == Some(id))
+        {
+            plane.render.transition(seconds);
+        }
+    }
     /// Freeze only the last program frame. No second live scene or audio graph.
     pub fn transition(&mut self, seconds: f32) {
         self.fade = None;
@@ -951,16 +963,11 @@ impl Output {
             }
             if let Some(fade) = &mut self.fade {
                 let t = (fade.start.elapsed().as_secs_f32() / fade.duration).min(1.);
-                mixer.blend(
+                mixer.crossfade(
                     &mut pass,
                     &self.state.queue,
                     &mut fade.input,
-                    Layer {
-                        opacity: 1. - t * t * (3. - 2. * t),
-                        blend: crate::layers::Blend::Normal,
-                        ..Default::default()
-                    },
-                    time,
+                    1. - t * t * (3. - 2. * t),
                 );
             }
         }
@@ -1013,6 +1020,62 @@ mod performance_test;
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    #[test]
+    #[ignore = "requires native GPU readback"]
+    fn clip_crossfade_blends_the_previous_frame_on_the_target_pane() {
+        let device = block_on(egui_wgpu::RenderState::create(
+            &Default::default(),
+            &wgpu::Instance::default(),
+            None,
+            Default::default(),
+        ))
+        .unwrap();
+        let mut pane = ModulePane::new(crate::modules::ModuleKind::Spectrum);
+        pane.background.mode = crate::background::Mode::Color;
+        let mut output = Output::new(device.clone(), [320, 180], 60);
+        let (send, recv) = std::sync::mpsc::sync_channel(3);
+        let draw = |output: &mut Output, pane: &mut ModulePane| {
+            output.draw(
+                pane,
+                &Default::default(),
+                &Default::default(),
+                true,
+                0.,
+                Some(&send),
+                &Arc::default(),
+            );
+            device
+                .device
+                .poll(wgpu::PollType::wait_indefinitely())
+                .unwrap();
+            recv.recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap()
+                .pixels
+                .packed(320)
+        };
+        pane.background.start = [255, 0, 0];
+        let before = draw(&mut output, &mut pane);
+        output.transition_pane("other", 30.);
+        assert!(output.fade.is_none());
+        output.transition_pane(pane.instance_id(), 30.);
+        output.fade.as_mut().unwrap().start -= std::time::Duration::from_secs(15);
+        pane.background.start = [0, 0, 255];
+        let middle = draw(&mut output, &mut pane);
+        output.transition_pane(pane.instance_id(), 0.);
+        let after = draw(&mut output, &mut pane);
+        let mixed = before
+            .iter()
+            .zip(&middle)
+            .zip(&after)
+            .filter(|&((&a, &b), &c)| {
+                a.abs_diff(c) > 180 && (a as i32 + c as i32 - 2 * b as i32).abs() < 15
+            })
+            .count();
+        assert!(
+            mixed > 320 * 180 / 2,
+            "{mixed} color channels near midpoint"
+        );
+    }
     #[test]
     fn preview_event_queue_coalesces_motion_and_bounds_stalled_gestures() {
         use egui::{Event, PointerButton, pos2};
@@ -1412,6 +1475,25 @@ pub(crate) mod tests {
             [(9, 960, 960), (10, 960, 960), (0, 1280, 720), (5, 720, 960)],
         );
     }
+    #[test]
+    #[ignore = "requires Metal for visual review"]
+    fn lotus_surface_readback() {
+        surface_readback(
+            crate::modules::ModuleKind::Resonance,
+            [(0, 960, 960), (1, 1280, 720), (2, 720, 960)],
+        );
+    }
+    #[test]
+    #[ignore = "requires Metal for visual review"]
+    fn ripple_surface_readback() {
+        for kind in [
+            crate::modules::ModuleKind::Sphere,
+            crate::modules::ModuleKind::Cylinder,
+        ] {
+            surface_readback(kind, [(0, 768, 768)]);
+        }
+    }
+
     fn surface_readback<const N: usize>(
         kind: crate::modules::ModuleKind,
         cases: [(usize, u32, u32); N],
@@ -1438,9 +1520,11 @@ pub(crate) mod tests {
             let mut pane = ModulePane::new_with_palette(kind, crate::colors::Palette::Theme);
             let mut settings = pane.copy_settings();
             match &mut settings {
+                ModuleSettings::Sphere(s) | ModuleSettings::Cylinder(s) => s.preview_ripples(false),
                 ModuleSettings::Aurelia(s) => s.count = count,
                 ModuleSettings::Floraison(s) => s.stems = count,
                 ModuleSettings::Cymatics2(s) => s.apply_look(count),
+                ModuleSettings::Resonance(s) => s.apply_look(count),
                 ModuleSettings::Strata(s) => s.form = count,
                 ModuleSettings::Rings(s) | ModuleSettings::Rings2(s) => s.rings = count,
                 ModuleSettings::Tunnel(s) => {
@@ -1460,6 +1544,7 @@ pub(crate) mod tests {
             }
             pane.apply_macro_settings(&settings);
             let mut before = None;
+            let mut resting_light = 0;
             // Optional silent render for visual review. Animate the synthetic
             // analyzer input, keeping both projections on the same time base.
             let mut movie = std::env::var_os(format!("{env}_RAW"))
@@ -1482,10 +1567,27 @@ pub(crate) mod tests {
                     ])
                 };
                 audio.sequence = tick + 1;
+                if matches!(
+                    settings,
+                    ModuleSettings::Sphere(_) | ModuleSettings::Cylinder(_)
+                ) && tick % 2 == 0
+                {
+                    pane.ingest(&[Arc::new(crate::capture_history::SpectralFrame {
+                        sequence: audio.sequence,
+                        time: start + std::time::Duration::from_secs_f64(tick as f64 / 60.),
+                        sample_rate: audio.sample_rate,
+                        fft_size: audio.fft_size,
+                        magnitudes: audio.bins.iter().map(|bin| bin.magnitude).collect(),
+                    })]);
+                }
                 if tick == end - 1 {
                     pane.toggle_freeze(&audio, std::time::Instant::now());
                 }
                 match &mut settings {
+                    ModuleSettings::Sphere(s) | ModuleSettings::Cylinder(s) if tick == end => {
+                        s.preview_ripples(true);
+                        pane.apply_macro_settings(&settings);
+                    }
                     ModuleSettings::Aurelia(s)
                         if tick == end || (movie.is_some() && tick == 300) =>
                     {
@@ -1512,6 +1614,16 @@ pub(crate) mod tests {
                         if tick == end || movie.is_some() && tick == 300 =>
                     {
                         s.form = if s.form == 9 { 10 } else { 9 };
+                        pane.apply_macro_settings(&settings);
+                    }
+                    ModuleSettings::Resonance(s)
+                        if tick == end || (movie.is_some() && matches!(tick, 200 | 400)) =>
+                    {
+                        s.apply_look(if tick == end {
+                            (count + 1) % 3
+                        } else {
+                            tick as usize / 200
+                        });
                         pane.apply_macro_settings(&settings);
                     }
                     ModuleSettings::Cymatics2(s)
@@ -1616,6 +1728,22 @@ pub(crate) mod tests {
                             visible,
                             "{name} {count} frame {tick}: {lit} lit pixels, {highlights} highlights"
                         );
+                        if kind == crate::modules::ModuleKind::Caldera && tick < end {
+                            let light: u64 = bytes
+                                .as_chunks::<4>()
+                                .0
+                                .iter()
+                                .map(|p| u64::from(p[0]) + u64::from(p[1]) + u64::from(p[2]))
+                                .sum();
+                            if tick == 0 {
+                                resting_light = light;
+                            } else {
+                                assert!(
+                                    light > resting_light * 5 / 4,
+                                    "Caldera {count} needs visible contrast between silence ({resting_light}) and sound ({light})"
+                                );
+                            }
+                        }
                         if let Some(dir) = &dir {
                             std::fs::create_dir_all(dir).unwrap();
                             image::save_buffer(

@@ -17,7 +17,11 @@ impl SceneMacros {
         panes: &mut [ModulePane],
         shared: &signals::ui::Shared,
     ) -> InspectAction {
-        let Some(slot) = self.slots.get(index) else {
+        let Some(pane) = panes.first() else {
+            return InspectAction::None;
+        };
+        let slots = self.slots_for_mut(&pane.target_context());
+        let Some(slot) = slots.get(index) else {
             return InspectAction::None;
         };
         workspace_ui::inspector_style(ui, theme);
@@ -27,7 +31,7 @@ impl SceneMacros {
             Icon::AudioMappings,
             &title,
             "Macro inspector",
-            &format!("Scene macro {}", index + 1),
+            &format!("{} · Macro {}", pane.display_name(), index + 1),
             "Close the macro inspector",
         )
         .clicked()
@@ -38,28 +42,249 @@ impl SceneMacros {
             let panel = shared.lock().unwrap_or_else(|e| e.into_inner());
             (panel.bank.clone(), panel.snapshot.clone())
         };
-        let target = slot.target.clone();
-        let pane_index = target
-            .as_ref()
-            .and_then(|target| panes.iter().position(|p| p.instance_id() == target.pane));
-        let mut settings = pane_index.and_then(|i| {
-            let target = target.as_ref()?;
-            panes[i].target_settings(target)
+        let target = pane.target_context();
+        let mut components = pane.target_settings(&target).map(|settings| {
+            let mut c =
+                scene::Component::new(0, target, settings, pane.display_name().into_owned());
+            c.update_effective(slots, Some(&snapshot));
+            c
         });
-        let original = settings.clone();
-        let effective = target
-            .as_ref()
-            .zip(settings.as_ref())
-            .map(|(target, settings)| {
-                scene::state_for(&self.slots, target).effective(
-                    target.kind,
-                    settings,
-                    Some(&snapshot),
-                )
-            });
+        let position = slot
+            .routes()
+            .find_map(|(t, p, r)| {
+                components
+                    .iter()
+                    .find(|c| &c.target == t)
+                    .and_then(|c| c.base(p))
+                    .map(|v| r.position(p, v / p.scale))
+            })
+            .unwrap_or(0.);
         let mut action = InspectAction::None;
-        let slot = &mut self.slots[index];
+        let slot = &mut slots[index];
         workspace_ui::inspector_scroll(ui, ("macro-inspector", index), |ui| {
+            inspector_section(ui, "Destinations", |ui| {
+                if slot.full() {
+                    ui.weak("Destination limit reached.");
+                } else if ui
+                    .add_sized(
+                        [ui.available_width(), 24.],
+                        egui::Button::new(if slot.parameter.is_some() {
+                            "+ Add destination"
+                        } else {
+                            "+ Map parameter"
+                        }),
+                    )
+                    .clicked()
+                {
+                    super::mapping::arm(ui.ctx(), index);
+                }
+                if slot.parameter.is_none() {
+                    ui.weak("Choose a parameter or drop its label on the macro.");
+                }
+                let source = slot
+                    .signal
+                    .and_then(|id| bank.channels.iter().find(|d| d.id == id));
+                let color = source.map_or(theme.accent, signals::ui::channel_color);
+                let mut remove = None;
+                let mut edit = None;
+                for (i, (target, p, travel)) in slot.routes().enumerate() {
+                    ui.push_id((&target.pane, &p.field, i), |ui| {
+                        ui.add_space(4.);
+                        ui.separator();
+                        ui.horizontal(|ui| {
+                            if crate::icons::sized_button(
+                                ui,
+                                Icon::Close,
+                                false,
+                                19.,
+                                "Remove this destination and keep its manual value",
+                            )
+                            .clicked()
+                            {
+                                remove = Some(i);
+                            }
+                            ui.add(
+                                egui::Label::new(egui::RichText::new(&p.label).strong()).truncate(),
+                            )
+                            .on_hover_text(&p.label);
+                        });
+                        let Some(c) = components.iter_mut().find(|c| &c.target == target) else {
+                            ui.weak("Instrument unavailable · mapping retained");
+                            return;
+                        };
+                        ui.add(egui::Label::new(egui::RichText::new(&c.label).weak()).truncate())
+                            .on_hover_text(&c.label);
+                        let Some(raw) = c.base(p) else {
+                            ui.weak("Parameter unavailable");
+                            return;
+                        };
+                        let base = raw / p.scale;
+                        let live = c
+                            .effective
+                            .iter()
+                            .find(|(field, _)| field == &p.field)
+                            .map_or(base, |(_, v)| *v / p.scale);
+                        let mut range = travel;
+                        ui.horizontal(|ui| {
+                            let width =
+                                ((ui.available_width() - 2. * ui.spacing().item_spacing.x - 28.)
+                                    / 2.)
+                                    .floor();
+                            endpoint(ui, p, &mut range.start, "From", width);
+                            if reverse_button(ui) {
+                                std::mem::swap(&mut range.start, &mut range.end);
+                            }
+                            endpoint(ui, p, &mut range.end, "To", width);
+                        });
+                        range_meter(ui, travel, p.normalized(base), p.normalized(live), color);
+                        ui.horizontal(|ui| {
+                            ui.weak("Live value");
+                            let name = if slot.signal.is_some() && !slot.enabled {
+                                "Bypassed"
+                            } else {
+                                source.map_or("Manual", |s| s.name.as_str())
+                            };
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.monospace(if p.integer {
+                                        format!("{live:.0}")
+                                    } else {
+                                        format!("{live:.3}")
+                                    });
+                                    ui.add(
+                                        egui::Label::new(egui::RichText::new(name).color(color))
+                                            .truncate(),
+                                    )
+                                    .on_hover_text(source.map_or(name, |s| s.detector_label()));
+                                },
+                            );
+                        });
+                        ui.horizontal(|ui| {
+                            if ui.button("Reset value").clicked() {
+                                set(&mut c.settings, &p.field, p.default * p.scale);
+                            }
+                            if ui.button("Full range").clicked() {
+                                range = Travel::default();
+                            }
+                        });
+                        ui.collapsing("Details", |ui| {
+                            property_row(ui, "Manual value", |ui| {
+                                let mut value = base;
+                                if ui
+                                    .add_sized(
+                                        [ui.available_width(), 22.],
+                                        egui::DragValue::new(&mut value)
+                                            .speed((p.max - p.min) / 500.)
+                                            .range(p.safe_min..=p.safe_max)
+                                            .max_decimals(if p.integer { 0 } else { 3 }),
+                                    )
+                                    .changed()
+                                {
+                                    set(&mut c.settings, &p.field, value * p.scale);
+                                }
+                            });
+                            value_row(ui, "Default", &format!("{:.3}", p.default));
+                            crate::midi::mapping::menu(ui, target, p);
+                            #[cfg(target_os = "macos")]
+                            crate::controller::menu(ui, target, p);
+                        });
+                        if range != travel
+                            && range.valid()
+                            && p.value(range.start) != p.value(range.end)
+                        {
+                            set(&mut c.settings, &p.field, range.value(p, position));
+                            edit = Some((i, range));
+                        }
+                    });
+                }
+                if let Some((i, range)) = edit {
+                    slot.starter = None;
+                    if i == 0 {
+                        slot.travel = range;
+                    } else {
+                        slot.destinations[i - 1].travel = range;
+                    }
+                }
+                if let Some(i) = remove {
+                    slot.remove_destination(i);
+                }
+            });
+            inspector_section(ui, "Modulation", |ui| {
+                property_row(ui, "Source", |ui| {
+                    let selected = slot
+                        .signal
+                        .and_then(|id| bank.channels.iter().find(|d| d.id == id))
+                        .map_or("None", |d| d.name.as_str());
+                    let previous = slot.signal;
+                    crate::dropdown::ComboBox::from_id_salt("macro-inspector-source")
+                        .width(ui.available_width())
+                        .selected_text(selected)
+                        .show_ui(ui, |ui| {
+                            let mut panel = shared.lock().unwrap_or_else(|e| e.into_inner());
+                            signals::ui::modulation_source_options(
+                                ui,
+                                &mut panel.bank,
+                                &mut slot.signal,
+                            );
+                        });
+                    if slot.signal != previous {
+                        slot.enabled = true;
+                    }
+                });
+                if let Some(id) = slot.signal {
+                    property_row(ui, "Enabled", |ui| {
+                        ui.checkbox(&mut slot.enabled, "");
+                    });
+                    property_row(ui, "Strength", |ui| {
+                        let mut depth = slot.depth * 100.0;
+                        if ui
+                            .add_sized(
+                                egui::vec2(ui.available_width(), 22.0),
+                                egui::DragValue::new(&mut depth)
+                                    .range(-1200.0..=1200.0)
+                                    .speed(0.5)
+                                    .suffix("%")
+                                    .max_decimals(1),
+                            )
+                            .changed()
+                        {
+                            slot.depth = depth / 100.0;
+                        }
+                    });
+                    ui.collapsing("Signal range", |ui| {
+                        property_row(ui, "Invert", |ui| {
+                            ui.checkbox(&mut slot.invert, "");
+                        });
+                        property_row(ui, "Range start", |ui| {
+                            ui.add_sized(
+                                egui::vec2(ui.available_width(), 22.0),
+                                egui::DragValue::new(&mut slot.output_min)
+                                    .range(0.0..=slot.output_max)
+                                    .speed(0.01),
+                            );
+                        });
+                        property_row(ui, "Range end", |ui| {
+                            ui.add_sized(
+                                egui::vec2(ui.available_width(), 22.0),
+                                egui::DragValue::new(&mut slot.output_max)
+                                    .range(slot.output_min..=1.0)
+                                    .speed(0.01),
+                            );
+                        });
+                    });
+                    ui.horizontal(|ui| {
+                        if ui.button("Inspect source").clicked() {
+                            action = InspectAction::Signal(id);
+                        }
+                        if let Some(sample) = snapshot.values.get(&id) {
+                            ui.weak(format!("{}  {:+.2}", sample.status.label(), sample.value));
+                        }
+                    });
+                } else if bank.channels.is_empty() {
+                    ui.weak("Create modulation sources in Signals.");
+                }
+            });
             inspector_section(ui, "Macro", |ui| {
                 property_row(ui, "Name", |ui| {
                     let mut name = slot.name.clone().unwrap_or_default();
@@ -95,181 +320,10 @@ impl SceneMacros {
                         );
                     });
                 }
-                if let Some(parameter) = &slot.parameter {
-                    value_row(ui, "Parameter", &parameter.label);
-                    if let Some(target) = &target {
-                        value_row(
-                            ui,
-                            "Component",
-                            &format!(
-                                "{} · {}",
-                                pane_index.map_or(0, |i| i + 1),
-                                pane_index
-                                    .filter(|&i| panes[i].kind == target.kind)
-                                    .map_or_else(
-                                        || target
-                                            .external_id
-                                            .as_deref()
-                                            .unwrap_or(target.kind.label())
-                                            .into(),
-                                        |i| panes[i].display_name()
-                                    )
-                            ),
-                        );
-                        if pane_index.is_some_and(|i| panes[i].kind != target.kind) {
-                            ui.weak("Target component type is inactive.");
-                        }
-                    }
-                } else {
-                    ui.weak("Drag a parameter here, or choose one with Map parameter.");
-                }
-                if ui
-                    .button(if slot.parameter.is_some() {
-                        "Map another parameter…"
-                    } else {
-                        "Map parameter…"
-                    })
-                    .clicked()
-                {
-                    super::mapping::arm(ui.ctx(), index);
-                }
-            });
-            if let Some(parameter) = slot.parameter.clone() {
-                inspector_section(ui, "Parameter", |ui| {
-                    if let Some(settings) = settings.as_mut() {
-                        let base = get(settings, &parameter.field)
-                            .unwrap_or(parameter.default * parameter.scale)
-                            / parameter.scale;
-                        let live = effective
-                            .as_ref()
-                            .and_then(|v| v.iter().find(|(field, _)| field == &parameter.field))
-                            .map_or(base, |(_, value)| value / parameter.scale);
-                        property_row(ui, "Manual value", |ui| {
-                            let mut value = base;
-                            if ui
-                                .add_sized(
-                                    egui::vec2(ui.available_width(), 22.0),
-                                    egui::DragValue::new(&mut value)
-                                        .speed((parameter.max - parameter.min) / 500.0)
-                                        .range(parameter.safe_min..=parameter.safe_max)
-                                        .max_decimals(if parameter.integer { 0 } else { 3 }),
-                                )
-                                .changed()
-                            {
-                                set(settings, &parameter.field, value * parameter.scale);
-                            }
-                        });
-                        value_row(ui, "Live value", &format!("{live:.3}"));
-                        value_row(
-                            ui,
-                            "Knob range",
-                            &format!("{:.3} – {:.3}", parameter.min, parameter.max),
-                        );
-                        value_row(ui, "Default", &format!("{:.3}", parameter.default));
-                        if ui.button("Reset value").clicked() {
-                            set(
-                                settings,
-                                &parameter.field,
-                                parameter.default * parameter.scale,
-                            );
-                        }
-                    } else {
-                        ui.weak("Target component unavailable.");
-                    }
-                    if let Some(target) = &target {
-                        ui.separator();
-                        crate::midi::mapping::menu(ui, target, &parameter);
-                        #[cfg(target_os = "macos")]
-                        crate::controller::menu(ui, target, &parameter);
-                    }
-                    if ui.button("Remove assignment").clicked() {
-                        slot.parameter = None;
-                        slot.target = None;
-                    }
-                });
-            }
-            inspector_section(ui, "Modulation", |ui| {
-                property_row(ui, "Source", |ui| {
-                    let selected = slot
-                        .signal
-                        .and_then(|id| bank.channels.iter().find(|d| d.id == id))
-                        .map_or("None", |d| d.name.as_str());
-                    let previous = slot.signal;
-                    crate::dropdown::ComboBox::from_id_salt("macro-inspector-source")
-                        .width(ui.available_width())
-                        .selected_text(selected)
-                        .show_ui(ui, |ui| {
-                            let mut panel = shared.lock().unwrap_or_else(|e| e.into_inner());
-                            signals::ui::modulation_source_options(
-                                ui,
-                                &mut panel.bank,
-                                &mut slot.signal,
-                            );
-                        });
-                    if slot.signal != previous {
-                        slot.enabled = true;
-                    }
-                });
-                ui.add_enabled_ui(slot.signal.is_some(), |ui| {
-                    property_row(ui, "Enabled", |ui| {
-                        ui.checkbox(&mut slot.enabled, "");
-                    });
-                    property_row(ui, "Strength", |ui| {
-                        let mut depth = slot.depth * 100.0;
-                        if ui
-                            .add_sized(
-                                egui::vec2(ui.available_width(), 22.0),
-                                egui::DragValue::new(&mut depth)
-                                    .range(-1200.0..=1200.0)
-                                    .speed(0.5)
-                                    .suffix("%")
-                                    .max_decimals(1),
-                            )
-                            .changed()
-                        {
-                            slot.depth = depth / 100.0;
-                        }
-                    });
-                    property_row(ui, "Invert", |ui| {
-                        ui.checkbox(&mut slot.invert, "");
-                    });
-                    property_row(ui, "Range start", |ui| {
-                        ui.add_sized(
-                            egui::vec2(ui.available_width(), 22.0),
-                            egui::DragValue::new(&mut slot.output_min)
-                                .range(0.0..=slot.output_max)
-                                .speed(0.01),
-                        );
-                    });
-                    property_row(ui, "Range end", |ui| {
-                        ui.add_sized(
-                            egui::vec2(ui.available_width(), 22.0),
-                            egui::DragValue::new(&mut slot.output_max)
-                                .range(slot.output_min..=1.0)
-                                .speed(0.01),
-                        );
-                    });
-                });
-                if let Some(id) = slot.signal {
-                    if let Some(source) = bank.channels.iter().find(|d| d.id == id) {
-                        value_row(ui, "Output", source.detector_label());
-                    }
-                    if let Some(sample) = snapshot.values.get(&id) {
-                        value_row(ui, "Status", sample.status.label());
-                        value_row(ui, "Signal output", &format!("{:+.3}", sample.value));
-                    }
-                    if ui.button("Inspect source").clicked() {
-                        action = InspectAction::Signal(id);
-                    }
-                } else if bank.channels.is_empty() {
-                    ui.weak("Create modulation sources in Signals.");
-                }
             });
         });
-        if settings != original
-            && let Some((i, settings)) = pane_index.zip(settings)
-        {
-            panes[i].apply_macro_settings(&settings);
+        if let Some(c) = components {
+            c.commit(panes);
         }
         action
     }
@@ -285,4 +339,58 @@ fn value_row(ui: &mut egui::Ui, label: &str, value: &str) {
                 )
             });
     });
+}
+
+fn endpoint(ui: &mut egui::Ui, p: &ParameterSpec, n: &mut f32, label: &str, width: f32) {
+    let mut value = p.value(*n);
+    let speed = if p.logarithmic {
+        value * 0.01
+    } else {
+        (p.max - p.min) / 400.
+    };
+    if ui
+        .add_sized(
+            [width, 22.],
+            egui::DragValue::new(&mut value)
+                .prefix(format!("{label} "))
+                .speed(speed)
+                .range(p.min..=p.max)
+                .max_decimals(if p.integer { 0 } else { 3 }),
+        )
+        .on_hover_text(format!("{label} · {}\nDrag or type a value", p.label))
+        .changed()
+    {
+        *n = p.normalized(value);
+    }
+}
+fn range_meter(ui: &mut egui::Ui, travel: Travel, base: f32, live: f32, color: egui::Color32) {
+    let (r, response) =
+        ui.allocate_exact_size(Vec2::new(ui.available_width(), 12.), egui::Sense::hover());
+    let r = r.shrink2(Vec2::new(4., 0.));
+    let point = |n| egui::pos2(egui::lerp(r.x_range(), n), r.center().y);
+    let paint = ui.painter();
+    paint.line_segment([point(0.), point(1.)], (3., ui.visuals().extreme_bg_color));
+    paint.line_segment(
+        [point(travel.start), point(travel.end)],
+        (3., color.gamma_multiply(0.65)),
+    );
+    paint.vline(point(base).x, r.y_range(), (1., ui.visuals().text_color()));
+    paint.circle_filled(point(live), 4., color);
+    response.on_hover_text("The bar shows the assigned range. The line marks the manual value and the dot tracks live output.");
+}
+
+fn reverse_button(ui: &mut egui::Ui) -> bool {
+    let response = ui
+        .add_sized([28., 22.], egui::Button::new(""))
+        .on_hover_text("Reverse this destination");
+    let center = response.rect.center();
+    let stroke = egui::Stroke::new(1.3, ui.style().interact(&response).fg_stroke.color);
+    for sign in [-1., 1.] {
+        let tip = center + Vec2::new(6., -2.) * sign;
+        ui.painter()
+            .line_segment([tip - Vec2::new(12. * sign, 0.), tip], stroke);
+        ui.painter()
+            .line_segment([tip, tip - Vec2::new(3., 3.) * sign], stroke);
+    }
+    response.clicked()
 }

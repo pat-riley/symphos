@@ -11,7 +11,7 @@ inspector if you want an uninterrupted canvas.
    level next to **Export** moves. If no samples arrive, Export warns you that
    the take is video only. A connected but silent source can still produce a
    silent audio track.
-2. Use **Layers** on the left to choose the visualizers included in Master. Check the
+2. Use **Mixer** to choose the visualizers included in Master. Check the
    preview. **Follow active scene** keeps the same movie running through scene
    switches. Use a cut or fade from the last frame of the previous scene. To
    record just one pane, turn follow off, select the pane and stay in that scene.

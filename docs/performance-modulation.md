@@ -1,25 +1,72 @@
 # Assignable performance macros
 
-Every component has twelve macro slots in one horizontal row, including the
-scientific instruments. New scenes show an empty macro bar. The twelve slots
-belong to the scene and can mix parameters from any of its components. Selecting
-a different component keeps the same macro bar. Each assigned macro shows its
-target component number and type; hover for the full name. A macro controls one
-parameter, identified by a stable component ID and settings field.
+Select a pane to see its instrument’s twelve macro slots. Two panes using
+the same visualizer have independent knobs. A knob can move up to 32
+parameters of that instrument. Audio and LFO modulation on other panes
+continues while you edit the selected instrument.
+
+## Playing the starter macros
+
+Each new built-in instrument supplies four to six controls. Click a header
+to inspect the parameters it moves. For example, try these controls.
+
+| Instrument | Knob | What changes |
+| --- | --- | --- |
+| Particle Waves | Scatter | Push particles outward while relaxing their return spring |
+| Filament | Reach | Extend and bend strands with the spectrum |
+| Tunnel | Spiral | Twist the tunnel and increase gate density |
+| Floraison | Bloom | Open petals and widen their fan |
+| Magno 2 | Streaks | Lengthen particle trails and streaks |
+| Frequency spectrum | Fall time | Change how quickly bars settle after a peak |
+
+Click **+ Bass** below Scatter to connect a matching enabled response or create
+one on system audio. Drag the modulation ring to change the strength.
+**Connect…** offers the full source list, including LFOs. Starter assignments
+alone leave the picture, audio routing and analysis settings untouched.
+
+To restore missing starter controls, select a pane and choose **Add starter macros** in the inspector menu beside
+the property tabs. Symphos skips parameters already mapped and uses available
+space. Editing a starter’s destinations or range turns it into a custom knob.
+New instruments leave those custom knobs alone.
+
+Right-click an assigned knob and choose **Learn MIDI controller…**. Move an
+absolute control on an enabled input. Macro MIDI follows the selected pane.
+Direct parameter mappings stay attached to their original pane. A learned
+macro binding travels with its knob when
+reordered and drives all its destinations, including reversed ranges. Audio
+and LFO modulation still act on top. For one parameter, use **Details** under
+its destination. Review or remove either kind of mapping in **Settings → MIDI**.
 
 ## Assigning parameters
 
-Drag a numeric parameter's **label** from the right inspector onto a macro slot.
-The numeric value field keeps its normal editing behavior. A highlighted slot
-shows a valid drop target. Parameters are identified by stable settings field
-keys rather than their displayed labels. Camera angle controls keep their degree
-units when stored values use radians; logarithmic and integer controls retain
-those behaviors.
+1. In **Macros**, click **+ Map parameter**, then click a numeric label in the
+   instrument inspector. You can also drag the label onto a knob.
+2. Click the knob and choose **+ Add destination**, or drop another label onto
+   the same knob. Adding a destination preserves manual settings and the macro's
+   source. A repeated drop of the same parameter leaves the mapping unchanged.
+3. In **Destinations**, drag or type **From** and **To** in each parameter's own
+   units. The arrows swap the endpoints. The bar shows the range, the thin mark
+   shows the manual value and the dot tracks the combined live result. The
+   source and live number appear below the bar. **Full range** restores the
+   parameter's normal sweep. **Details** exposes individual manual and hardware controls.
+4. Use the cross beside a destination to unlink just that parameter. Right-click
+   the knob and choose **Delete** to clear the entire slot.
 
-An occupied slot receives the new parameter while keeping its source connection,
-depth, polarity, range, and bypass state. Multiple controls may target the same
-parameter; they share its manual value and enabled modulation depths add.
-Right-click a macro and choose **Delete** to reset the whole slot.
+For example, map Filament's spectrum reach and fold to one knob. Give reach
+an ascending range and reverse fold. Turn the knob to stretch the strands
+while unfolding them. Connect an LFO to animate both movements together.
+
+The first parameter sets the knob position. Symphos fits a new range through
+the parameter's current value where possible. At an endpoint or when there
+is no usable span, it falls back to the full range. Moving the knob then
+sets every destination to its mapped value. Editing a range updates that
+destination at the current knob position. Removing the first mapping promotes
+the next one. Removing a pane keeps the other panes' mappings intact.
+
+Mappings use stable component IDs and settings fields. Integer parameters
+round and logarithmic controls retain their response. Multiple macros can
+target the same parameter. They share its manual value and their modulation
+contributions add.
 
 ## Showing and hiding
 
@@ -33,8 +80,9 @@ particle state, detector histories, or instantaneous modulation values are saved
 
 ## Manual values and modulation
 
-Drag a knob to change its underlying parameter's manual value. Shift gives fine
-adjustment; double-click resets it; clicking the percentage allows exact entry.
+Drag a knob to move all its destinations. Hold Shift for fine adjustment.
+Double-click to return the knob to the first parameter's default position.
+Click the percentage to enter an exact value.
 Drag the outer colored ring or the signed amount beside **Mod** to adjust that
 slot's modulation depth. Mod bypasses its source without removing the assignment.
 Changing the depth does not change the manual value or another macro.
@@ -45,7 +93,9 @@ are never created by opening the macro bar or dropping a parameter. Deleting a
 source unmaps it while retaining the parameter assignment. Disconnected providers
 fade to zero and resume when connected again.
 
-Audio/LFO values modulate the parameter within its safe range. Integer values
+Each destination scales the shared signal by its signed sweep. A narrower
+sweep limits that contribution. Full-range mappings retain the instrument's
+existing safe limits. Integer values
 round, and logarithmic controls use their normalized logarithmic domain. Rendering
 uses temporary effective values; inspectors and project saves retain the manual
 base. Writing macro values avoids blanket history or simulation resets.
@@ -72,9 +122,9 @@ flowchart LR
 ```
 
 Signals remains the place to manage, rename, inspect, reorder and remove sources.
-The popup is the quick editing surface for the same definitions. MIDI, OSC,
-Ableton and file inputs remain visible as planned integrations; they do not
-receive data yet. No MIDI ports are opened by the macro controls.
+The popup edits the same definitions. Enable MIDI inputs in **Settings → MIDI**.
+Choose **+ New MIDI** to use a controller as a modulation source or **Learn
+MIDI controller…** to set the knob’s manual position directly.
 
 ## LFO signals
 
@@ -157,18 +207,22 @@ columns remain in a single horizontally scrolling row on narrower windows.
 Macro headers can be dragged to reorder the fixed twelve slots; a thin insertion
 line marks the drop position. Right-click a slot for Cut, Copy, Paste, Duplicate,
 Delete, Rename, Insert empty macro, Undo last edit, and the same 70-color palette
-used by Signals. Custom names, colors, order, parameter bindings, and source
+used by Signals. Paste works inside the same bank. To copy a whole instrument
+with its assignments, duplicate its pane. Custom names, colors, order, parameter bindings, and source
 mappings save with the scene. Automatic color follows the connected source.
 
 Duplicate uses an empty slot and starts its modulation bypassed. Duplicated
 controls share the parameter’s manual value. If multiple controls for that
 parameter have modulation enabled, their depths add before the final safe limits.
-The Macros dock is shown or hidden from the bottom toolbar or Cmd/Ctrl+B.
+The Macros dock is shown or hidden from the bottom toolbar or Cmd/Ctrl+Shift+M.
 
-Scene macros are included in projects, recovery files, scene duplication and full-view
-presets. Switching component type retains that component's assignments, which
-resume when their type is active again. Closing a component removes its parameter
-assignments from the scene bank; deleting a signal only removes the source link.
-Older per-component banks are consolidated on load, prioritizing the selected
-component and then other components, up to twelve slots. Original banks remain
-in older component data for recovery when more than twelve were assigned.
+Projects, recovery files, scene copies and full-view presets include every
+instrument bank. Switching back to an instrument in a pane restores its
+assignments. Closing the pane removes its banks. Deleting a signal removes
+only the source link.
+
+Older scene-wide controls are split by instrument when loaded. A control
+linked to two panes becomes two independent knobs in the same column, with
+their original ranges and modulation. Older per-component banks keep their
+original slot numbers. To coordinate several instruments, connect their
+knobs to the same signal.

@@ -7,13 +7,76 @@ use eframe::egui::{self, Color32, Pos2, Rect, Stroke, Vec2};
 
 use super::{
     ModuleRenderState, Palette,
-    frequency::{BANDS, FrequencySettings, History},
+    frequency::{
+        BANDS, BandAggregation, FrequencySettings, History, MAX_BANDS, advance_bands, sample_bands,
+    },
     label, mix, settings_panel,
 };
 use crate::help::HoverHelp;
 use crate::{analysis::AnalysisFrame, theme::AppTheme};
 
+// Only high-detail spectrograms pay for an extra set of FFT bands. Keep
+// them aligned with the source deque so the cursor and raster read the same row.
+#[derive(Default)]
+struct FineRows {
+    format: Option<(u32, usize)>,
+    settings: FrequencySettings,
+    count: usize,
+    rows: std::collections::VecDeque<(Instant, u64, Vec<f32>)>,
+}
+impl FineRows {
+    fn sync(&mut self, history: &History, count: usize) {
+        let Some((rate, fft)) = history.format.filter(|_| count > BANDS) else {
+            self.rows.clear();
+            return;
+        };
+        if self.count != count
+            || self.format != history.format
+            || !self.settings.same_processing(&history.data.settings)
+        {
+            self.rows.clear();
+            self.count = count;
+            self.format = history.format;
+            self.settings = history.data.settings.clone();
+        }
+        while self.rows.front().is_some_and(|(time, seq, _)| {
+            history
+                .rows
+                .front()
+                .is_none_or(|r| (r.time, r.sequence) != (*time, *seq))
+        }) {
+            self.rows.pop_front();
+        }
+        let mut targets = [0.0; MAX_BANDS];
+        for row in history.rows.iter().skip(self.rows.len()) {
+            sample_bands(
+                &self.settings,
+                row.magnitudes.len(),
+                |i| row.magnitudes[i],
+                rate,
+                fft,
+                rate,
+                BandAggregation::Peak,
+                &mut targets[..count],
+            );
+            let (last, mut levels) = self.rows.back().map_or_else(
+                || (None, vec![-120.0; count]),
+                |(time, _, values)| (Some(*time), values.clone()),
+            );
+            advance_bands(
+                &self.settings,
+                &mut levels,
+                &targets[..count],
+                last,
+                row.time,
+            );
+            self.rows.push_back((row.time, row.sequence, levels));
+        }
+    }
+}
+
 pub struct Spectrogram {
+    fine: FineRows,
     history: History,
     seconds: f32,
     palette: Palette,
@@ -73,6 +136,7 @@ labels: bool => labels,
 impl Default for Spectrogram {
     fn default() -> Self {
         Self {
+            fine: FineRows::default(),
             history: History::default(),
             seconds: 8.0,
             palette: Palette::default(),
@@ -102,6 +166,7 @@ impl Spectrogram {
     }
     pub fn clear(&mut self) {
         self.history.clear();
+        self.fine.rows.clear();
         self.texture = None;
         self.raster_key = None;
         self.pinned = None;
@@ -111,15 +176,25 @@ impl Spectrogram {
         self.pinned = None;
     }
 
+    fn sample(&self, now: Instant, age: f32) -> Option<&[f32]> {
+        let i = self.history.sample_index(now, age)?;
+        if self.frequency_pixels > BANDS {
+            self.fine.rows.get(i).map(|(_, _, row)| row.as_slice())
+        } else {
+            Some(&self.history.rows[i].levels)
+        }
+    }
+
     fn measurement_at(&self, x: f32, y: f32, now: Instant, sample_rate: u32) -> SpectrogramPin {
         let x = x.clamp(0.0, 1.0);
         let y = y.clamp(0.0, 1.0);
         let (frequency, time) = if self.vertical { (x, y) } else { (1.0 - y, x) };
         let age_seconds = self.seconds * (1.0 - time);
-        let frequency_pixels = self.frequency_pixels.clamp(1, BANDS);
+        let frequency_pixels = self.frequency_pixels.clamp(24, MAX_BANDS);
         let bin = ((frequency * frequency_pixels as f32) as usize).min(frequency_pixels - 1);
-        let dbfs = self.history.sample(now, age_seconds).map(|levels| {
-            levels[bin * BANDS / frequency_pixels..(bin + 1) * BANDS / frequency_pixels]
+        let dbfs = self.sample(now, age_seconds).map(|levels| {
+            levels
+                [bin * levels.len() / frequency_pixels..(bin + 1) * levels.len() / frequency_pixels]
                 .iter()
                 .copied()
                 .fold(-120.0_f32, f32::max)
@@ -172,10 +247,31 @@ impl Spectrogram {
                 }).response.help_text("Change scrolling orientation without clearing captured history.");
                 ui.add_enabled(self.appearance.texture.finish == super::retro::Finish::Smooth, egui::Checkbox::new(&mut self.smooth, "Smooth pixels"))
                 .help_text("Interpolate between display cells. Turn off for sharp, pixelated cells. Does not change FFT or frequency smoothing.");
+                super::property_row(ui, "Resolution", |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        for (name, t, f) in [
+                            ("Standard", 240, BANDS),
+                            ("High", 480, 192),
+                            ("Ultra", 1024, MAX_BANDS),
+                        ] {
+                            if ui
+                                .selectable_label(
+                                    (self.time_pixels, self.frequency_pixels) == (t, f),
+                                    name,
+                                )
+                                .help_text(format!("{t} time cells × {f} frequency bands"))
+                                .clicked()
+                            {
+                                self.time_pixels = t;
+                                self.frequency_pixels = f;
+                            }
+                        }
+                    });
+                });
                 ui.add(crate::parameter::Parameter::new(&mut self.time_pixels, 64..=1024, 240).key("time_pixels").text("Time cells"))
                 .help_text("Display resolution along time. More cells produce a finer raster, not a higher capture rate; history is sampled up to 30 times per second.");
-                ui.add(crate::parameter::Parameter::new(&mut self.frequency_pixels, 24..=BANDS, BANDS).key("frequency_pixels").text("Freq. cells"))
-                .help_text("Displayed frequency rows or columns. Fewer cells group bands using their loudest level to preserve peaks. FFT resolution is unchanged.");
+                ui.add(crate::parameter::Parameter::new(&mut self.frequency_pixels, 24..=MAX_BANDS, BANDS).key("frequency_pixels").text("Freq. cells"))
+                .help_text("Above 96 bands, re-analyze the retained FFT bins for finer frequency detail. The source FFT still limits how close two tones can be.");
             });
             super::settings_group(ui, "Color & level", |ui| {
                 self.palette.controls(ui);
@@ -213,7 +309,7 @@ impl Spectrogram {
         canvas: Option<crate::background::Background>,
     ) -> egui::ColorImage {
         let times = self.time_pixels.clamp(64, 1024);
-        let bands = self.frequency_pixels.clamp(24, BANDS);
+        let bands = self.frequency_pixels.clamp(24, MAX_BANDS);
         let [width, height] = if self.vertical {
             [bands, times]
         } else {
@@ -232,15 +328,20 @@ impl Spectrogram {
                 ])
             })
         };
-        let mut pixels = (0..width * height)
-            .map(|i| sample(i % width, i / width))
-            .collect::<Vec<_>>();
+        let palette = self.palette.color_sampler(self.contrast, theme);
+        let mut pixels = if canvas.is_some() {
+            (0..width * height)
+                .map(|i| sample(i % width, i / width))
+                .collect::<Vec<_>>()
+        } else {
+            vec![background; width * height]
+        };
         for time in 0..times {
             let age = self.seconds * (1.0 - time as f32 / (times - 1) as f32);
-            if let Some(levels) = self.history.sample(now, age) {
+            if let Some(levels) = self.sample(now, age) {
                 for band in 0..bands {
-                    let start = band * BANDS / bands;
-                    let end = (band + 1) * BANDS / bands;
+                    let start = band * levels.len() / bands;
+                    let end = (band + 1) * levels.len() / bands;
                     let db = levels[start..end]
                         .iter()
                         .copied()
@@ -256,10 +357,8 @@ impl Spectrogram {
                             band as f32 / (bands - 1) as f32,
                             time as f32 / (times - 1) as f32,
                         ],
-                        self.palette,
-                        self.contrast,
-                        theme,
-                        sample(x, y),
+                        &palette,
+                        pixels[y * width + x],
                     );
                     pixels[y * width + x] = color;
                 }
@@ -285,6 +384,8 @@ impl Spectrogram {
         }
         let ModuleRenderState { live, frozen } = render_state;
         self.history.update(frame, now, live);
+        self.fine
+            .sync(&self.history, self.frequency_pixels.clamp(24, MAX_BANDS));
         let canvas = ui.data(|d| {
             d.get_temp::<crate::background::Background>(egui::Id::new(crate::background::CONTEXT))
         });
@@ -475,6 +576,40 @@ mod tests {
     use super::*;
 
     #[test]
+    fn fine_rows_resolve_peaks_inside_one_standard_cell_and_replay_gain() {
+        let now = Instant::now();
+        let mut view = Spectrogram::default();
+        let settings = &mut view.history.data.settings;
+        settings.smoothing = 0.0;
+        settings.logarithmic = false;
+        settings.min_hz = 20.0;
+        settings.max_hz = 19220.0;
+        let mut frame = crate::analysis::test_audio_frame(&[(4850.0, 0.5), (5000.0, 0.25)]);
+        frame.sequence = 1;
+        view.history.update(&frame, now, true);
+        view.frequency_pixels = MAX_BANDS;
+        view.fine.sync(&view.history, MAX_BANDS);
+        let peaks = view.sample(now, 0.0).unwrap();
+        // Both tones fall in the standard 4820–5020 Hz cell. The high
+        // resolution raster should leave a dark row between them.
+        assert!(
+            peaks[64] > -10.0 && peaks[66] > -16.0 && peaks[65] < -40.0,
+            "{:?}",
+            &peaks[64..67]
+        );
+        let peak = peaks[64];
+        let y = 1.0 - 64.5 / MAX_BANDS as f32;
+        assert_eq!(view.measurement_at(1.0, y, now, 48000).dbfs, Some(peak));
+        view.history.data.settings.gain = 6.0;
+        view.history.update(&frame, now, true);
+        view.fine.sync(&view.history, MAX_BANDS);
+        assert!((view.sample(now, 0.0).unwrap()[64] - peak - 6.0).abs() < 0.01);
+        assert_eq!(view.fine.rows.len(), 1);
+        view.clear();
+        assert!(view.fine.rows.is_empty());
+    }
+
+    #[test]
     fn looks_preserve_analysis_history_and_measurements_and_restore_old_projects() {
         let now = Instant::now();
         let mut spectrogram = Spectrogram {
@@ -553,9 +688,9 @@ mod tests {
         );
         spectrogram.time_pixels = usize::MAX;
         spectrogram.frequency_pixels = usize::MAX;
-        assert_eq!(spectrogram.image(now, &theme).size, [4096, 384]);
+        assert_eq!(spectrogram.image(now, &theme).size, [3072, 768]);
         spectrogram.vertical = true;
-        assert_eq!(spectrogram.image(now, &theme).size, [384, 4096]);
+        assert_eq!(spectrogram.image(now, &theme).size, [768, 3072]);
     }
 
     #[test]
@@ -673,7 +808,7 @@ mod tests {
         };
         let theme = AppTheme::default();
         let image = spectrogram.image(Instant::now(), &theme);
-        assert_eq!(image.size, [1024, BANDS]);
+        assert_eq!(image.size, [1024, MAX_BANDS]);
         assert!(image.pixels.iter().all(|p| *p == theme.background));
     }
 

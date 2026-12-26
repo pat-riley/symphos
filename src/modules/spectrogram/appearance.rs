@@ -18,7 +18,7 @@ impl Coloring {
         }
     }
 }
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(symphos_motion::ClipMotion, Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub(super) struct Appearance {
     #[serde(flatten)]
@@ -73,9 +73,7 @@ impl Appearance {
     pub fn color(
         &self,
         coordinates: [f32; 3],
-        palette: Palette,
-        contrast: f32,
-        theme: &AppTheme,
+        palette: &impl Fn(f32) -> Color32,
         background: Color32,
     ) -> Color32 {
         let [level, frequency, time] = coordinates;
@@ -88,9 +86,7 @@ impl Appearance {
         if steps >= 2 {
             t = (t * (steps - 1) as f32).round() / (steps - 1) as f32;
         }
-        let color = self
-            .texture
-            .tint(palette.color_with_contrast(t, contrast, theme));
+        let color = self.texture.tint(palette(t));
         let color = if self.texture.finish == Finish::Smooth && self.texture.glow > 0.0 {
             mix(
                 color,
@@ -116,14 +112,14 @@ impl Appearance {
             mix(background, color, intensity)
         }
     }
-    /// Four subpixels per cell provide gaps and round dots while keeping the
-    /// largest texture below 1.6 million pixels. Generated only on cache changes.
+    /// Preserve LED edges at higher resolutions while keeping the largest
+    /// upload under 2.4 million pixels. Smooth mode needs no expansion.
     pub fn texture(&self, image: egui::ColorImage, background: Color32) -> egui::ColorImage {
         if self.texture.finish == Finish::Smooth {
             return image;
         }
         let [width, height] = image.size;
-        let scale = 4;
+        let scale = if width * height > 128 * 1024 { 3 } else { 4 };
         let output_width = width * scale;
         let mut pixels = vec![background; output_width * height * scale];
         let edge = (1.0 - self.texture.cell_gap.clamp(0.0, 0.85)) * 0.5;

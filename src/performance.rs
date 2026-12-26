@@ -40,6 +40,9 @@ impl Pacer {
 pub struct Context {
     pub target: u32,
     pub capture_epoch: u64,
+    pub audio_sequence: u64,
+    pub audio_rate: u32,
+    pub audio_peak: [f32; 2],
     pub dropped_samples: u64,
     pub panes: usize,
     pub signals: usize,
@@ -51,6 +54,9 @@ impl Default for Context {
         Self {
             target: 60,
             capture_epoch: 0,
+            audio_sequence: 0,
+            audio_rate: 0,
+            audio_peak: [0.; 2],
             dropped_samples: 0,
             panes: 0,
             signals: 0,
@@ -115,7 +121,7 @@ impl Monitor {
             let c = self.context;
             let (size, target, actual, skipped) = self.master.unwrap_or(([0, 0], 0, 0., 0));
             let line = format!(
-                "{:.3},{},{},{:.3},{:.3},{:.3},{:.3},{},{:.3},{},{},{},{},{},{},{},{},{},{:.3},{}",
+                "{:.3},{},{},{:.3},{:.3},{:.3},{:.3},{},{:.3},{},{},{},{},{},{},{},{},{},{:.3},{},{},{},{:.7},{:.7}",
                 self.started.map_or(0.0, |t| t.elapsed().as_secs_f64()),
                 self.frames,
                 c.target,
@@ -135,7 +141,11 @@ impl Monitor {
                 size[1],
                 target,
                 actual,
-                skipped
+                skipped,
+                c.audio_sequence,
+                c.audio_rate,
+                c.audio_peak[0],
+                c.audio_peak[1]
             );
             if !self.capture.as_ref().unwrap().sample(line) {
                 self.capture = None;
@@ -209,7 +219,7 @@ impl Monitor {
             if let Some(capture)=&self.capture {
                 ui.small(format!("Capturing diagnostics: {}",capture.path.display()));
                 if ui.button("Stop diagnostic capture").clicked() {self.stop_capture();}
-            } else if ui.button("Capture session diagnostics").help_text("Save frame timing, capture drops and process memory once a second. Uses a bounded background writer and stops at 10 MB. No audio or images are recorded.").clicked() {
+            } else if ui.button("Capture session diagnostics").help_text("Save frame timing, audio levels, capture drops and process memory once a second. Uses a bounded background writer and stops at 10 MB. No audio or images are recorded.").clicked() {
                 let stamp=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis();
                 let path=crate::workspace::directory().join(format!("performance-{stamp}-{}.csv",std::process::id()));
                 self.start_capture(path);

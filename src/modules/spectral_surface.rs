@@ -56,18 +56,22 @@ enum Motion {
     #[default]
     WrappedSpectrum,
     PoleRipples,
+    Spectrogram,
+}
+fn default_ripple_smoothing() -> f32 {
+    200.0
 }
 fn default_ripple_speed() -> f32 {
     1.0
 }
 fn default_ripple_rate() -> f32 {
-    3.0
+    1.6
 }
 fn default_ripple_damping() -> f32 {
     1.0
 }
 fn default_ripple_impulse() -> f32 {
-    0.65
+    0.32
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -76,7 +80,9 @@ enum Shape {
     Cylinder,
 }
 
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    symphos_motion::ClipMotion, Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize,
+)]
 #[serde(default)]
 pub(crate) struct CylinderGeometry {
     height: f32,
@@ -116,10 +122,15 @@ pub struct SpectralSurface {
     pole_taper: f32,
     reverse_flow: bool,
     motion: Motion,
+    trail_fade: f32,
+    live_mix: f32,
+    relief: f32,
+    spectrogram_grid: bool,
     ripple_speed: f32,
     ripple_rate: f32,
     ripple_damping: f32,
     ripple_impulse: f32,
+    ripple_smoothing: f32,
     ripple_origin: Option<Instant>,
     ripple_trigger: Option<Instant>,
     style: Style,
@@ -169,6 +180,11 @@ module_settings!(SpectralSurface, SurfaceSettings, {
     repeats: usize => repeats, twist: f32 => twist, offset: f32 => offset,
     pole_taper: f32 => pole_taper, reverse_flow: bool => reverse_flow,
     #[serde(default)] motion: Motion => motion,
+    #[serde(default)] trail_fade: f32 => trail_fade,
+    #[serde(default)] live_mix: f32 => live_mix,
+    #[serde(default)] relief: f32 => relief,
+    #[serde(default)] spectrogram_grid: bool => spectrogram_grid,
+    #[serde(default="default_ripple_smoothing")] ripple_smoothing: f32 => ripple_smoothing,
     #[serde(default="default_ripple_speed")] ripple_speed: f32 => ripple_speed,
     #[serde(default="default_ripple_rate")] ripple_rate: f32 => ripple_rate,
     #[serde(default="default_ripple_damping")] ripple_damping: f32 => ripple_damping,
@@ -185,6 +201,14 @@ module_settings!(SpectralSurface, SurfaceSettings, {
     orbit_speed: f32 => orbit_speed, orbit_reverse: bool => orbit_reverse,
     guides: bool => guides, show_gizmo: bool => show_gizmo,
 });
+#[cfg(test)]
+impl SurfaceSettings {
+    pub(crate) fn preview_ripples(&mut self, reverse: bool) {
+        self.motion = Motion::PoleRipples;
+        self.reverse_flow = reverse;
+    }
+}
+
 impl Default for SpectralSurface {
     fn default() -> Self {
         Self {
@@ -206,10 +230,15 @@ impl Default for SpectralSurface {
             pole_taper: 1.0,
             reverse_flow: false,
             motion: Motion::WrappedSpectrum,
+            trail_fade: 0.0,
+            live_mix: 0.0,
+            relief: 0.0,
+            spectrogram_grid: false,
             ripple_speed: default_ripple_speed(),
             ripple_rate: default_ripple_rate(),
             ripple_damping: default_ripple_damping(),
             ripple_impulse: default_ripple_impulse(),
+            ripple_smoothing: default_ripple_smoothing(),
             ripple_origin: None,
             ripple_trigger: None,
             style: Style::Wireframe,
@@ -243,7 +272,6 @@ impl Default for SpectralSurface {
         }
     }
 }
-impl SurfaceSettings {}
 
 impl SpectralSurface {
     pub(super) fn studio_look(&mut self) {
@@ -422,6 +450,7 @@ impl SpectralSurface {
                     .selected_text(match self.motion {
                         Motion::WrappedSpectrum => "Wrapped spectrum",
                         Motion::PoleRipples => ripple_label,
+                        Motion::Spectrogram => "Flowing spectrogram",
                     })
                     .show_ui(ui, |ui| {
                         ui.selectable_value(
@@ -430,6 +459,11 @@ impl SpectralSurface {
                             "Wrapped spectrum",
                         );
                         ui.selectable_value(&mut self.motion, Motion::PoleRipples, ripple_label);
+                        ui.selectable_value(
+                            &mut self.motion,
+                            Motion::Spectrogram,
+                            "Flowing spectrogram",
+                        );
                     });
                 if self.motion == Motion::PoleRipples {
                     ui.small(if cylinder {
@@ -449,7 +483,7 @@ impl SpectralSurface {
                         ui,
                         ripple_rate,
                         0.5..=8.0,
-                        3.0,
+                        default_ripple_rate(),
                         "Ripple rate Hz",
                         "Number of emitted wave crests per second. Sound controls their strength; silence produces no audio ripples."
                     );
@@ -465,16 +499,68 @@ impl SpectralSurface {
                         ui,
                         ripple_impulse,
                         0.0..=1.0,
-                        0.65,
+                        default_ripple_impulse(),
                         "Hit emphasis",
                         "Blend sustained sound energy with sharp changes in energy. Raise this for distinct rings on drums and impacts."
                     );
+                    p!(
+                        ui,
+                        ripple_smoothing,
+                        40.0..=400.0,
+                        default_ripple_smoothing(),
+                        "Wave smoothing ms",
+                        "Round off rapid changes in wave height and color. Lower for tight drum hits or raise for longer, softer swells."
+                    );
+                    if ui
+                        .small_button("Reset ripple motion")
+                        .help_text("Reset rate, speed, damping, hit emphasis and smoothing. Keep the shape, palette and audio history.")
+                        .clicked()
+                    {
+                        self.ripple_speed = default_ripple_speed();
+                        self.ripple_rate = default_ripple_rate();
+                        self.ripple_damping = default_ripple_damping();
+                        self.ripple_impulse = default_ripple_impulse();
+                        self.ripple_smoothing = default_ripple_smoothing();
+                    }
                     ui.small(format!("Travel time: {:.2} s", self.ripple_travel_time()));
                     if ui.button("Launch ripple").help_text("Send one manual ripple from the source end. Audio-driven waves continue alongside it.").clicked() {
                         self.ripple_trigger = Some(self.last_draw.unwrap_or_else(Instant::now));
+                        self.mesh_cache = None;
                     }
                 }
             });
+            if self.motion != Motion::PoleRipples {
+                settings_group(ui, "Spectrum flow", |ui| {
+                    if self.motion == Motion::Spectrogram {
+                        ui.small("Level paints the surface. History s sets the travel time.");
+                        p!(
+                            ui,
+                            relief,
+                            0.0..=1.0,
+                            0.0,
+                            "Relief",
+                            "Lift brighter bands off the surface using the displacement setting. Zero leaves a smooth skin."
+                        );
+                        ui.checkbox(&mut self.spectrogram_grid, "Surface grid");
+                    }
+                    p!(
+                        ui,
+                        live_mix,
+                        0.0..=1.0,
+                        0.0,
+                        "Live mix",
+                        "Blend the newest spectrum into older rings. At full strength the entire shape follows the current spectrum."
+                    );
+                    p!(
+                        ui,
+                        trail_fade,
+                        0.0..=1.0,
+                        0.0,
+                        "Trail falloff",
+                        "Gradually soften older rings as they move away from the source."
+                    );
+                });
+            }
             settings_group(ui, "Shape & displacement", |ui| {
                 p!(
                     ui,
@@ -568,7 +654,7 @@ impl SpectralSurface {
                     );
                 }
             });
-            if self.motion == Motion::WrappedSpectrum {
+            if self.motion != Motion::PoleRipples {
                 settings_group(ui, "Frequency wrap", |ui| {
                     p!(
                         ui,
@@ -597,6 +683,28 @@ impl SpectralSurface {
                 });
             }
             settings_group(ui, "History & resolution", |ui| {
+                super::property_row(ui, "Response", |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        let settings = &mut self.history.data.settings;
+                        for (label, smoothing, decay) in [
+                            ("Crisp", 0.05, 180.0),
+                            ("Classic", 0.38, 78.0),
+                            ("Silk", 0.78, 44.0),
+                        ] {
+                            if ui
+                                .selectable_label(
+                                    (settings.smoothing, settings.decay) == (smoothing, decay),
+                                    label,
+                                )
+                                .clicked()
+                            {
+                                settings.smoothing = smoothing;
+                                settings.decay = decay;
+                            }
+                        }
+                    });
+                });
+
                 ui.add(Parameter::new(&mut self.seconds, 0.1..=30.0, 3.0).key("seconds").logarithmic(true).text("History s"))
                     .help_text("End-to-end history time. For ripples, divide this duration by Travel speed to get the wave travel time.");
                 p!(
@@ -631,98 +739,106 @@ impl SpectralSurface {
         });
         settings_panel(ui, "Appearance", |ui| {
             self.history.data.settings.label_controls(ui);
-            settings_group(ui, "Render style", |ui| {
-                super::property_row(ui, "Style", |ui| {
-                    crate::dropdown::ComboBox::from_id_salt("sphere-style")
-                        .selected_text(self.style.label())
-                        .width(ui.available_width())
-                        .show_ui(ui, |ui| {
-                            for style in Style::ALL {
-                                ui.selectable_value(&mut self.style, style, style.label());
-                            }
-                        });
-                });
-                match self.style {
-                    Style::Points => {
-                        p!(
-                            ui,
-                            dot_size,
-                            0.5..=8.0,
-                            2.0,
-                            "Point size px",
-                            "Screen-space particle diameter."
-                        );
-                        p!(
-                            ui,
-                            dot_spacing,
-                            1..=8,
-                            2,
-                            "Point spacing",
-                            "Display every Nth ring and meridian point."
-                        );
-                    }
-                    Style::Spikes => {
-                        p!(
-                            ui,
-                            stem_width,
-                            0.5..=4.0,
-                            1.0,
-                            "Spike width px",
-                            "Thickness of radial spikes from the resting shape to the audio surface."
-                        );
-                        p!(
-                            ui,
-                            stem_spacing,
-                            1..=8,
-                            4,
-                            "Spike spacing",
-                            "Display every Nth radial spike."
-                        );
-                    }
-                    _ => {
-                        if self.style == Style::Surface {
-                            ui.checkbox(&mut self.surface_mesh, "Surface grid");
+            if self.motion != Motion::Spectrogram {
+                settings_group(ui, "Render style", |ui| {
+                    super::property_row(ui, "Style", |ui| {
+                        crate::dropdown::ComboBox::from_id_salt("sphere-style")
+                            .selected_text(self.style.label())
+                            .width(ui.available_width())
+                            .show_ui(ui, |ui| {
+                                for style in Style::ALL {
+                                    ui.selectable_value(&mut self.style, style, style.label());
+                                }
+                            });
+                    });
+                    match self.style {
+                        Style::Points => {
+                            p!(
+                                ui,
+                                dot_size,
+                                0.5..=8.0,
+                                2.0,
+                                "Point size px",
+                                "Screen-space particle diameter."
+                            );
+                            p!(
+                                ui,
+                                dot_spacing,
+                                1..=8,
+                                2,
+                                "Point spacing",
+                                "Display every Nth ring and meridian point."
+                            );
                         }
-                        p!(
-                            ui,
-                            line_width,
-                            0.3..=3.0,
-                            0.85,
-                            "Line width px",
-                            "Thickness of the frequency and history grid."
-                        );
-                        p!(
-                            ui,
-                            ring_spacing,
-                            1..=8,
-                            1,
-                            "Ring spacing",
-                            "Display every Nth history ring. Does not change captured history."
-                        );
-                        p!(
-                            ui,
-                            meridian_spacing,
-                            1..=8,
-                            2,
-                            "Meridian spacing",
-                            "Display every Nth column around the surface."
-                        );
+                        Style::Spikes => {
+                            p!(
+                                ui,
+                                stem_width,
+                                0.5..=4.0,
+                                1.0,
+                                "Spike width px",
+                                "Thickness of radial spikes from the resting shape to the audio surface."
+                            );
+                            p!(
+                                ui,
+                                stem_spacing,
+                                1..=8,
+                                4,
+                                "Spike spacing",
+                                "Display every Nth radial spike."
+                            );
+                        }
+                        _ => {
+                            if self.style == Style::Surface {
+                                ui.checkbox(&mut self.surface_mesh, "Surface grid");
+                            }
+                            p!(
+                                ui,
+                                line_width,
+                                0.3..=3.0,
+                                0.85,
+                                "Line width px",
+                                "Thickness of the frequency and history grid."
+                            );
+                            p!(
+                                ui,
+                                ring_spacing,
+                                1..=8,
+                                1,
+                                "Ring spacing",
+                                "Display every Nth history ring. Does not change captured history."
+                            );
+                            p!(
+                                ui,
+                                meridian_spacing,
+                                1..=8,
+                                2,
+                                "Meridian spacing",
+                                "Display every Nth column around the surface."
+                            );
+                        }
                     }
-                }
-            });
+                });
+            }
             settings_group(ui, "Color & light", |ui| {
                 self.palette.controls(ui);
-                crate::dropdown::ComboBox::from_id_salt("sphere-color")
-                    .selected_text(match self.color_by {
-                        ColorBy::Level => "Color by level",
-                        ColorBy::Frequency => "Color by frequency",
-                        ColorBy::History => "Color by history",
-                    })
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut self.color_by, ColorBy::Level, "Level");
-                        ui.selectable_value(&mut self.color_by, ColorBy::Frequency, "Frequency");
-                        ui.selectable_value(&mut self.color_by, ColorBy::History, "History");
-                    });
+                if self.motion != Motion::Spectrogram {
+                    crate::dropdown::ComboBox::from_id_salt("sphere-color")
+                        .selected_text(match self.color_by {
+                            ColorBy::Level => "Color by level",
+                            ColorBy::Frequency => "Color by frequency",
+                            ColorBy::History => "Color by history",
+                        })
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut self.color_by, ColorBy::Level, "Level");
+                            ui.selectable_value(
+                                &mut self.color_by,
+                                ColorBy::Frequency,
+                                "Frequency",
+                            );
+                            ui.selectable_value(&mut self.color_by, ColorBy::History, "History");
+                        });
+                }
                 p!(
                     ui,
                     brightness,
@@ -902,43 +1018,62 @@ impl SpectralSurface {
     fn ripple_travel_time(&self) -> f32 {
         (self.seconds.clamp(0.1, 30.0) / self.ripple_speed.clamp(0.25, 4.0)).clamp(0.1, 30.0)
     }
-    fn ripple_energy(&self, levels: Option<&[f32; BANDS]>) -> (f32, f32) {
-        let Some(levels) = levels else {
-            return (0.0, 0.0);
-        };
-        // A complete latitude shares one pulse; frequencies shape the pulse's
-        // strength/color rather than assigning different longitude displacements.
-        let weights: [f32; BANDS] =
-            std::array::from_fn(|i| self.history.data.settings.intensity(levels[i]).powi(2));
-        let sum = weights.iter().sum::<f32>();
-        let energy = (sum / BANDS as f32).sqrt();
-        let tone = if sum > 1e-8 {
-            weights
-                .iter()
-                .enumerate()
-                .map(|(i, w)| *w * i as f32 / (BANDS - 1) as f32)
-                .sum::<f32>()
-                / sum
-        } else {
-            0.0
-        };
-        (energy, tone)
+    // Collapse each FFT snapshot once for the visible travel interval. The
+    // row ages are relative to this frame, so freeze, reverse and offline
+    // rendering all use the same history without advancing a second clock.
+    fn ripple_history(&self, now: Instant) -> Vec<RippleSample> {
+        let cutoff = self.ripple_travel_time() + 0.6;
+        let settings = &self.history.data.settings;
+        self.history
+            .rows
+            .iter()
+            .rev()
+            .take_while(|row| now.saturating_duration_since(row.time).as_secs_f32() < cutoff)
+            .map(|row| {
+                let mut sum = 0.0;
+                let mut moment = 0.0;
+                for (i, &db) in row.levels.iter().enumerate() {
+                    let weight = settings.intensity(db).powi(2);
+                    sum += weight;
+                    moment += weight * i as f32;
+                }
+                let energy = (sum / BANDS as f32).sqrt();
+                RippleSample {
+                    age: now.saturating_duration_since(row.time).as_secs_f32(),
+                    energy,
+                    // Weight the centroid so silence cannot pull the hue to bass.
+                    tone_mass: energy * moment / (sum.max(1e-8) * (BANDS - 1) as f32),
+                }
+            })
+            .collect()
     }
+
+    #[cfg(test)]
     fn ripple_at(&self, now: Instant, latitude: f32) -> (f32, f32) {
+        self.wave_at(now, latitude, &self.ripple_history(now))
+    }
+
+    fn wave_at(&self, now: Instant, latitude: f32, samples: &[RippleSample]) -> (f32, f32) {
         let age = latitude * self.ripple_travel_time();
-        let levels = self.levels_at(now, age);
-        let (energy, tone) = self.ripple_energy(levels.as_ref());
-        let (prior, _) = self.ripple_energy(self.levels_at(now, age + 0.05).as_ref());
-        let hit = ((energy - prior).max(0.0) * 8.0).min(1.0);
+        let window = self.ripple_smoothing.clamp(40.0, 400.0) * 0.001;
+        let (energy, mass) = ripple_average(samples, age, window);
+        let (prior, _) = ripple_average(samples, age + 0.10, window);
+        let rise = (energy - prior).max(0.0);
+        let hit = rise / (rise + 0.16);
         let impulse = self.ripple_impulse.clamp(0.0, 1.0);
-        let strength = energy * (1.0 - impulse) + hit * impulse;
+        // Give a sustained note a continuous swell. Reserve headroom for
+        // attacks so the studio displacement cannot pinch the surface shut.
+        let strength = 0.52 * (energy * (1.0 - impulse) + hit * impulse);
+        let tone = (mass + 0.05) / (energy + 0.10);
         let rate = self.ripple_rate.clamp(0.5, 8.0);
         let origin = self
             .ripple_origin
             .or_else(|| self.history.rows.front().map(|r| r.time))
             .unwrap_or(now);
-        let emitted = now.saturating_duration_since(origin).as_secs_f32() - age;
-        let audio_wave = strength * (TAU * rate * emitted).cos();
+        // Keep fractional phase precision even after hours of playback.
+        let elapsed = now.saturating_duration_since(origin).as_secs_f64();
+        let cycles = ((elapsed - f64::from(age)) * f64::from(rate)).fract();
+        let audio_wave = strength * (TAU * cycles as f32).cos();
         let manual_wave = self
             .ripple_trigger
             .and_then(|trigger| now.checked_duration_since(trigger))
@@ -946,7 +1081,7 @@ impl SpectralSurface {
                 let arrival = elapsed.as_secs_f32() - age;
                 let width = (0.75 / rate)
                     .clamp(0.03, 0.6)
-                    .min(self.ripple_travel_time() * 0.15);
+                    .min(self.ripple_travel_time() * 0.09);
                 (-0.5 * (arrival / width).powi(2)).exp() * (TAU * rate * arrival).cos()
             });
         let damping = (-latitude * self.ripple_damping.clamp(0.0, 4.0)).exp();
@@ -964,12 +1099,19 @@ impl SpectralSurface {
             let [x, y, depth] = self.view_vector(p);
             (center + Vec2::new(x, y) * scale, depth)
         };
+        let waves = (self.motion == Motion::PoleRipples).then(|| self.ripple_history(now));
         let mut vertices = Vec::with_capacity((rows + 1) * (cols + 1));
         for row in 0..=rows {
             let v = row as f32 / rows as f32;
             let age = if self.reverse_flow { 1.0 - v } else { v };
-            let levels = self.levels_at(now, age * self.seconds.clamp(0.1, 30.0));
-            let ripple = (self.motion == Motion::PoleRipples).then(|| self.ripple_at(now, age));
+            let ripple = waves
+                .as_ref()
+                .map(|samples| self.wave_at(now, age, samples));
+            let levels = if ripple.is_none() {
+                self.levels_at(now, age * self.seconds.clamp(0.1, 30.0))
+            } else {
+                None
+            };
             for col in 0..=cols {
                 // Use exactly the first longitude for the seam, avoiding float drift.
                 let u = if col == cols {
@@ -1005,7 +1147,7 @@ impl SpectralSurface {
                     ColorBy::History => age,
                 };
                 let activity = if self.motion == Motion::PoleRipples {
-                    level.abs().sqrt()
+                    ripple_light(level)
                 } else {
                     level.abs()
                 };
@@ -1113,6 +1255,23 @@ impl SpectralSurface {
         mesh
     }
     fn build_mesh(&self, rect: Rect, now: Instant, theme: &AppTheme) -> egui::Mesh {
+        let spectrogram = self.motion == Motion::Spectrogram;
+        let style = if spectrogram {
+            Style::Surface
+        } else {
+            self.style
+        };
+        let surface_mesh = if spectrogram {
+            self.spectrogram_grid
+        } else {
+            self.surface_mesh
+        };
+        let live_mix = self.live_mix.clamp(0.0, 1.0);
+        let live = if live_mix > 0.0 && self.motion != Motion::PoleRipples {
+            self.levels_at(now, 0.0)
+        } else {
+            None
+        };
         let rows = self.latitudes.clamp(12, 128);
         let cols = self.longitudes.clamp(24, 256);
         // Fixed framing prevents audio peaks from changing the camera scale.
@@ -1137,7 +1296,12 @@ impl SpectralSurface {
             )
         };
         let radius = self.radius.clamp(0.05, 4.0);
-        let displacement = self.displacement.clamp(0.0, 4.0);
+        let displacement = self.displacement.clamp(0.0, 4.0)
+            * if spectrogram {
+                self.relief.clamp(0.0, 1.0)
+            } else {
+                1.0
+            };
         let stretch = [self.stretch_x, self.stretch_y, self.stretch_z].map(|v| v.clamp(0.1, 4.0));
         let palette = self.palette.color_sampler(self.contrast, theme);
         let columns: Vec<_> = (0..=cols)
@@ -1153,12 +1317,19 @@ impl SpectralSurface {
                 (u, f, lo, (lo + 1).min(BANDS - 1), band.fract())
             })
             .collect();
+        let waves = (self.motion == Motion::PoleRipples).then(|| self.ripple_history(now));
         let mut vertices = Vec::with_capacity((rows + 1) * (cols + 1));
         for row in 0..=rows {
             let v = row as f32 / rows as f32;
             let age = if self.reverse_flow { 1.0 - v } else { v };
-            let levels = self.levels_at(now, age * self.seconds.clamp(0.1, 30.0));
-            let ripple = (self.motion == Motion::PoleRipples).then(|| self.ripple_at(now, age));
+            let ripple = waves
+                .as_ref()
+                .map(|samples| self.wave_at(now, age, samples));
+            let levels = if ripple.is_none() {
+                self.levels_at(now, age * self.seconds.clamp(0.1, 30.0))
+            } else {
+                None
+            };
             let (sin_phi, cos_phi) = (v * PI).sin_cos();
             let taper = if self.is_cylinder() {
                 let edge = self.cylinder.edge_falloff.clamp(0.0, 1.0) * 0.5;
@@ -1181,12 +1352,17 @@ impl SpectralSurface {
             for &(u, f, lo, hi, fraction) in &columns {
                 let level = ripple.map_or_else(
                     || {
-                        levels.map_or(0.0, |a| {
+                        let value = |a: &[f32; BANDS]| {
                             self.history
                                 .data
                                 .settings
                                 .intensity(a[lo] + (a[hi] - a[lo]) * fraction)
-                        })
+                        };
+                        let past = levels.as_ref().map_or(0.0, value);
+                        let blended = live
+                            .as_ref()
+                            .map_or(past, |current| past + (value(current) - past) * live_mix);
+                        blended * (1.0 - age * self.trail_fade.clamp(0.0, 1.0))
                     },
                     |(level, _)| level,
                 );
@@ -1233,19 +1409,31 @@ impl SpectralSurface {
                 } else {
                     facing
                 };
-                let color_t = match self.color_by {
+                let color_t = match if spectrogram {
+                    ColorBy::Level
+                } else {
+                    self.color_by
+                } {
                     ColorBy::Level => level.abs(),
                     ColorBy::Frequency => ripple.map_or(f, |(_, tone)| tone),
                     ColorBy::History => age,
                 };
                 let activity = if self.motion == Motion::PoleRipples {
-                    level.abs().sqrt()
+                    ripple_light(level)
                 } else {
                     level.abs()
                 };
                 let light = (self.idle_brightness + activity * (1.0 - self.idle_brightness))
                     .clamp(0.0, 1.0)
                     * self.brightness.clamp(0.0, 2.0);
+                let light = if spectrogram {
+                    // Retain a dark silhouette in quiet passages and highlight the grazing edge.
+                    let rim = (1.0 - (facing / radius).abs().min(1.0)).powi(2);
+                    (0.12 * self.idle_brightness + activity * (0.85 + 0.22 * rim))
+                        * self.brightness.clamp(0.0, 2.0)
+                } else {
+                    light
+                };
                 let color = palette(color_t);
                 let [red, green, blue, _] = color.to_srgba_unmultiplied();
                 let alpha = self.opacity.clamp(0.0, 1.0)
@@ -1322,14 +1510,13 @@ impl SpectralSurface {
         }
         cells.sort_unstable_by(|a, b| a.2.total_cmp(&b.2));
         let mut mesh = egui::Mesh::default();
-        let grid =
-            self.style == Style::Wireframe || (self.style == Style::Surface && self.surface_mesh);
-        let rings = if grid || self.style == Style::Rings {
+        let grid = style == Style::Wireframe || (style == Style::Surface && surface_mesh);
+        let rings = if grid || style == Style::Rings {
             (rows.div_ceil(self.ring_spacing.clamp(1, 8)) + usize::from(self.is_cylinder())) * cols
         } else {
             0
         };
-        let meridians = if grid || self.style == Style::Meridians {
+        let meridians = if grid || style == Style::Meridians {
             (rows
                 + if self.is_cylinder() && self.cylinder.caps {
                     2
@@ -1340,7 +1527,7 @@ impl SpectralSurface {
         } else {
             0
         };
-        let (vertex_capacity, index_capacity) = match self.style {
+        let (vertex_capacity, index_capacity) = match style {
             Style::Points => {
                 let dots = rows.div_ceil(self.dot_spacing.clamp(1, 8))
                     * cols.div_ceil(self.dot_spacing.clamp(1, 8));
@@ -1367,16 +1554,16 @@ impl SpectralSurface {
                 let center = vertices[cap_start + end];
                 let a = vertices[end * rows * stride + col];
                 let b = vertices[end * rows * stride + col + 1];
-                if self.style == Style::Surface {
+                if style == Style::Surface {
                     let start = mesh.vertices.len() as u32;
                     for v in [center, a, b] {
                         mesh.colored_vertex(v.pos, v.color.gamma_multiply(0.7));
                     }
                     mesh.add_triangle(start, start + 1, start + 2);
                 }
-                if (self.style == Style::Wireframe
-                    || self.style == Style::Meridians
-                    || (self.style == Style::Surface && self.surface_mesh))
+                if (style == Style::Wireframe
+                    || style == Style::Meridians
+                    || (style == Style::Surface && surface_mesh))
                     && col.is_multiple_of(self.meridian_spacing.clamp(1, 8))
                 {
                     mesh_segment(
@@ -1397,7 +1584,7 @@ impl SpectralSurface {
             let line = |mesh: &mut egui::Mesh, a: Vertex, b: Vertex, width: f32| {
                 mesh_segment(mesh, a.pos, b.pos, a.color, b.color, width)
             };
-            match self.style {
+            match style {
                 Style::Points
                     if row.is_multiple_of(self.dot_spacing.clamp(1, 8))
                         && col.is_multiple_of(self.dot_spacing.clamp(1, 8)) =>
@@ -1432,15 +1619,14 @@ impl SpectralSurface {
                 }
                 _ => {}
             }
-            if (grid || self.style == Style::Rings)
-                && row.is_multiple_of(self.ring_spacing.clamp(1, 8))
+            if (grid || style == Style::Rings) && row.is_multiple_of(self.ring_spacing.clamp(1, 8))
             {
                 line(&mut mesh, a, b, self.line_width.clamp(0.3, 3.0));
             }
-            if self.is_cylinder() && row + 1 == rows && (grid || self.style == Style::Rings) {
+            if self.is_cylinder() && row + 1 == rows && (grid || style == Style::Rings) {
                 line(&mut mesh, c, d, self.line_width.clamp(0.3, 3.0));
             }
-            if (grid || self.style == Style::Meridians)
+            if (grid || style == Style::Meridians)
                 && col.is_multiple_of(self.meridian_spacing.clamp(1, 8))
             {
                 line(&mut mesh, a, c, self.line_width.clamp(0.3, 3.0));
@@ -1523,6 +1709,42 @@ impl SpectralSurface {
         );
     }
 }
+struct RippleSample {
+    age: f32,
+    energy: f32,
+    tone_mass: f32,
+}
+
+// Integrate a smooth kernel over the time each sample was held, newest first.
+// Unlike a fixed number of FFT frames this has the same response at irregular
+// capture rates. A missing packet can sustain a note for at most 80 ms.
+fn ripple_average(samples: &[RippleSample], age: f32, window: f32) -> (f32, f32) {
+    let start = samples.partition_point(|s| s.age < age);
+    let mut energy = 0.0;
+    let mut mass = 0.0;
+    let mut newer = age;
+    let integral = |time: f32| {
+        let t = ((time - age) / window).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    for s in &samples[start..] {
+        let weight = integral(s.age) - integral(newer.max(s.age - 0.08));
+        energy += weight * s.energy;
+        mass += weight * s.tone_mass;
+        if s.age >= age + window {
+            break;
+        }
+        newer = s.age;
+    }
+    (energy, mass)
+}
+
+fn ripple_light(level: f32) -> f32 {
+    // A rounded zero crossing prevents a dark flash twice per wave.
+    let power = level * level;
+    power / (power + 0.045)
+}
+
 #[derive(Clone, Copy)]
 struct Vertex {
     pos: Pos2,
@@ -1558,6 +1780,46 @@ mod tests {
             });
         }
         sphere
+    }
+    #[test]
+    fn spectrogram_paints_both_shapes_without_mutating_wrapped_style() {
+        let now = Instant::now();
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0));
+        let theme = AppTheme::default();
+        for shape in [Shape::Cylinder, Shape::Sphere] {
+            let mut surface = populated(now);
+            surface.shape = shape;
+            let original = surface.build_mesh(rect, now, &theme);
+            surface.motion = Motion::Spectrogram;
+            let skin = surface.build_mesh(rect, now, &theme);
+            assert!(skin.is_valid());
+            let silent = surface.build_mesh(rect, now + Duration::from_secs(32), &theme);
+            assert_ne!(skin.vertices, silent.vertices);
+            assert!(
+                skin.vertices
+                    .iter()
+                    .zip(&silent.vertices)
+                    .all(|(a, b)| a.pos == b.pos)
+            );
+            surface.reverse_flow = true;
+            assert_ne!(
+                skin.vertices,
+                surface.build_mesh(rect, now, &theme).vertices
+            );
+            surface.reverse_flow = false;
+            surface.relief = 0.7;
+            assert!(
+                skin.vertices
+                    .iter()
+                    .zip(surface.build_mesh(rect, now, &theme).vertices)
+                    .any(|(a, b)| a.pos != b.pos)
+            );
+            surface.motion = Motion::WrappedSpectrum;
+            assert_eq!(
+                original.vertices,
+                surface.build_mesh(rect, now, &theme).vertices
+            );
+        }
     }
     #[test]
     fn paused_surface_reuses_mesh_and_invalidates_for_every_visible_change() {
@@ -1981,6 +2243,76 @@ mod tests {
         }
     }
     #[test]
+    fn default_waves_round_transients_and_fade_to_rest_without_a_capture_step() {
+        let start = Instant::now();
+        for mut surface in [SpectralSurface::default(), SpectralSurface::cylinder()] {
+            surface.studio_look();
+            surface.motion = Motion::PoleRipples;
+            surface.ripple_origin = Some(start);
+            // A sustained chord, a short broadband hit, then a dropout.
+            for i in 0..30 {
+                let mut levels = [-120.; BANDS];
+                levels[..24].fill(-22.);
+                if i == 15 {
+                    levels.fill(0.);
+                }
+                surface.history.rows.push_back(HistoryRow {
+                    time: start + Duration::from_secs_f64(i as f64 / 30.),
+                    levels,
+                    sequence: i + 1,
+                    magnitudes: Default::default(),
+                });
+            }
+            let mut last = (0.0_f32, 0.5_f32);
+            let mut peak = 0.0_f32;
+            let mut step = 0.0_f32;
+            let mut color_step = 0.0_f32;
+            for i in 0..=120 {
+                let now = start + Duration::from_secs_f64(i as f64 / 60.);
+                let sample = surface.ripple_at(now, 0.20);
+                peak = peak.max(sample.0.abs());
+                step = step.max((sample.0 - last.0).abs());
+                color_step = color_step.max((sample.1 - last.1).abs());
+                last = sample;
+            }
+            assert!(peak > 0.08 && peak < 0.4, "peak {peak}");
+            assert!(step < 0.06, "60 Hz radial step {step}");
+            assert!(color_step < 0.11, "60 Hz hue step {color_step}");
+            assert_eq!(last, (0.0, 0.5));
+        }
+    }
+
+    #[test]
+    fn ripple_strength_is_independent_of_capture_spacing_and_frozen_time() {
+        let now = Instant::now();
+        let mut surface = SpectralSurface {
+            motion: Motion::PoleRipples,
+            ripple_origin: Some(now - Duration::from_secs(4)),
+            ..Default::default()
+        };
+        let mut expected = None;
+        for hz in [15, 24, 30] {
+            surface.history.rows.clear();
+            for i in 0..=4 * hz {
+                surface.history.rows.push_back(HistoryRow {
+                    time: now - Duration::from_secs_f64((4 * hz - i) as f64 / hz as f64),
+                    levels: [-18.; BANDS],
+                    sequence: i + 1,
+                    magnitudes: Default::default(),
+                });
+            }
+            let wave = surface.ripple_at(now, 0.5);
+            assert_eq!(wave, surface.ripple_at(now, 0.5));
+            let previous: f32 = *expected.get_or_insert(wave.0);
+            assert!((wave.0 - previous).abs() < 1e-5);
+        }
+        let mut saved = serde_json::to_value(surface.settings_snapshot()).unwrap();
+        saved["ripple_smoothing"] = 290.0.into();
+        surface.apply_settings(&serde_json::from_value(saved).unwrap());
+        assert_eq!(surface.ripple_smoothing, 290.);
+    }
+
+    #[test]
     fn manual_ripple_travels_between_poles_at_selected_speed_and_damps() {
         let now = Instant::now();
         let mut sphere = SpectralSurface {
@@ -2042,6 +2374,7 @@ mod tests {
         for key in [
             "cylinder",
             "motion",
+            "ripple_smoothing",
             "ripple_speed",
             "ripple_rate",
             "ripple_damping",
@@ -2113,9 +2446,13 @@ mod tests {
         let mut sphere = populated(now);
         let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0));
         let theme = AppTheme::default();
-        for (motion, style) in [Motion::WrappedSpectrum, Motion::PoleRipples]
-            .into_iter()
-            .flat_map(|motion| Style::ALL.map(|style| (motion, style)))
+        for (motion, style) in [
+            Motion::WrappedSpectrum,
+            Motion::PoleRipples,
+            Motion::Spectrogram,
+        ]
+        .into_iter()
+        .flat_map(|motion| Style::ALL.map(|style| (motion, style)))
         {
             sphere.motion = motion;
             sphere.style = style;

@@ -1,12 +1,6 @@
 //! Editor-only navigation. Scene data stays in the same project and preset paths.
 use super::*;
-use crate::{
-    colors::Palette,
-    scenes::{
-        Action,
-        library::{Command, Selection},
-    },
-};
+use crate::{colors::Palette, scenes::Action};
 
 struct Import {
     project: u64,
@@ -16,8 +10,13 @@ struct Import {
 }
 
 pub(super) struct Studio {
+    pub remote: super::remote::Remote,
+    pub transport: super::transport::Transport,
     import: Option<Import>,
     pub inspecting_mix: bool,
+    pub inspecting_scene: bool,
+    pub solo_clip: Option<usize>,
+    pub clips: super::scene_clips::LiveClips,
     pub rename_channel: Option<(String, String, bool)>,
     pub master_view: bool,
     pub master_pane: Option<Edge>,
@@ -25,6 +24,7 @@ pub(super) struct Studio {
     pub master_preview: Option<crate::output::Window>,
     pub pane_previews: std::collections::BTreeMap<usize, crate::output::Window>,
     pub master_fraction: f32,
+    pub scenes: bool,
     pub mixer: bool,
     pub fx_target: Option<usize>,
     pub learn: Option<(Option<usize>, u64)>,
@@ -34,8 +34,13 @@ pub(super) struct Studio {
 impl Default for Studio {
     fn default() -> Self {
         Self {
+            remote: Default::default(),
+            transport: Default::default(),
             import: None,
             inspecting_mix: false,
+            inspecting_scene: false,
+            solo_clip: None,
+            clips: Default::default(),
             rename_channel: None,
             master_view: false,
             master_pane: None,
@@ -43,6 +48,7 @@ impl Default for Studio {
             master_preview: None,
             pane_previews: Default::default(),
             master_fraction: 0.5,
+            scenes: false,
             mixer: false,
             fx_target: None,
             learn: None,
@@ -218,7 +224,7 @@ impl SymphosApp {
     }
 
     pub(super) fn colors_drawer(&mut self, ui: &mut egui::Ui, rect: Rect) {
-        let (mut body, close) = workspace_ui::browser_frame(ui, rect, &self.theme, "Colors");
+        let (mut body, close) = workspace_ui::browser_frame(ui, rect, &self.theme, "Gradients");
         if close {
             self.manager.library_open = false;
         }
@@ -276,7 +282,12 @@ impl SymphosApp {
                 self.panes[target].instance_id(),
                 self.panes[target].kind as usize,
             ),
-            |ui| draft.editor(ui, true),
+            |ui| {
+                let (cursor, query) = self.manager.gradient_browser();
+                cursor.begin();
+                draft.editor(ui, true, Some((cursor, query)));
+                cursor.finish(ui.ctx());
+            },
         );
         if palette.is_some_and(|old| old != draft) {
             self.panes[target].apply_palette(draft);
@@ -284,165 +295,186 @@ impl SymphosApp {
         self.studio.gradient = draft;
     }
 
-    pub(super) fn scenes_drawer(&mut self, ui: &mut egui::Ui, rect: Rect) {
-        let (mut body, close) = workspace_ui::browser_frame(ui, rect, &self.theme, "Scenes");
-        if close {
-            self.manager.library_open = false;
+    pub(super) fn scenes_dock(&mut self, ui: &mut egui::Ui, rect: Rect) {
+        let gaps = self.appearance.show_panel_gaps;
+        let panel = rect.shrink2(Vec2::new(0., workspace_ui::dock_inset(gaps)));
+        ui.painter()
+            .rect_filled(panel, if gaps { 7. } else { 0. }, self.theme.navigation);
+        let content = panel.shrink(if gaps { 1. } else { 0. });
+        if content.width() < 120. || content.height() < 42. {
+            return;
         }
+        let mut body = ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt("scenes-dock")
+                .max_rect(content),
+        );
+        body.set_clip_rect(content.intersect(ui.clip_rect()));
+        workspace_ui::sidebar_style(&mut body, &self.theme);
+        workspace_ui::dock_style(&mut body);
+        body.spacing_mut().item_spacing = Vec2::new(5., 6.);
         self.scene_library.ensure_loaded(&self.storage.dir);
-        let mut load = None;
+        self.ensure_launcher();
         let mut action = None;
-        egui::ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .show(&mut body, |ui| {
-                egui::Frame::new().inner_margin(9).show(ui, |ui| {
-                    ui.spacing_mut().item_spacing = Vec2::new(5., 5.);
-                    let active = self.scenes.active_scene;
-                    let room = self.scenes.scenes.len() < crate::scenes::MAX_SCENES;
-                    ui.horizontal_wrapped(|ui| {
-                        if ui.add_enabled(room, egui::Button::new("+ New")).clicked() {
-                            action = Some(Action::New);
-                        }
-                        if ui
-                            .add_enabled(room, egui::Button::new("Duplicate"))
-                            .clicked()
-                        {
-                            action = Some(Action::Duplicate);
-                        }
-                        if ui.button("Library").clicked() {
-                            action = Some(Action::Library);
-                        }
+        use crate::workspace_ui::DragPayload;
+        let drag = egui::DragAndDrop::payload::<DragPayload>(ui.ctx());
+        self.scene_library.dragged_kind = match drag.as_deref() {
+            Some(DragPayload::Component(kind)) => Some(*kind),
+            Some(DragPayload::Preset(id)) => self
+                .storage
+                .presets
+                .iter()
+                .find(|p| p.id == *id)
+                .and_then(|p| match &p.content {
+                    PresetContent::Component(settings) => Some(settings.kind()),
+                    _ => None,
+                }),
+            _ => None,
+        };
+        let original_view = self.scene_library.view;
+        let selection = &self.scene_library.clips.ids;
+        let count = selection.len();
+        let target = selection.last().copied();
+        let menu_rect = Rect::from_min_size(
+            content.right_top() - Vec2::new(26., 0.),
+            Vec2::new(26., 28.),
+        );
+        let columns = self.scenes.launcher.as_ref().unwrap().tracks.len();
+        let adding = columns < MAX_PANES && self.scene_library.dragged_kind.is_some();
+        let menu = body.new_child(
+            egui::UiBuilder::new()
+                .max_rect(menu_rect)
+                .id_salt("scene-settings"),
+        );
+        let menu_response = menu.interact(
+            menu_rect,
+            menu.id().with("button"),
+            if adding {
+                Sense::hover()
+            } else {
+                Sense::click()
+            },
+        );
+        crate::dropdown::context_popup(&menu, egui::Popup::menu(&menu_response)).show(|ui| {
+            self.scene_library.view_menu(ui);
+            ui.separator();
+            if let Some(target) = target {
+                if ui.button("Duplicate selected").clicked() {
+                    action = Some(Action::Clip(target, crate::scenes::ClipCommand::Duplicate));
+                    ui.close();
+                }
+                if count == 1 && ui.button("Rename clip").clicked() {
+                    action = Some(Action::Clip(target, crate::scenes::ClipCommand::Rename));
+                    ui.close();
+                }
+                if ui.button("Delete selected").clicked() {
+                    action = Some(Action::Clip(target, crate::scenes::ClipCommand::Delete));
+                    ui.close();
+                }
+                ui.separator();
+            }
+            if ui
+                .add_enabled(
+                    self.tiles.is_some(),
+                    egui::Button::new("Capture selected pane"),
+                )
+                .clicked()
+            {
+                let grid = self.scenes.launcher.as_ref().unwrap();
+                let c = grid
+                    .column(self.panes[self.selected_pane].instance_id())
+                    .unwrap_or(grid.tracks.len());
+                if c < MAX_PANES {
+                    action = grid
+                        .free(c, 0)
+                        .map(|s| Action::Capture(Some(self.selected_pane), s));
+                }
+                ui.close();
+            }
+            if ui
+                .button("Save layout preset…")
+                .on_hover_text("Save the complete scene layout and its mappings to the library.")
+                .clicked()
+            {
+                action = Some(Action::SavePreset);
+                ui.close();
+            }
+            ui.separator();
+            ui.menu_button("Performance looks", |ui| self.performance_looks(ui));
+            if !self.output.follow {
+                ui.separator();
+                if ui
+                    .add_enabled(!self.recording.active(), egui::Button::new("Follow scene"))
+                    .clicked()
+                {
+                    self.output.follow = true;
+                    ui.close();
+                }
+            }
+        });
+        let grid = self.scenes.launcher.as_ref().unwrap();
+        let headers = grid
+            .tracks
+            .iter()
+            .enumerate()
+            .map(|(c, _)| {
+                let pane = self.track_pane(c);
+                let name = pane
+                    .map(|i| self.panes[i].display_name().into_owned())
+                    .unwrap_or_else(|| {
+                        grid.kind(c)
+                            .map_or_else(|| "Empty".into(), |k| k.label().to_owned())
                     });
-                    if !self.output.follow {
-                        ui.colored_label(
-                            self.theme.warning,
-                            "Pinned output stops on scene change.",
-                        );
-                        if ui
-                            .add_enabled(
-                                !self.recording.active(),
-                                egui::Button::new("Follow active scene"),
-                            )
-                            .clicked()
-                        {
-                            self.output.follow = true;
-                        }
-                    } else {
-                        let label = |s: f32| {
-                            if s == 0. {
-                                "Cut".to_owned()
-                            } else {
-                                format!("Fade · {s} s")
-                            }
-                        };
-                        ui.horizontal(|ui| {
-                            ui.weak("Transition");
-                            crate::dropdown::ComboBox::from_id_salt("launch-transition")
-                                .width(ui.available_width())
-                                .selected_text(label(self.output.fade_seconds))
-                                .show_ui(ui, |ui| {
-                                    for s in [0., 0.25, 0.5, 1., 2.] {
-                                        ui.selectable_value(
-                                            &mut self.output.fade_seconds,
-                                            s,
-                                            label(s),
-                                        );
-                                    }
-                                });
-                        });
-                    }
-                    ui.separator();
-                    let position = self
-                        .scenes
-                        .scenes
-                        .iter()
-                        .position(|s| s.id == active)
-                        .unwrap_or(0);
-                    let columns = ((ui.available_width() + 6.0) / 104.0)
-                        .floor()
-                        .clamp(2.0, 4.0) as usize;
-                    if let Some(launch) = self.scene_library.launch_grid(ui, &self.scenes, columns)
-                    {
-                        action = Some(launch);
-                    }
-                    ui.horizontal_wrapped(|ui| {
-                        for (icon, enable, step, hint) in [
-                            (Icon::LayerUp, position > 0, -1, "Move earlier"),
-                            (
-                                Icon::LayerDown,
-                                position + 1 < self.scenes.scenes.len(),
-                                1,
-                                "Move later",
-                            ),
-                        ] {
-                            if ui
-                                .add_enabled_ui(enable, |ui| {
-                                    icons::sized_button(ui, icon, false, 22., hint)
-                                })
-                                .inner
-                                .clicked()
-                            {
-                                action = Some(Action::Move(active, step));
-                            }
-                        }
-                        if ui.button("Rename").clicked() {
-                            self.scene_browser.rename_current(&self.scenes);
-                        }
-                        if ui
-                            .add_enabled(self.scenes.scenes.len() > 1, egui::Button::new("Delete…"))
-                            .clicked()
-                        {
-                            self.scene_browser.delete_current(&self.scenes);
-                        }
-                    });
-                    ui.separator();
-                    if ui
-                        .add_sized(
-                            [ui.available_width(), 26.],
-                            egui::Button::new("Save scene as preset…"),
-                        )
-                        .clicked()
-                    {
-                        action = Some(Action::SavePreset);
-                    }
-                    ui.add_enabled_ui(room, |ui| {
-                        let button = ui.add_sized(
-                            [ui.available_width(), 26.0],
-                            egui::Button::new("New scene from preset…"),
-                        );
-                        crate::dropdown::context_popup(ui, egui::Popup::menu(&button)).show(|ui| {
-                            egui::ScrollArea::vertical()
-                                .max_height(320.)
-                                .show(ui, |ui| {
-                                    for p in &self.scene_library.presets.entries {
-                                        if ui.button(&p.name).clicked() {
-                                            load = Some(Command::Load(Selection::Preset(p.id)));
-                                            ui.close();
-                                        }
-                                    }
-                                    ui.weak("Factory scenes");
-                                    for (i, p) in crate::scenes::packs::all().iter().enumerate() {
-                                        if ui.button(p.name).on_hover_text(p.description).clicked()
-                                        {
-                                            load = Some(Command::Factory(i));
-                                            ui.close();
-                                        }
-                                    }
-                                });
-                        });
-                    });
-                    if ui
-                        .button("Visual presets…")
-                        .on_hover_text("Apply a saved visual preset to the current scene")
-                        .clicked()
-                    {
-                        action = Some(Action::Presets);
-                    }
-                    ui.collapsing("Performance looks", |ui| self.performance_looks(ui));
-                });
-            });
-        if let Some(cmd) = load {
-            self.scene_library_command(cmd);
+                crate::scenes::library::TrackHeader {
+                    hidden: grid.tracks[c].pane_hidden,
+                    frozen: pane.is_some_and(|i| self.panes[i].is_frozen()),
+                    pane,
+                    name,
+                    color: pane
+                        .map(|i| self.mixer_color(Some(i)))
+                        .unwrap_or(self.theme.muted),
+                }
+            })
+            .collect::<Vec<_>>();
+        self.scene_library.queued_row = self.studio.transport.queued_row();
+        self.scene_library.queued = self.studio.transport.queued(grid);
+        let selected = self.scene_library.clips.ids.clone();
+        if let Some(a) =
+            self.scene_library
+                .launch_grid(&mut body, grid, &headers, self.mixer_color(None))
+        {
+            action = Some(a);
+        } else if selected != self.scene_library.clips.ids
+            && !self.scene_library.clips.ids.is_empty()
+        {
+            self.inspect_scene();
+        }
+        if !adding {
+            let master = self.mixer_color(None);
+            let ink = if master.intensity() > 0.43 {
+                Color32::BLACK
+            } else {
+                Color32::WHITE
+            };
+            let painter = menu.painter();
+            painter.rect_filled(menu_rect, 0., master);
+            if menu_response.hovered() {
+                painter.rect_filled(menu_rect, 0., ink.gamma_multiply(0.12));
+            }
+            for i in [-1., 0., 1.] {
+                painter.circle_filled(menu_rect.center() + Vec2::new(i * 4., 0.), 1.1, ink);
+            }
+            menu_response.on_hover_text("Scene actions and clip view");
+        }
+        if gaps {
+            paint_pane_frame(ui, panel, &self.theme, false);
+        }
+        if original_view != self.scene_library.view
+            && let Ok(bytes) = serde_json::to_vec(&self.scene_library.view)
+            && let Err(error) =
+                workspace::atomic_write(&self.storage.dir.join("launcher-view.json"), &bytes)
+        {
+            self.storage.notice = Some(format!("Could not save clip view preference · {error}"));
         }
         if let Some(a) = action {
             self.pending_scene = Some(a);

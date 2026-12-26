@@ -61,12 +61,14 @@ pub struct Value {
     pub value: f64,
 }
 impl Snapshots {
-    pub fn capture(&mut self, index: usize, slots: &[Slot; 12], panes: &[ModulePane]) {
+    pub fn capture<'a>(
+        &mut self,
+        index: usize,
+        slots: impl IntoIterator<Item = &'a Slot>,
+        panes: &[ModulePane],
+    ) {
         let mut values = Vec::new();
-        for slot in slots {
-            let (Some(target), Some(spec)) = (&slot.target, &slot.parameter) else {
-                continue;
-            };
+        for (target, spec, _) in slots.into_iter().flat_map(Slot::routes) {
             if values
                 .iter()
                 .any(|v: &Value| &v.target == target && v.parameter.field == spec.field)
@@ -137,7 +139,8 @@ impl Snapshots {
                             && layer_ids.insert(&l.pane)
                             && panes.iter().any(|p| p.instance_id == l.pane)
                     })
-                    && look.values.len() <= 12
+                    && look.values.len()
+                        <= crate::workspace::MAX_PANES * 12 * super::destinations::LIMIT
                     && look.values.iter().all(|v| {
                         v.parameter.valid()
                             && v.value.is_finite()
@@ -339,7 +342,7 @@ mod tests {
             ModulePane::new(ModuleKind::Tunnel),
             ModulePane::new(ModuleKind::Hologram),
         ];
-        let slots = std::array::from_fn(|_| Slot::default());
+        let slots: [Slot; 12] = std::array::from_fn(|_| Slot::default());
         panes[0].layer = Some(Layer::default());
         let mut looks = Snapshots::default();
         looks.capture(0, &slots, &panes);

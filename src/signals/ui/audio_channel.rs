@@ -202,7 +202,7 @@ pub(super) fn footer(
         }),
     );
     let response=ui.interact(knob,ui.id().with("audio-gain"),egui::Sense::click_and_drag()).on_hover_and_drag_cursor(egui::CursorIcon::ResizeVertical).help_text("Audio input gain · drag vertically · Shift: fine · double-click: 0 dB. Applies to this channel's waveform, spectrum and measurements.");
-    if response.dragged() {
+    if !midi_map::active(ui) && response.dragged() {
         bus.gain_db = (bus.gain_db
             - ui.input(|i| i.pointer.delta().y)
                 * if ui.input(|i| i.modifiers.shift) {
@@ -212,7 +212,7 @@ pub(super) fn footer(
                 })
         .clamp(-48.0, 36.0);
     }
-    if response.double_clicked() {
+    if !midi_map::active(ui) && response.double_clicked() {
         bus.gain_db = 0.0;
     }
     let t = (bus.gain_db + 48.0) / 84.0;
@@ -241,6 +241,9 @@ pub(super) fn footer(
         ],
         egui::Stroke::new(1.5, ui.visuals().text_color()),
     );
+    if midi_map::active(ui) {
+        midi_map::target(ui, knob, MidiTarget::Signal(bus.id, SignalControl::Gain));
+    }
     let value_rect = Rect::from_min_size(
         egui::pos2(
             rect.left() + if combined { 65.0 } else { 12.0 },
@@ -315,6 +318,7 @@ pub(super) fn footer(
         value_rect,
         color,
         dark,
+        bus.id,
         &mut bus.enabled,
         &mut bus.solo,
         "Mute this audio channel and its consumers",

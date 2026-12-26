@@ -16,6 +16,7 @@ pub(super) mod inspector;
 // One declaration sets bounds/defaults/help and prevents inspector/shader drift.
 macro_rules! parameters {
     ($($field:ident: $default:expr, $min:expr, $max:expr, $section:literal, $label:literal, $help:literal;)*) => {
+        #[derive(symphos_motion::ClipMotion)]
         #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
         #[serde(default)]
         pub(crate) struct OrbitalSettings {

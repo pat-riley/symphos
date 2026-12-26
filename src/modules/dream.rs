@@ -112,7 +112,9 @@ impl Kind {
         }
     }
 }
-#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    symphos_motion::ClipMotion, Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize,
+)]
 #[serde(default)]
 pub(crate) struct Sections {
     pub view: usize,
@@ -144,7 +146,9 @@ impl Sections {
         *self == Self::default()
     }
 }
-#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    symphos_motion::ClipMotion, Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize,
+)]
 #[serde(default)]
 pub(crate) struct TunnelMotion {
     pub axial: bool,
@@ -222,6 +226,7 @@ impl TunnelMotion {
 
 macro_rules! parameters {
  ($($field:ident:$default:expr,$min:expr,$max:expr,$section:literal,$label:literal,$help:literal;)*)=>{
+ #[derive(symphos_motion::ClipMotion)]
  #[derive(Clone,Debug,PartialEq,serde::Serialize,serde::Deserialize)]
  #[serde(default)]
  pub(crate) struct Settings {
@@ -429,6 +434,7 @@ impl super::registered::Instance for RegisteredDream {
 pub(super) struct SpectralFlow {
     last: Option<Instant>,
     epoch: Option<u64>,
+    pub(super) reset: bool,
     data: FrequencyData,
     levels: [f32; BANDS],
     pub(super) history: RippleHistory,
@@ -438,6 +444,7 @@ impl Default for SpectralFlow {
         Self {
             last: None,
             epoch: None,
+            reset: true,
             data: FrequencyData::default(),
             levels: [0.; BANDS],
             history: RippleHistory::default(),
@@ -465,12 +472,14 @@ impl SpectralFlow {
         if frozen {
             return 0.;
         }
-        if self.epoch != Some(frame.capture_epoch) {
+        self.reset = self.epoch != Some(frame.capture_epoch);
+        if self.reset {
             self.clear();
             self.epoch = Some(frame.capture_epoch);
         }
         self.data.settings.clone_from(frequency);
         if live && self.data.update(frame, now).1 {
+            self.reset = true;
             self.history = RippleHistory::default();
             self.levels.fill(0.);
         }
@@ -486,6 +495,10 @@ impl SpectralFlow {
         self.history.advance(&self.levels, dt, memory);
 
         dt
+    }
+    // The same routed bands before the extra smoothing used by the glass.
+    pub(super) fn input_levels(&self) -> &[f32; BANDS] {
+        &self.data.levels
     }
     pub(super) fn octaves(&self) -> [f32; 8] {
         std::array::from_fn(|i| {

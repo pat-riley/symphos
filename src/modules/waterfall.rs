@@ -107,6 +107,10 @@ pub struct Waterfall {
     length_x: f32,
     length_y: f32,
     height: f32,
+    peak_curve: f32,
+    trail_fade: f32,
+    lean: f32,
+    spectrum_color: f32,
     detail: usize,
     smooth_surface: bool,
     yaw: f32,
@@ -172,6 +176,10 @@ seconds: f32 => seconds,
 length_x: f32 => length_x,
 length_y: f32 => length_y,
 height: f32 => height,
+#[serde(default)] peak_curve: f32 => peak_curve,
+#[serde(default)] trail_fade: f32 => trail_fade,
+#[serde(default)] lean: f32 => lean,
+#[serde(default)] spectrum_color: f32 => spectrum_color,
 detail: usize => detail,
 #[serde(default)]
 smooth_surface:bool=>smooth_surface,
@@ -235,6 +243,10 @@ impl Default for Waterfall {
             length_x: 1.0,
             length_y: 1.0,
             height: 0.85,
+            peak_curve: 0.0,
+            trail_fade: 0.0,
+            lean: 0.0,
+            spectrum_color: 0.0,
             detail: DEFAULT_SLICES,
             smooth_surface: true,
             yaw: -0.35,
@@ -327,6 +339,11 @@ impl Waterfall {
         self.color_source = ColorSource::Image;
         self.image_runtime = Default::default();
     }
+    pub(super) fn reset_camera_motion(&mut self) {
+        self.motion_runtime = Default::default();
+        self.last_draw = None;
+    }
+
     pub(super) fn camera_angles(&self) -> (f32, f32) {
         if self.motion_runtime.active {
             self.motion_runtime.angles
@@ -335,7 +352,15 @@ impl Waterfall {
         }
     }
 
-    fn stop_camera_motion(&mut self) {
+    pub(super) fn take_view(&mut self, view: &WaterfallSettings) {
+        self.stop_camera_motion();
+        self.yaw = view.yaw;
+        self.elevation = view.elevation;
+        self.zoom = view.zoom;
+        self.pan = view.pan;
+    }
+
+    pub(super) fn stop_camera_motion(&mut self) {
         (self.yaw, self.elevation) = self.camera_angles();
         if self.motion_runtime.active {
             self.pan += self.motion_runtime.pan;
@@ -371,8 +396,11 @@ impl Waterfall {
         if let Some(image) = self.material() {
             image.sample(self.image_uv(frequency, age, level))
         } else {
-            self.palette
-                .color_with_contrast(level, self.contrast, theme)
+            self.palette.color_with_contrast(
+                self.palette_level(level, frequency),
+                self.contrast,
+                theme,
+            )
         }
     }
     pub fn ingest(&mut self, frame: &crate::capture_history::SpectralFrame, now: Instant) {
@@ -450,6 +478,21 @@ impl Waterfall {
         [x * self.length_x, y, z * self.length_y]
     }
 
+    fn crest_height(&self, intensity: f32, age: f32) -> f32 {
+        let curve = self.peak_curve.clamp(-1.0, 1.0);
+        // Bend the response while preserving the floor and ceiling.
+        let shaped = intensity + curve * intensity * (1.0 - intensity);
+        shaped * self.height * (1.0 - age * self.trail_fade.clamp(0.0, 1.0))
+    }
+
+    fn crest_point(&self, [x, y, z]: [f32; 3]) -> [f32; 3] {
+        [x + self.lean.clamp(-1.0, 1.0) * y, y, z]
+    }
+
+    fn palette_level(&self, level: f32, frequency: f32) -> f32 {
+        level + (frequency - level) * self.spectrum_color.clamp(0.0, 1.0)
+    }
+
     fn bars(&self, slices: &[Option<&[f32; BANDS]>], theme: &AppTheme) -> Vec<Bar> {
         let mut bars = Vec::new();
         let view = self.view_direction();
@@ -467,7 +510,7 @@ impl Waterfall {
                     .copied()
                     .fold(f32::NEG_INFINITY, f32::max);
                 let intensity = self.history.data.settings.intensity(peak);
-                let height = intensity * self.height;
+                let height = self.crest_height(intensity, row as f32 / (self.detail - 1) as f32);
                 if height <= 0.0 {
                     continue;
                 }
@@ -695,6 +738,34 @@ impl Waterfall {
                         .text("Height"),
                 )
                 .help_text("Scale signal peaks vertically above the fixed floor grid.");
+            });
+            super::settings_group(ui, "Crests", |ui| {
+                use crate::parameter::Parameter;
+                ui.add(Parameter::new(&mut self.peak_curve,-1.0..=1.0,0.0).key("peak_curve").text("Height curve")).help_text("Raise quiet details or isolate the tallest peaks. Color still reflects the measured level.");
+                ui.add(
+                    Parameter::new(&mut self.trail_fade, 0.0..=1.0, 0.0)
+                        .key("trail_fade")
+                        .text("Trail falloff"),
+                )
+                .help_text("Lower older peaks toward the floor as they recede.");
+                ui.add(
+                    Parameter::new(&mut self.lean, -1.0..=1.0, 0.0)
+                        .key("lean")
+                        .text("Peak lean"),
+                )
+                .help_text(
+                    "Shear the peaks toward bass or treble while leaving their bases fixed.",
+                );
+                if self.material().is_none() {
+                    ui.add(
+                        Parameter::new(&mut self.spectrum_color, 0.0..=1.0, 0.0)
+                            .key("spectrum_color")
+                            .text("Frequency tint"),
+                    )
+                    .help_text(
+                        "Sweep the gradient across frequencies instead of coloring by level.",
+                    );
+                }
             });
             super::settings_group(ui, "Time & detail", |ui| {
                 ui.add(
@@ -966,11 +1037,11 @@ impl Waterfall {
                     let r = settings.intensity(values[(i + 2).min(BANDS - 1)]);
                     ((9. * (a + b) - l - r) / 16.).clamp(a.min(b), a.max(b))
                 });
-                let (pos, depth) = camera.project(self.geometry_point([
+                let (pos, depth) = camera.project(self.crest_point(self.geometry_point([
                     -1.4 + band as f32 / (columns - 1) as f32 * 2.8,
-                    intensity * self.height,
+                    self.crest_height(intensity, row as f32 / (self.detail - 1) as f32),
                     z,
-                ]));
+                ])));
                 vertices.push((
                     pos,
                     depth,
@@ -985,8 +1056,11 @@ impl Waterfall {
                             ))
                         }
                     } else {
-                        self.palette
-                            .color_with_contrast(intensity, self.contrast, theme)
+                        self.palette.color_with_contrast(
+                            self.palette_level(intensity, band as f32 / (columns - 1) as f32),
+                            self.contrast,
+                            theme,
+                        )
                     },
                     intensity,
                 ));
@@ -1001,7 +1075,7 @@ impl Waterfall {
                         let offset = mesh.vertices.len() as u32;
                         let color = mix(theme.background, bar.color, shade);
                         for point in face {
-                            mesh.colored_vertex(camera.project(point).0, color);
+                            mesh.colored_vertex(camera.project(self.crest_point(point)).0, color);
                         }
                         mesh.add_triangle(offset, offset + 1, offset + 2);
                         mesh.add_triangle(offset, offset + 2, offset + 3);
@@ -1637,6 +1711,19 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
+    #[test]
+    fn optional_crest_controls_preserve_the_floor_and_default_shape() {
+        let mut view = Waterfall::default();
+        assert_eq!(view.crest_height(0.5, 0.75), 0.5 * view.height);
+        assert_eq!(view.crest_point([0.0, 1.0, 1.0]), [0.0, 1.0, 1.0]);
+        view.lean = 0.7;
+        view.trail_fade = 1.0;
+        view.peak_curve = 0.8;
+        assert_eq!(view.crest_height(1.0, 1.0), 0.0);
+        assert_eq!(view.crest_height(0.0, 0.0), 0.0);
+        assert!(view.crest_height(0.5, 0.0) > 0.5 * view.height);
+        assert_eq!(view.crest_point([0.0, 1.0, 1.0]), [0.7, 1.0, 1.0]);
+    }
     #[test]
     fn smooth_surface_interpolates_real_rows_and_never_bridges_a_dropout() {
         let now = Instant::now();

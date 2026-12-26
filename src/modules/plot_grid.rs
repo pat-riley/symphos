@@ -2,7 +2,9 @@
 use crate::{help::HoverHelp, parameter::Parameter, theme::AppTheme};
 use egui::{Color32, Painter, Pos2, Rect, Stroke};
 
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    symphos_motion::ClipMotion, Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize,
+)]
 #[serde(default)]
 pub(super) struct Settings {
     pub vertical: bool,

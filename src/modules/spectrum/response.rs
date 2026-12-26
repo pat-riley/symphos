@@ -20,7 +20,7 @@ impl Timing {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(symphos_motion::ClipMotion, Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub(super) struct BandResponse {
     timing: Timing,
@@ -41,7 +41,34 @@ impl Default for BandResponse {
 }
 
 impl BandResponse {
+    pub(super) fn smooth() -> Self {
+        Self {
+            timing: Timing::Timed,
+            rise_ms: 42.0,
+            fall_ms: 210.0,
+            interpolate: true,
+        }
+    }
+
     pub(super) fn controls(&mut self, ui: &mut egui::Ui, settings: &mut FrequencySettings) {
+        super::super::property_row(ui, "Response", |ui| {
+            ui.horizontal_wrapped(|ui| {
+                for (label, preset) in [
+                    ("Smooth", Self::smooth()),
+                    (
+                        "Fast",
+                        Self {
+                            rise_ms: 12.0,
+                            fall_ms: 95.0,
+                            ..Self::smooth()
+                        },
+                    ),
+                    ("Classic", Self::default()),
+                ] {
+                    ui.selectable_value(self, preset, label);
+                }
+            });
+        });
         super::super::property_row(ui, "Motion", |ui| {
             super::super::properties_combo("spectrum-timing", ui.available_width(), 3)
                 .selected_text(self.timing.label())
@@ -54,10 +81,10 @@ impl BandResponse {
         match self.timing {
             Timing::Classic => settings.time_controls(ui),
             Timing::Timed => {
-                ui.add(crate::parameter::Parameter::new(&mut self.rise_ms, 0.0..=500.0, 18.0)
+                ui.add(crate::parameter::Parameter::new(&mut self.rise_ms, 0.0..=500.0, 42.0)
                     .key("band_response.rise_ms").bounds(0.0..=2000.0).text("Rise ms"))
                     .help_text("Time constant for rising bar levels. Zero follows the measured FFT level immediately.");
-                ui.add(crate::parameter::Parameter::new(&mut self.fall_ms, 0.0..=1500.0, 180.0)
+                ui.add(crate::parameter::Parameter::new(&mut self.fall_ms, 0.0..=1500.0, 210.0)
                     .key("band_response.fall_ms").bounds(0.0..=5000.0).text("Fall ms"))
                     .help_text("Time constant for falling bar levels. Longer times retain more of the recent sound.");
             }
@@ -182,6 +209,7 @@ impl SpectrumData {
             ));
         }
         if !live || frame.bins.is_empty() {
+            self.last_update = None;
             return reset;
         }
         self.response = Some(response.clone());
@@ -224,7 +252,34 @@ mod tests {
     use super::*;
 
     #[test]
-    fn default_spectrum_matches_legacy_fft_levels_and_ballistics() {
+    fn new_bars_ease_into_the_measured_target_between_fft_frames() {
+        let mut data = SpectrumData::default();
+        let response = Spectrum::default().band_response;
+        let frame = crate::analysis::test_audio_frame(&[(1500.0, 0.5)]);
+        let now = Instant::now();
+        let mut prev = -120.0;
+        for tick in 0..60 {
+            data.update(
+                &frame,
+                now + Duration::from_millis(tick * 10),
+                BANDS,
+                BandAggregation::Peak,
+                &response,
+                false,
+                true,
+            );
+            let level = data.levels.iter().copied().fold(-120.0, f32::max);
+            assert!(level >= prev && level - prev < 40.0);
+            if tick == 1 {
+                assert!(level > prev);
+            }
+            prev = level;
+        }
+        assert!((prev + 6.02).abs() < 0.1);
+    }
+
+    #[test]
+    fn classic_spectrum_matches_legacy_fft_levels_and_ballistics() {
         let mut data = SpectrumData::default();
         let mut legacy = crate::modules::frequency::FrequencyData::default();
         let start = Instant::now();

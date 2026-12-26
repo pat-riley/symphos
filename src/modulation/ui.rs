@@ -68,7 +68,7 @@ impl Modulator {
             settings.routes.retain(|r| r.id != id);
         }
         ui.add_enabled_ui(settings.routes.len() < MAX_ROUTES, |ui| {
-            ui.menu_button("+ Add mapping", |ui| {
+            crate::dropdown::menu_button(ui, "+ Add mapping", |ui| {
                 for &target in kind.targets() {
                     if ui.button(target.label()).clicked() {
                         if let Some(route) = settings.routes.iter().find(|r| r.target == target) {

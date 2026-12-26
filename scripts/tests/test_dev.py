@@ -3,6 +3,7 @@ import importlib.util
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 MODULE = Path(__file__).resolve().parents[1] / "dev.py"
 spec = importlib.util.spec_from_file_location("symphos_dev", MODULE)
@@ -91,6 +92,30 @@ class DevelopmentSupervisorTests(unittest.TestCase):
         runner.publish = published.append
         self.assertTrue(runner.rebuild())
         self.assertEqual([built], published)
+
+    def test_packaging_keeps_live_and_staged_bundles_separate(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(dev.sys, "platform", "darwin"):
+            root = Path(directory).resolve()
+            installed = root / "Symphos Dev.app"
+            executable = installed / "Contents/MacOS/symphos"
+            executable.parent.mkdir(parents=True)
+            executable.write_text("running")
+            stage = root / "build" / installed.name
+            stage.mkdir(parents=True)
+            runner = dev.Supervisor(argparse.Namespace(stage_only=False, build_only=True))
+            runner.dev = root
+            with patch.object(dev.subprocess, "run") as ps:
+                ps.return_value.stdout = str(executable) + "\n"
+                runner.publish((stage, installed, 1))
+                self.assertTrue(stage.exists())
+                self.assertEqual(executable.read_text(), "running")
+                ps.side_effect = PermissionError()
+                self.assertTrue(dev.bundle_in_use(installed))
+            runner.args.stage_only = True
+            runner.stop_app = lambda: self.fail("stage-only must not stop a live app")
+            runner.publish((stage, installed, 1))
+            self.assertTrue(stage.exists())
+            self.assertEqual(executable.read_text(), "running")
 
     def test_control_files_are_atomically_replaced(self):
         with tempfile.TemporaryDirectory() as directory:
