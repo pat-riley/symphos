@@ -7,6 +7,10 @@ use std::{collections::VecDeque, sync::Arc};
 struct Snapshot {
     scenes: Arc<crate::scenes::Book>,
     current: crate::project::SceneState,
+    solo_clip: Option<usize>,
+    // Restore focus across structural edits without recording navigation as an edit.
+    master_row: Option<usize>,
+    row_selection: crate::scenes::library::RowSelection,
 }
 impl PartialEq for Snapshot {
     fn eq(&self, other: &Self) -> bool {
@@ -29,6 +33,8 @@ impl PartialEq for Snapshot {
         // cannot create an edit. Thumbnails and navigation are presentation.
         (Arc::ptr_eq(&self.scenes, &other.scenes)
             || (self.scenes.active_scene == other.scenes.active_scene
+                && self.scenes.remote == other.scenes.remote
+                && self.scenes.launcher == other.scenes.launcher
                 && self.scenes.next_scene_id == other.scenes.next_scene_id
                 && self.scenes.scenes.len() == other.scenes.scenes.len()
                 && self
@@ -36,9 +42,15 @@ impl PartialEq for Snapshot {
                     .scenes
                     .iter()
                     .zip(&other.scenes.scenes)
-                    .all(|(before, after)| {
+                    .enumerate()
+                    .all(|(index, (before, after))| {
                         before.id == after.id
+                            && self.scenes.slot_at(index) == other.scenes.slot_at(index)
                             && before.name == after.name
+                            && before.color == after.color
+                            && before.fade_seconds == after.fade_seconds
+                            && before.launch == after.launch
+                            && before.note == after.note
                             && (before.id == self.scenes.active_scene
                                 || canonical(&before.state) == canonical(&after.state))
                     })))
@@ -88,6 +100,7 @@ impl History {
 }
 impl SymphosApp {
     fn history_snapshot(&mut self) -> Snapshot {
+        self.sync_playing_clips();
         let mut current = self.capture_scene();
         // Inspector navigation and dock visibility are not creative edits.
         current.selected_pane = 0;
@@ -103,6 +116,12 @@ impl SymphosApp {
         Snapshot {
             scenes: self.history.book_snapshot(&self.scenes),
             current,
+            solo_clip: self.studio.solo_clip,
+            row_selection: self.scene_library.row_selection.clone(),
+            master_row: self
+                .scene_library
+                .reveal_row
+                .or_else(|| self.scene_library.row_focus.map(|(r, _)| r)),
         }
     }
     pub(super) fn begin_edit(&mut self, separate: bool) {
@@ -166,17 +185,34 @@ impl SymphosApp {
         }
     }
     fn restore_edit(&mut self, snapshot: Snapshot) {
+        self.studio.transport.cancel();
         // Imported media belongs to the project, even when undoing its use in a
         // pane. Retain it while restoring creative scene snapshots.
         self.media_browser
             .retain_uploads(&mut self.scenes.media, &self.panes);
         let mut media = self.scenes.media.clone();
-        for scene in &self.scenes.scenes {
+        for scene in self.scenes.all_scenes() {
             crate::media::preserve_scene(&mut media, &scene.state);
         }
         let scene_changed = self.scenes.active_scene != snapshot.scenes.active_scene;
         if self.scenes != *snapshot.scenes {
+            if self.studio.scenes
+                && (self.scene_library.row_focus.is_some()
+                    || self.scene_library.reveal_row.is_some())
+            {
+                self.scene_library.row_selection = snapshot.row_selection;
+                self.scene_library.reveal_row = snapshot.master_row;
+                self.scene_library.row_focus = None;
+            }
+            self.studio.clips.invalidate = true;
             self.scenes = Arc::unwrap_or_clone(snapshot.scenes);
+            self.scene_library.clips.ids.retain(|&id| {
+                self.scenes
+                    .launcher
+                    .as_ref()
+                    .is_some_and(|g| g.slot_of(id).is_some())
+            });
+            self.scene_library.reveal = None;
         }
         for resource in media {
             if !self.scenes.media.contains(&resource)
@@ -186,6 +222,7 @@ impl SymphosApp {
             }
         }
         let mut state = snapshot.current;
+        self.studio.solo_clip = None;
         self.background = state.background;
         let open = self.scene_macros.open;
         if scene_changed {
@@ -235,6 +272,10 @@ impl SymphosApp {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner()) = state.analysis;
         }
+        self.studio.solo_clip = snapshot.solo_clip;
+        if let Some(i) = snapshot.solo_clip {
+            self.selected_pane = i;
+        }
         self.scene_macros.open = open;
         self.inspecting_macro = None;
         self.pending_close = None;
@@ -259,6 +300,9 @@ mod tests {
         let mut s = Snapshot {
             scenes: Arc::new(crate::scenes::Book::new(state.clone())),
             current: state,
+            solo_clip: None,
+            row_selection: Default::default(),
+            master_row: None,
         };
         s.current.analysis.gain_db = width;
         s

@@ -198,7 +198,7 @@ pub fn feature(panes: &mut [ModulePane], index: usize) {
 
 /// Effects execute in a fixed order. Grouping effects by their sampling and
 /// finishing stages allows the compositor to process them together on the GPU.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
 pub enum EffectKind {
     Kaleidoscope,
     Blur,

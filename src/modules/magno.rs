@@ -47,6 +47,7 @@ const FORMS: [&str; 3] = ["Magnetic storm", "Binary stars", "Polar helix"];
 
 macro_rules! controls {
     ($($field:ident : $default:expr,$min:expr,$max:expr,$group:literal,$label:literal,$help:literal;)*) => {
+        #[derive(symphos_motion::ClipMotion)]
         #[derive(Clone,Debug,PartialEq,serde::Serialize,serde::Deserialize)]
         #[serde(default)]
         pub(crate) struct Settings {

@@ -52,7 +52,7 @@ impl PeakStyle {
         }
     }
 }
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(symphos_motion::ClipMotion, Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub(super) struct Appearance {
     pub finish: Finish,
@@ -61,6 +61,9 @@ pub(super) struct Appearance {
     pub cell_size: f32,
     pub cell_gap: f32,
     pub brightness: f32,
+    pub taper: f32,
+    pub base_fade: f32,
+    pub cap: f32,
     pub glow: f32,
     pub unlit: f32,
     pub black_background: bool,
@@ -76,6 +79,9 @@ impl Default for Appearance {
             cell_size: 4.0,
             cell_gap: 0.22,
             brightness: 1.0,
+            taper: 0.0,
+            base_fade: 0.0,
+            cap: 0.0,
             glow: 0.0,
             unlit: 0.0,
             black_background: false,
@@ -87,14 +93,16 @@ impl Default for Appearance {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Look {
     Studio,
+    Prism,
     PixelFire,
     Classic,
     Neon,
     Phosphor,
 }
 impl Look {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::Studio,
+        Self::Prism,
         Self::PixelFire,
         Self::Classic,
         Self::Neon,
@@ -103,6 +111,7 @@ impl Look {
     fn label(self) -> &'static str {
         match self {
             Self::Studio => "Studio",
+            Self::Prism => "Prism",
             Self::PixelFire => "Pixel fire",
             Self::Classic => "Classic LEDs",
             Self::Neon => "Neon matrix",
@@ -132,6 +141,15 @@ impl Spectrum {
         }
         match look {
             Look::Studio => {}
+            Look::Prism => {
+                self.appearance.finish = Finish::Solid;
+                self.appearance.coloring = Coloring::Frequency;
+                self.palette = Palette::CoralReef;
+                self.appearance.taper = 0.6;
+                self.appearance.base_fade = 0.84;
+                self.appearance.cap = 2.0;
+                self.peak_hold = false;
+            }
             Look::PixelFire => {
                 self.palette = Palette::PixelFire;
                 self.appearance.cell_size = 2.8;
@@ -168,7 +186,7 @@ impl Spectrum {
             properties_combo("spectrum-look",ui.available_width(),Look::ALL.len())
                 .selected_text("Choose a starting look…").show_ui(ui,|ui| {
                     for look in Look::ALL { if ui.selectable_label(false,look.label()).clicked() {self.apply_look(look);ui.close();} }
-                }).response.help_text("Spectrum looks\nStudio, Pixel fire, Classic LEDs, Neon matrix and Phosphor dots are appearance starting points. They set drawing style, colors, guides and peak timing. Frequency range, measured levels, gain, smoothing, reference and macro assignments are retained.");
+                }).response.help_text("Spectrum looks\nStudio, Prism, Pixel fire, Classic LEDs, Neon matrix and Phosphor dots are appearance starting points. They set drawing style, colors, guides and peak timing. Frequency range, measured levels, gain, smoothing, reference and macro assignments are retained.");
         });
     }
 }
@@ -184,7 +202,28 @@ impl Appearance {
                         }
                     });
             });
-            if self.finish != Finish::Solid {
+            if self.finish == Finish::Solid {
+                ui.add(
+                    crate::parameter::Parameter::new(&mut self.taper, 0.0..=1.0, 0.0)
+                        .key("appearance.taper")
+                        .text("Bar taper"),
+                )
+                .help_text("Narrow the tips while retaining the measured height.");
+                ui.add(
+                    crate::parameter::Parameter::new(&mut self.base_fade, 0.0..=1.0, 0.0)
+                        .key("appearance.base_fade")
+                        .text("Base fade"),
+                )
+                .help_text("Fade each bar into the background toward the baseline.");
+                ui.add(
+                    crate::parameter::Parameter::new(&mut self.cap, 0.0..=8.0, 0.0)
+                        .key("appearance.cap")
+                        .text("Tip light px"),
+                )
+                .help_text(
+                    "Highlight the live level inside each bar. Peak hold stays independent.",
+                );
+            } else {
                 ui.add(crate::parameter::Parameter::new(&mut self.cell_size,1.5..=14.0,4.0).key("appearance.cell_size").bounds(1.0..=32.0).text("Cell size px"))
                     .help_text("Size of the square cells or dots in logical screen pixels. Bars can contain several cells across their width. This changes the raster texture, not the number of measured frequency bands. Dense views automatically limit cell count to keep rendering bounded.");
                 ui.add(crate::parameter::Parameter::new(&mut self.cell_gap,0.0..=0.65,0.22).key("appearance.cell_gap").bounds(0.0..=0.85).text("Cell gap"))
@@ -342,7 +381,10 @@ mod tests {
             .into(),
             ..Default::default()
         };
-        let mut spectrum = Spectrum::default();
+        let mut spectrum = Spectrum {
+            band_response: Default::default(),
+            ..Default::default()
+        };
         spectrum.data.settings.smoothing = 0.0;
         for look in Look::ALL {
             spectrum.apply_look(look);

@@ -3,7 +3,7 @@
 Symphos opens with the default 3D waterfall above three analyzer panes on its
 first launch. Later launches restore the last workspace, including its component
 choices, settings, dividers, sidebar, and every project scene. Choose **Default view**
-in **Scene → Visual preset library…** to apply the original layout and components
+in **View → Layouts & Full Views… → Full views** to apply the original layout and components
 to the current scene.
 
 ## Component inspector
@@ -43,8 +43,12 @@ sections, or double-click it to make that split equal. The layout preserves usab
 pane sizes when space permits and adapts its proportions to smaller windows.
 
 Click a pane's header **X** to close it. Its sibling pane or section expands into
-the freed space; unrelated split proportions stay intact. Closing every pane
-shows **Add a component**. The workspace supports up to 16 open panes.
+the freed space. The instrument keeps its clips, macros, routing and place in the
+mix. Click its track header in **Scenes** to restore the pane without restarting
+the clip. Launching an individual clip also reveals the pane. Launching a Master
+row preserves your choice of visible panes. The project remembers closed panes.
+Hidden tracks count toward the 16-instrument limit. To remove an instrument and
+its clips, select the track header and press **Delete**.
 
 Drag the dotted grip at the left of a pane header to rearrange it. Drop near
 another pane's left, right, top, or bottom edge to split that pane and move the
@@ -61,7 +65,7 @@ balance its split.
 
 Each header has freeze/resume, fullscreen, and close buttons. Right-click anywhere
 in a pane for Inspect, Copy/Paste, Duplicate, Freeze/Resume, Fullscreen, Position,
-Swap with, Balance sizes, Reset settings, and Delete. Paste replaces the clicked
+Swap with, Balance sizes, Reset settings, and Close pane. Paste replaces the clicked
 pane; Paste as new pane adds the copy at a chosen edge. Copies retain visual
 settings, camera, audio connection, and mappings where scene slots are available.
 They have distinct identities and fresh runtime history. Position moves a pane to
@@ -76,38 +80,16 @@ and the drag grip first, keeping fullscreen and close accessible; Inspect is alw
 
 ## Add components
 
-A slim tool rail stays along the left edge of the editor. Its **+** button opens
-or closes the visualizer browser beside it; the separate left-drawer icon in the
-top-left navigation opens or closes the current drawer. Beneath **+**, the
-picture icon opens **Media** for the current project. The tools share the same
-resizable drawer; selecting another tool switches its contents. Signals and
-Macros remain in the footer.
-The rail is hidden during pane fullscreen, and returns with the editor.
-
-The browser slides out beside the rail and retains its remembered resize width.
-Its header X closes the drawer while leaving the rail available. Every component
-is organized into one of these groups:
-
-- **Primitives:** Frequency spectrum, Waveform, Spectrogram, Stereometer and
-  Oscilloscope.
-- **3D Visualizations:** 3D Waterfall, 3D Sphere, 3D Cylinder, 3D Rings, 3D Rings 2, Lotus Flower
-  and Strata.
-- **Particles & Flow:** Flux, Orbital, Particle Waves and Spectral Bloom.
-- **Surfaces & Patterns:** Veroni, Cymatics and Cymatics 2.
-- **Shader Visuals:** MilkDrop.
-
-Each category header can be collapsed or expanded and remembers its state while
-using the editor. Dividers separate categories; individual visualizer rows have
-no divider lines. Each single-line row shows an icon, name and six-dot drag grip,
-with the same surfaces as the inspector. Descriptions remain available on
-hover. Categories organize the browser without changing saved component IDs,
-settings or layout order.
+Use the top-left sidebar icon to open the resizable [Browser](library.md).
+Under **Visualizers**, expand a category and click an instrument to reveal its
+presets. Use **All Presets** to browse across instruments. Press **⌘F** on
+macOS or **Ctrl+F** elsewhere to search the current section.
 
 Veroni, Strata, and Flux share the [Audio mappings inspector](audio-modulation.md)
 for selecting frequency bands, routing them to specific movements or appearance,
 and editing graphical attack/decay/sustain/release envelopes.
 
-- Click a component row to add that visualization beside the selected pane.
+- Double-click an instrument or preset to add it beside the selected pane.
 - Drag a row to a pane edge to add a new split there.
 - Drag a row to a pane center to replace its visualization.
 
@@ -119,27 +101,13 @@ histories.
 
 ## Project media
 
-**Media** is a generic project asset browser. It starts with the bundled starter
-image in every project and lists uploaded images with thumbnails, filenames,
-dimensions and the scenes referencing them. Embedded texture files and other
-registered project files are listed with their names, types and sizes, including
-GIFs and videos. Browsing never assigns media to a visualization.
+Open **Media** to see project assets and reusable library files together.
+Double-click an image or video to create a pane. Right-click a shared file
+and choose **Add to current project** to collect it without changing the layout.
 
-In an inspector, **Choose image…** opens Media in image-picking mode. Click an
-image to assign it to the inspector that requested it; the browser itself does
-not name the visualizer. Press **Esc**, close the drawer or click a rail tool to
-cancel picking. **Upload image…** remains the inspector's route for importing a
-new file from the computer. Image selection uses the formats supported by that
-inspector; listing GIF/video files does not add playback to a visualizer.
-
-The starter stays available without embedding another copy in the project.
-Uploaded images remain available when replaced, disconnected or undone, and
-across scene switches. Unreferenced imports are stored in the project catalog;
-referenced images retain their existing scene storage, avoiding another catalog
-copy. New/Open Project resets the browser and scopes pending imports to their
-original project. Thumbnail textures are small, cached and generated only for
-visible images. Existing projects default to an empty import catalog and recover
-their images from scene settings. Project document size limits still apply.
+In an inspector, **Choose image…** opens the browser in image-picking mode.
+Click an image to assign it to that inspector. Press **Esc** or close the
+browser to cancel. See [Project media](media.md) for file storage and playback.
 
 ## Veroni visualizer
 
@@ -296,39 +264,30 @@ receive default Flux settings.
 
 ## Scenes and reusable presets
 
-The top bar selects complete project scenes in both Signals and Visualize. Each
-scene owns its signal channels, component configurations, layout, mappings, and
-macros. Previous/next recalls scenes immediately; the + button duplicates the
-current setup. The scene menu also offers a new empty scene, rename, move
-earlier/later, and delete. Switching scenes retains edits, and File → Save Project
-saves every scene. See [projects and scenes](signal-sources.md#projects-and-presets).
+Select a pane and open the [Browser](library.md). Click its preset name to
+reveal that instrument’s presets. Use the arrows to step through
+compatible looks. A dot beside the name marks edits. The Save icon captures just
+that instrument. Each save gets a fresh, editable name and optional song note.
 
-The top-bar **Save** icon saves a complete scene preset with a fresh, editable
-three-word name. Add an optional **Note** for a song title, artist or reminder.
-Every successful save creates a separate snapshot, including when editing a
-previously saved preset; earlier saves keep their original settings and notes.
-Find all versions in **Library → Saved presets**. Saving does not create another
-project-scene slot. Notes appear on library cards and in hover help, and the
-search matches both names and notes. Loading a preset restores its note; the
-next save prefills that note so it can be reused or changed.
+Open **Scenes** in the bottom bar. Each column holds variations of one instrument.
+Drag the header to change its order in Scenes and Mixer. Select a pane and open
+**Macros** to see that instrument’s controls. Click a **Master** row and press
+Cmd/Ctrl+D to insert and launch a copy directly below it. The two rows keep
+independent camera and macro settings. Track routing and pane layout stay in place.
+Use **•••** for clip display settings and performance looks. **File → Save Project**
+saves the complete set and order.
 
-Use **Scene → Visual preset library…** for existing full-view, layout, and component
-presets. **Component presets…** in the inspector opens that library in the component
-category. Within the library, click the preset name to search by category; layout
-thumbnails preview the arrangement. An asterisk marks edits to the loaded preset.
-
-Click **Save**, keep or edit its fresh random name, optionally add a note, and
-choose a preset type. This also creates a new entry rather than overwriting the
-loaded preset. The ··· management dialog can edit its name and note. Failed saves
-keep the save dialog open with its fields intact and retain the previous preset.
-
-Preset types:
+Open **View → Layouts & Full Views…** for existing layouts and full views.
+Choose a tab before saving to set the scope. In these browsers and the instrument
+browser, search names or notes and right-click a card to add it to Favorites.
+Right-click a personal preset to rename, annotate or delete it. Failed writes keep
+the save dialog open. Each successful save adds an independent snapshot.
 
 | Type | Saved content | Applying it |
 | --- | --- | --- |
 | Layout only | Pane count, split arrangement, and divider proportions | Keeps existing component choices and settings in visual order |
 | Full view | Layout plus component choices and their settings | Restores the saved component configuration |
-| Component | Settings for the selected visualization | Applies to a selected pane of the same type without changing the layout |
+| Instrument | Settings for the selected visualization | Applies to a selected pane of the same type without changing the layout |
 
 Layout-only presets have no module configuration in their saved data. If the new
 layout needs fewer panes, extra components become hidden slots with their
@@ -340,7 +299,7 @@ Full views and component presets leave shared FFT settings, audio source,
 capture permissions, and routing unchanged. They do not contain audio samples,
 captured histories, frozen frames, or textures.
 
-User presets have a **···** button in the browser for rename and delete. Factory
+Factory
 presets remain available. Deleting a user preset leaves the current workspace
 intact. Names must be unique within their category.
 

@@ -39,18 +39,27 @@ enum SpectrumLayout {
     Layers,
     PoleToPole,
     AroundPetals,
+    PetalBands,
+    Spectrogram,
 }
 impl SpectrumLayout {
+    fn individual(self) -> bool {
+        matches!(self, Self::PetalBands | Self::Spectrogram)
+    }
     fn label(self) -> &'static str {
         match self {
             Self::Layers => "By layer",
             Self::PoleToPole => "Pole to pole",
             Self::AroundPetals => "Around petals",
+            Self::PetalBands => "One band per petal",
+            Self::Spectrogram => "Petal spectrogram",
         }
     }
 }
 
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    symphos_motion::ClipMotion, Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize,
+)]
 #[serde(default)]
 pub(crate) struct ResonanceSettings {
     camera_motion: super::camera_motion::Settings,
@@ -78,6 +87,10 @@ pub(crate) struct ResonanceSettings {
     spectrum_depth: f32,
     spectrum_visibility: f32,
     attack_accent: f32,
+    curl: f32,
+    veins: f32,
+    trail_seconds: f32,
+    release_ms: f32,
     spectrum_light: f32,
     audio_expand: f32,
     audio_ripple: f32,
@@ -134,6 +147,10 @@ impl Default for ResonanceSettings {
             spectrum_depth: 0.54,
             spectrum_visibility: 0.7,
             attack_accent: 0.46,
+            curl: 0.0,
+            veins: 0.0,
+            trail_seconds: 2.4,
+            release_ms: 0.0,
             spectrum_light: 0.55,
             audio_expand: 0.34,
             audio_ripple: 0.12,
@@ -183,6 +200,58 @@ impl Default for ResonanceSettings {
     }
 }
 impl ResonanceSettings {
+    pub(crate) fn apply_look(&mut self, index: usize) {
+        // Preserve the user's frequency range, gain and camera placement.
+        let (petals, layers, twist, opening, curl, palette) = match index {
+            1 => (8, 13, 4.5, 0.54, 0.38, Palette::TidalGlass),
+            2 => (5, 7, 19.0, 0.76, -0.52, Palette::CoralReef),
+            _ => (7, 9, 10.0, 0.62, 0.56, Palette::Alpenglow),
+        };
+        self.petals = petals;
+        self.layers = layers;
+        self.twist = twist;
+        self.opening = opening;
+        self.curl = curl;
+        self.palette = palette;
+        self.veins = if index == 1 { 0.38 } else { 0.65 };
+        self.color_by = ColorBy::Layer;
+        self.reverse = true;
+        self.color_shift = 0.0;
+        self.radius = 0.26;
+        self.spacing = 0.13;
+        self.layer_depth = 0.32;
+        self.flattening = if index == 2 { 0.56 } else { 0.32 };
+        self.waist = 0.16;
+        self.sharpness = if index == 2 { 1.1 } else { 0.55 };
+        self.detail = if index == 1 { 32 } else { 35 };
+        self.flow = if index == 1 { 0.0 } else { 0.024 };
+        self.spin = if index == 2 { -3.0 } else { 2.0 };
+        self.alternate = false;
+        self.ripple_speed = 0.12;
+        self.ripple_amount = 0.024;
+        self.ripple_count = 2.0;
+        self.style = Style::Membranes;
+        self.wire_opacity = 0.0;
+        self.opacity = if index == 1 { 0.14 } else { 0.22 };
+        self.rim = 0.54;
+        self.brightness = 1.0;
+        self.spectrum_layout = if index == 1 {
+            SpectrumLayout::Spectrogram
+        } else {
+            SpectrumLayout::PetalBands
+        };
+        self.trail_seconds = 2.4;
+        self.spectrum_depth = if index == 2 { 0.48 } else { 0.33 };
+        self.spectrum_visibility = 0.5;
+        self.spectrum_light = 0.68;
+        self.audio_expand = 0.055;
+        self.audio_ripple = 0.018;
+        self.audio_light = 0.12;
+        self.attack_accent = 0.025;
+        self.response_ms = if index == 1 { 75.0 } else { 125.0 };
+        self.release_ms = if index == 1 { 145.0 } else { 320.0 };
+    }
+
     fn sanitize(&mut self) {
         self.layers = self.layers.clamp(1, 16);
         self.petals = self.petals.clamp(1, 8);
@@ -197,6 +266,7 @@ impl ResonanceSettings {
             flattening: 0.03, 1.5; waist: 0.02, 1.0; sharpness: 0.2, 4.0; twist: -90.0, 90.0; opening: 0.1, 1.0;
             flow: -0.5, 0.5; spin: -90.0, 90.0; ripple_speed: -3.0, 3.0; ripple_amount: 0.0, 0.5; ripple_count: 0.0, 12.0; phase_spread: 0.0, 1.0;
             spectrum_depth: 0.0, 1.0; spectrum_visibility: 0.0, 1.0; attack_accent: 0.0, 1.0; spectrum_light: 0.0, 2.0;
+            curl: -1.0, 1.0; veins: 0.0, 1.0; trail_seconds: 0.1, 5.0; release_ms: 0.0, 1500.0;
             audio_expand: 0.0, 1.5; audio_ripple: 0.0, 0.5; audio_light: 0.0, 1.0; response_ms: 0.0, 1000.0;
             color_shift: -1.0, 1.0; contrast: 0.25, 4.0; opacity: 0.0, 1.0; rim: 0.0, 1.0; brightness: 0.0, 3.0; wire_opacity: 0.0, 1.0;
             line_width: 0.25, 4.0; point_size: 0.5, 5.0; yaw: -PI, PI; elevation: -PI, PI; roll: -PI, PI; zoom: 0.25, 8.0;
@@ -216,6 +286,7 @@ pub struct Resonance {
     attack_fast: f32,
     attack_slow: f32,
     transient: f32,
+    history: std::collections::VecDeque<(Instant, [f32; BANDS])>,
     last_draw: Option<Instant>,
     epoch: Option<u64>,
     flow_phase: f32,
@@ -233,6 +304,7 @@ impl Default for Resonance {
             attack_fast: 0.0,
             attack_slow: 0.0,
             transient: 0.0,
+            history: Default::default(),
             last_draw: None,
             epoch: None,
             flow_phase: 0.0,
@@ -244,19 +316,12 @@ impl Default for Resonance {
 impl Resonance {
     pub(super) fn studio_look(&mut self) {
         let s = &mut self.settings;
-        s.petals = 5;
-        s.layers = 11;
-        s.twist = 17.0;
-        s.zoom = 1.35;
-        s.auto_orbit = true;
-        s.orbit_speed = 4.0;
+        s.apply_look(0);
+        s.zoom = 1.18;
+        s.auto_orbit = false;
         s.black_canvas = false;
-        s.opacity = 0.18;
-        s.rim = 0.8;
-        s.spectrum_layout = SpectrumLayout::AroundPetals;
-        s.color_by = ColorBy::Petal;
-        s.spectrum_depth = 0.8;
-        s.attack_accent = 0.72;
+        s.yaw = -0.24;
+        s.elevation = 0.24;
     }
 
     pub fn settings_snapshot(&self) -> ResonanceSettings {
@@ -277,6 +342,7 @@ impl Resonance {
         self.attack_fast = 0.0;
         self.attack_slow = 0.0;
         self.transient = 0.0;
+        self.history.clear();
         self.last_draw = None;
         self.epoch = None;
         self.flow_phase = 0.0;
@@ -297,9 +363,13 @@ impl Resonance {
         self.flow_phase = (self.flow_phase + dt * s.flow).rem_euclid(1.0);
         self.spin_phase = (self.spin_phase + dt * s.spin.to_radians()).rem_euclid(TAU);
         self.ripple_phase = (self.ripple_phase + dt * s.ripple_speed * TAU).rem_euclid(TAU);
+        if !self.data.settings.same_processing(&s.frequency) {
+            self.data.clear();
+        }
         self.data.settings = s.frequency.clone();
-        if live {
-            self.data.update(frame, now);
+        if live && self.data.update(frame, now).1 {
+            self.history.clear();
+            self.bands.fill(0.0);
         }
         let alpha = if s.response_ms <= 0.0 {
             1.0
@@ -323,7 +393,17 @@ impl Resonance {
         self.attack_slow += (pulse_target - self.attack_slow) * -(-dt / 0.180).exp_m1();
         let onset = (self.attack_fast - self.attack_slow).max(0.0) / self.attack_slow.max(0.001);
         let quiet_gate = ((rms - 0.001) / 0.004).clamp(0.0, 1.0);
-        self.transient = (onset * 0.6).clamp(0.0, 1.0) * quiet_gate;
+        let hit = (onset * 0.6).clamp(0.0, 1.0) * quiet_gate;
+        if s.spectrum_layout.individual() {
+            self.transient += (hit - self.transient) * alpha;
+        } else {
+            self.transient = hit;
+        }
+        let release = if s.release_ms > 0.0 {
+            -(-dt * 1000.0 / s.release_ms).exp_m1()
+        } else {
+            alpha
+        };
         for (value, db) in self.bands.iter_mut().zip(self.data.levels) {
             let target = if live && db.is_finite() {
                 s.frequency.intensity(db)
@@ -331,17 +411,99 @@ impl Resonance {
                 0.0
             };
             let target = if target.is_finite() { target } else { 0.0 };
-            *value += (target - *value) * alpha;
+            *value += (target - *value) * if target < *value { release } else { alpha };
         }
         // A bounded display boost reveals quiet spectral differences without
         // changing the routed signal or amplifying a near-silent FFT floor.
         let peak = self.bands.iter().copied().fold(0.0_f32, f32::max);
         let gate = ((peak - 0.03) / 0.12).clamp(0.0, 1.0);
-        self.spectrum_gain =
+        let gain =
             1.0 + ((1.0 / peak.max(0.001)).clamp(1.0, 4.0) - 1.0) * s.spectrum_visibility * gate;
+        if s.spectrum_layout.individual() {
+            self.spectrum_gain += (gain - self.spectrum_gain) * alpha;
+        } else {
+            self.spectrum_gain = gain;
+        }
+        // Record the smoothed display levels, including their contemporaneous
+        // gain. A new transient cannot recolor an older ring. The pane clock
+        // stops during freeze and is shared with recording.
+        if self
+            .history
+            .back()
+            .is_none_or(|(time, _)| now.saturating_duration_since(*time).as_secs_f32() >= 0.015)
+        {
+            self.history
+                .push_back((now, self.bands.map(|x| (x * self.spectrum_gain).min(1.0))));
+        }
+        while self
+            .history
+            .front()
+            .is_some_and(|(time, _)| now.saturating_duration_since(*time).as_secs_f32() > 5.1)
+        {
+            self.history.pop_front();
+        }
     }
+
+    fn petal_levels(&self, layer: usize) -> [f32; 8] {
+        let mut levels = [0.0; 8];
+        let s = &self.settings;
+        if !s.spectrum_layout.individual() {
+            return levels;
+        }
+        let age = if s.spectrum_layout == SpectrumLayout::Spectrogram {
+            self.layer_fraction(layer) * s.trail_seconds
+        } else {
+            0.0
+        };
+        let current = self.bands.map(|x| (x * self.spectrum_gain).min(1.0));
+        let bands = if age <= 0.0 {
+            current
+        } else {
+            let Some(now) = self.last_draw else {
+                return levels;
+            };
+            let Some(target) = now.checked_sub(std::time::Duration::from_secs_f32(age)) else {
+                return levels;
+            };
+            let i = self.history.partition_point(|(time, _)| *time <= target);
+            if i == 0 {
+                return levels;
+            }
+            let (time, a) = &self.history[i - 1];
+            let (next, b) = self
+                .history
+                .get(i)
+                .map_or((now, &current), |(time, b)| (*time, b));
+            let span = next.duration_since(*time).as_secs_f32();
+            if span > 0.15 {
+                return levels;
+            }
+            let t = target.duration_since(*time).as_secs_f32() / span.max(f32::EPSILON);
+            std::array::from_fn(|k| a[k] + (b[k] - a[k]) * t)
+        };
+        for (i, level) in levels.iter_mut().take(s.petals).enumerate() {
+            let band = &bands[i * BANDS / s.petals..(i + 1) * BANDS / s.petals];
+            let peak = band.iter().copied().fold(0.0_f32, f32::max);
+            let mean = band.iter().sum::<f32>() / band.len() as f32;
+            *level = peak * 0.78 + mean * 0.22;
+        }
+        levels
+    }
+
+    fn petal_at(&self, levels: &[f32; 8], u: f32) -> f32 {
+        let n = self.settings.petals;
+        let phase = u * n as f32;
+        let i = phase as usize % n;
+        let t = phase.fract();
+        let weight = t * t * (3.0 - 2.0 * t);
+        levels[i] + (levels[(i + 1) % n] - levels[i]) * weight
+    }
+
     fn spectrum_level(&self, layer: usize, u: f32, v: f32) -> f32 {
         let level = match self.settings.spectrum_layout {
+            SpectrumLayout::PetalBands | SpectrumLayout::Spectrogram => {
+                return self.petal_at(&self.petal_levels(layer), u);
+            }
             SpectrumLayout::Layers => {
                 let count = self.settings.layers.max(1);
                 let first = (layer * BANDS / count).min(BANDS - 1);

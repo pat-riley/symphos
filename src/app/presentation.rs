@@ -4,6 +4,23 @@ use crate::layers::{self, Layer};
 use crate::recording::render::Scene;
 
 impl SymphosApp {
+    pub(super) fn program_sources(
+        &self,
+        ids: &[usize],
+        follow: bool,
+        source: Option<usize>,
+    ) -> (Vec<usize>, Option<usize>) {
+        let mut stack = if follow {
+            layers::stack(&self.panes, ids)
+        } else {
+            Vec::new()
+        };
+        // Resolve routing first. Blanking the last layer must not switch to a fallback pane.
+        let single = source.filter(|&i| stack.is_empty() && !self.track_blank(i));
+        stack.retain(|&i| !self.track_blank(i));
+        (stack, single)
+    }
+
     pub(super) fn render_outputs(&mut self, ctx: &egui::Context, frame: &AnalysisFrame) {
         let ids = self.open_panes();
         // Master monitor selection should construct its layer list even when the
@@ -25,19 +42,43 @@ impl SymphosApp {
                 input.viewport().visible().unwrap_or(true)
                     && !input.viewport().minimized.unwrap_or(false)
             });
-        let mirrored: std::collections::BTreeSet<_> = self
+        let mut mirrored: std::collections::BTreeSet<_> = self
             .studio
             .pane_views
             .iter()
             .filter_map(|(slot, view)| match *view {
                 pane_menu::PaneContent::Visualizer(source)
-                    if editor_visible && ids.contains(slot) && ids.contains(&source) =>
+                    if editor_visible
+                        && ids.contains(slot)
+                        && ids.contains(&source)
+                        && !self.track_blank(source) =>
                 {
                     Some(source)
                 }
                 _ => None,
             })
             .collect();
+        // Keep a previous frame available for crossfades, even without an
+        // audience window. Reuse a mix texture whenever one already exists.
+        if editor_visible && let Some(grid) = &self.scenes.launcher {
+            for (column, track) in grid.tracks.iter().enumerate() {
+                if !track.pane_hidden
+                    && !track.blank
+                    && (0..grid.display_rows()).any(|r| {
+                        grid.at_slot(crate::scenes::launcher::cell(column, r))
+                            .is_some_and(|clip| {
+                                clip.launch.animation.is_none()
+                                    && clip.fade_seconds.unwrap_or(self.output.fade_seconds) > 0.
+                            })
+                    })
+                    && let Some(i) = ids
+                        .iter()
+                        .find(|&&i| self.panes[i].instance_id() == track.pane)
+                {
+                    mirrored.insert(*i);
+                }
+            }
+        }
         let live = matches!(self.status, AudioStatus::Streaming);
         let ui_frame = ctx.cumulative_frame_nr();
         let fps = self
@@ -48,14 +89,16 @@ impl SymphosApp {
         let master_in_pane = ids
             .iter()
             .any(|id| self.studio.pane_views.get(id) == Some(&pane_menu::PaneContent::Master));
-        let layers_open = editor_visible
-            && self.manager.library_open
-            && self.manager.browser_tab == workspace_ui::BrowserTab::Layers;
         let large = editor_visible
             && (self.studio.master_view
                 || (self.studio.master_pane.is_some() && self.tiles.is_some())
                 || master_in_pane);
-        let master_visible = large || layers_open || (editor_visible && self.studio.mixer);
+        let clips = editor_visible
+            && self.studio.scenes
+            && !self.scene_library.open
+            && self.panel_fullscreen.is_none()
+            && self.scene_library.view == crate::scenes::library::GridView::Live;
+        let master_visible = large || (editor_visible && self.studio.mixer);
         self.output.settings(
             ctx,
             &self.panes,
@@ -80,11 +123,11 @@ impl SymphosApp {
         }
         if master_visible && !self.output.follow {
             // The editor Master needs its own mix while an audience source is pinned.
-            let stack = layers::stack(&self.panes, &ids);
-            let single = stack
-                .is_empty()
-                .then(|| layers::source(&self.panes, &ids, self.selected_pane))
-                .flatten();
+            let (stack, single) = self.program_sources(
+                &ids,
+                true,
+                layers::source(&self.panes, &ids, self.selected_pane),
+            );
             let preview = self
                 .studio
                 .master_preview
@@ -121,12 +164,7 @@ impl SymphosApp {
             if !self.output.follow && index.is_none() {
                 self.recording.stop();
             } else {
-                let stack = if self.output.follow {
-                    layers::stack(&self.panes, &ids)
-                } else {
-                    Vec::new()
-                };
-                let single = index.filter(|_| stack.is_empty());
+                let (stack, single) = self.program_sources(&ids, self.output.follow, index);
                 let mut scene = Scene {
                     panes: &mut self.panes,
                     single,
@@ -193,18 +231,7 @@ impl SymphosApp {
                 ui_frame,
             );
         }
-    }
-
-    pub(super) fn monitor(&mut self, ui: &mut egui::Ui, height: f32) {
-        let (rect, _) =
-            ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::hover());
-        let preview = self
-            .studio
-            .master_preview
-            .as_mut()
-            .unwrap_or(&mut self.output);
-        preview.note_preview(rect, ui.ctx().pixels_per_point(), self.recording.canvas());
-        preview.monitor(ui, rect);
+        self.render_clips(ctx, frame, clips, live);
     }
 
     pub(super) fn export_dock(&mut self, ui: &mut egui::Ui, dock: Rect, frame: &AnalysisFrame) {
@@ -277,8 +304,6 @@ impl SymphosApp {
                 }
                 self.recording.controls(ui, !ids.is_empty());
                 if !wide
-                    && !(self.manager.library_open
-                        && self.manager.browser_tab == workspace_ui::BrowserTab::Layers)
                 {
                     let (rect, _) = ui.allocate_exact_size(
                         Vec2::new(ui.available_width(), 110.),
@@ -291,20 +316,6 @@ impl SymphosApp {
                     );
                     self.output.monitor(ui, rect);
                 }
-            });
-    }
-
-    pub(super) fn layers_drawer(&mut self, ui: &mut egui::Ui, rect: Rect) {
-        let (mut body, close) = workspace_ui::browser_frame(ui, rect, &self.theme, "Layers");
-        if close {
-            self.manager.library_open = false;
-        }
-        egui::ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .show(&mut body, |ui| {
-                egui::Frame::new()
-                    .inner_margin(10)
-                    .show(ui, |ui| self.layer_controls(ui));
             });
     }
 
@@ -353,307 +364,4 @@ impl SymphosApp {
             }
         }
     }
-
-    pub(super) fn follow_master(&mut self, ui: &mut egui::Ui) {
-        if self.output.follow {
-            return;
-        }
-        ui.weak("Output pinned to a single pane");
-        if ui
-            .add_enabled(
-                !self.recording.active(),
-                egui::Button::new("Follow active scene"),
-            )
-            .on_disabled_hover_text("Stop recording to change routing")
-            .clicked()
-        {
-            self.output.follow = true;
-        }
-    }
-
-    fn layer_controls(&mut self, ui: &mut egui::Ui) {
-        self.ensure_mix_layers();
-        ui.spacing_mut().item_spacing = Vec2::new(5., 5.);
-        let ids = self.open_panes();
-        let mut stack = layers::stack(&self.panes, &ids);
-        ui.horizontal(|ui| {
-            ui.strong("Master");
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.button("Mixer").clicked() {
-                    self.open_mixer();
-                    self.inspect_mix(None);
-                }
-                if icons::toolbar_toggle(
-                    ui,
-                    Icon::Fullscreen,
-                    self.studio.master_view,
-                    22.,
-                    "Toggle large Master preview",
-                )
-                .clicked()
-                {
-                    self.studio.master_view = !self.studio.master_view;
-                }
-            });
-        });
-        self.monitor(ui, (ui.available_width() * 0.5625).clamp(78., 180.));
-        self.follow_master(ui);
-        let mut level = self.scene_macros.master.level;
-        super::mixer::amount(ui, "Level", &mut level, 0.0..=1., 1.);
-        self.scene_macros.master.level = level;
-        ui.separator();
-        if stack.is_empty() {
-            ui.weak("Add a visualizer to get started.");
-            return;
-        }
-        let selected = stack
-            .iter()
-            .copied()
-            .find(|&i| i == self.selected_pane)
-            .unwrap_or(*stack.last().unwrap());
-        let mut layer = self.panes[selected].layer.unwrap();
-        ui.horizontal(|ui| {
-            super::mixer::blend(ui, &mut layer.blend, 94.);
-            ui.weak("Opacity");
-            let mut percent = layer.opacity * 100.;
-            if ui
-                .add(
-                    egui::DragValue::new(&mut percent)
-                        .range(0.0..=100.)
-                        .suffix("%"),
-                )
-                .changed()
-            {
-                layer.opacity = percent / 100.;
-            }
-        });
-        self.panes[selected].layer = Some(layer);
-        let mut reorder = None;
-        ui.scope(|ui| {
-            ui.spacing_mut().item_spacing.y = 1.;
-            for (order, &i) in stack.iter().enumerate().rev() {
-                let pane = &self.panes[i];
-                let id = pane.instance_id();
-                let thumb = self
-                    .studio
-                    .master_preview
-                    .as_ref()
-                    .and_then(|preview| preview.thumbnail(id))
-                    .or_else(|| self.recording.thumbnail(id))
-                    .or_else(|| self.output.thumbnail(id));
-                let kind = pane.kind;
-                let current = pane.layer.unwrap();
-                let (row, _) =
-                    ui.allocate_exact_size(Vec2::new(ui.available_width(), 42.), Sense::hover());
-                let eye = Rect::from_min_size(row.min, Vec2::new(26., 42.));
-                let hit = ui
-                    .interact(eye, ui.id().with(("eye", i)), Sense::click())
-                    .on_hover_text("Toggle layer visibility");
-                let mut cell = row;
-                cell.min.x += 26.;
-                let response = ui
-                    .interact(cell, ui.id().with(("layer", i)), Sense::click_and_drag())
-                    .on_hover_cursor(egui::CursorIcon::Grab);
-                let fill = if i == selected {
-                    self.theme.selection
-                } else if response.hovered() {
-                    self.theme.card
-                } else {
-                    self.theme.panel
-                };
-                ui.painter().rect_filled(row, 2., fill);
-                if current.visible || hit.hovered() {
-                    icons::paint(ui, eye, Icon::Eye, self.theme.foreground);
-                } else {
-                    ui.painter().hline(
-                        eye.x_range().shrink(8.),
-                        eye.center().y,
-                        Stroke::new(1., self.theme.muted),
-                    );
-                }
-                if hit.clicked() {
-                    self.panes[i].layer.as_mut().unwrap().visible = !current.visible;
-                }
-                let preview = Rect::from_center_size(
-                    cell.left_center() + Vec2::new(21., 0.),
-                    Vec2::new(40., 28.),
-                );
-                ui.painter()
-                    .rect_filled(preview, 2., Color32::from_gray(15));
-                if let Some(texture) = thumb {
-                    crate::output::paint(ui, texture, preview);
-                } else {
-                    icons::paint(ui, preview, kind.icon(), self.theme.muted);
-                }
-                let text = cell.min + Vec2::new(48., 5.);
-                let painter = ui.painter_at(cell);
-                let pane = &self.panes[i];
-                let name = if pane.channel_name().is_empty() {
-                    pane.layer_name()
-                } else {
-                    pane.channel_name().into()
-                };
-                let detail = if pane.channel_name().is_empty() {
-                    format!(
-                        "{}   {:?}   {:.0}%",
-                        i + 1,
-                        current.blend,
-                        current.opacity * 100.
-                    )
-                } else {
-                    format!(
-                        "{} · {:.0}%",
-                        pane.visualizer_name(),
-                        current.opacity * 100.
-                    )
-                };
-                for (label, pos, size, color) in [
-                    (name.into_owned(), text, 12., self.theme.foreground),
-                    (detail, text + Vec2::new(0., 17.), 10.5, self.theme.muted),
-                ] {
-                    let galley =
-                        egui::WidgetText::from(RichText::new(label).size(size).color(color))
-                            .into_galley(
-                                ui,
-                                Some(egui::TextWrapMode::Truncate),
-                                (cell.right() - text.x - 4.).max(0.),
-                                FontId::proportional(size),
-                            );
-                    painter.galley(pos, galley, color);
-                }
-                let response = response.on_hover_text(format!(
-                    "{} · {:?} · {:.0}%",
-                    pane.layer_name(),
-                    current.blend,
-                    current.opacity * 100.
-                ));
-                if response.clicked() {
-                    self.selected_pane = i;
-                    self.studio.fx_target = Some(i);
-                    self.studio.inspecting_mix = true;
-                    self.inspecting_macro = None;
-                    self.inspecting_signal = false;
-                }
-                if response.double_clicked() {
-                    self.inspect_panel(i);
-                }
-                crate::dropdown::context_popup(ui, egui::Popup::context_menu(&response)).show(
-                    |ui| {
-                        if ui.button("Rename channel…").clicked() {
-                            self.begin_channel_rename(i);
-                            ui.close();
-                        }
-                    },
-                );
-                response.dnd_set_drag_payload(LayerDrag(i));
-                if let Some(drag) = response.dnd_hover_payload::<LayerDrag>()
-                    && drag.0 != i
-                {
-                    let y = if stack
-                        .iter()
-                        .position(|&x| x == drag.0)
-                        .is_some_and(|n| n < order)
-                    {
-                        row.top()
-                    } else {
-                        row.bottom()
-                    };
-                    painter.hline(row.x_range(), y, Stroke::new(2., self.theme.accent));
-                }
-                if let Some(drag) = response.dnd_release_payload::<LayerDrag>()
-                    && let Some(from) = stack.iter().position(|&x| x == drag.0)
-                {
-                    reorder = Some((from, order));
-                }
-            }
-        });
-        let pos = stack.iter().position(|&i| i == selected).unwrap();
-        ui.horizontal(|ui| {
-            for (icon, enabled, to, hint) in [
-                (
-                    Icon::LayerUp,
-                    pos + 1 < stack.len(),
-                    pos + 1,
-                    "Bring forward",
-                ),
-                (
-                    Icon::LayerDown,
-                    pos > 0,
-                    pos.saturating_sub(1),
-                    "Send backward",
-                ),
-            ] {
-                if ui
-                    .add_enabled_ui(enabled, |ui| {
-                        icons::toolbar_toggle(ui, icon, false, 24., hint)
-                    })
-                    .inner
-                    .clicked()
-                {
-                    reorder = Some((pos, to));
-                }
-            }
-            if ui
-                .button("FX")
-                .on_hover_text("Edit the selected layer’s effects")
-                .clicked()
-            {
-                self.inspect_mix(Some(selected));
-            }
-        });
-        if let Some((from, to)) = reorder {
-            let moved = stack.remove(from);
-            stack.insert(to, moved);
-            self.order_layers(&stack);
-            self.selected_pane = moved;
-        }
-        if self.panes[selected].layer.is_some() {
-            self.layer_source(ui, selected);
-        }
-        if let Some(layer) = &mut self.panes[selected].layer {
-            ui.collapsing("Transform", |ui| {
-                ui.spacing_mut().slider_width = (ui.available_width() - 100.).max(36.);
-                ui.add(egui::Slider::new(&mut layer.scale, 0.1..=3.).text("Scale"));
-                ui.add(egui::Slider::new(&mut layer.x, -1.0..=1.).text("X"));
-                ui.add(egui::Slider::new(&mut layer.y, -1.0..=1.).text("Y"));
-                if ui.small_button("Center & fit").clicked() {
-                    layer.x = 0.;
-                    layer.y = 0.;
-                    layer.scale = 1.;
-                }
-            });
-        }
-        if self.panes[selected].layer.is_some() && self.panes[selected].layer_image.is_none() {
-            if ui.button("Save visualizer preset…").clicked() {
-                self.selected_pane = selected;
-                self.manager.begin_save(&self.storage, Scope::Component);
-            }
-            let kind = self.panes[selected].kind;
-            let presets = self
-                .storage
-                .presets
-                .iter()
-                .filter(|p| matches!(&p.content, PresetContent::Component(s) if s.kind()==kind))
-                .collect::<Vec<_>>();
-            if !presets.is_empty() {
-                let mut load = None;
-                ui.menu_button("Apply visualizer preset…", |ui| {
-                    for p in presets {
-                        if ui.button(&p.name).clicked() {
-                            load = Some(p.id.clone());
-                            ui.close();
-                        }
-                    }
-                });
-                if let Some(id) = load {
-                    self.selected_pane = selected;
-                    self.apply_preset(&id);
-                }
-            }
-        }
-        ui.separator();
-        self.background.controls(ui);
-    }
 }
-#[derive(Clone, Copy)]
-struct LayerDrag(usize);

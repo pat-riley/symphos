@@ -794,7 +794,7 @@ impl Processor {
         self.step_with_sources(bank, frame, time, connected, midi, &BTreeMap::new())
     }
 
-    fn step_with_sources(
+    pub(crate) fn step_with_sources(
         &mut self,
         bank: &Bank,
         frame: &AnalysisFrame,

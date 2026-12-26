@@ -8,7 +8,7 @@
 typedef void (*Receive)(void *, int32_t, const uint8_t *, size_t);
 typedef struct {
     MIDIClientRef client;
-    MIDIPortRef input;
+    MIDIPortRef input, output;
     MIDIEndpointRef destination;
     MIDIEndpointRef sources[256];
     int32_t ids[256];
@@ -98,3 +98,31 @@ void symphos_midi_destroy(void *handle) {
     MIDIClientDispose(m->client);
     free(m);
 }
+
+// Feedback is opt-in. Never list our own destination as an output.
+int32_t symphos_midi_output(void *handle, size_t index, char *name, size_t capacity) {
+    SymphosMIDI *m = handle;
+    MIDIEndpointRef dest = MIDIGetDestination(index);
+    SInt32 uid=0, offline=0;
+    if (!dest || dest==m->destination || MIDIObjectGetIntegerProperty(dest,kMIDIPropertyUniqueID,&uid)!=noErr) return 0;
+    MIDIObjectGetIntegerProperty(dest,kMIDIPropertyOffline,&offline);
+    if (offline) return 0;
+    CFStringRef text=NULL;
+    MIDIObjectGetStringProperty(dest,kMIDIPropertyDisplayName,&text);
+    if (text) { CFStringGetCString(text,name,capacity,kCFStringEncodingUTF8); CFRelease(text); }
+    return uid;
+}
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+bool symphos_midi_light(void *handle, int32_t id, uint8_t channel, uint8_t note, uint8_t velocity) {
+    SymphosMIDI *m=handle;
+    MIDIObjectRef dest=0;
+    MIDIObjectType type;
+    if (MIDIObjectFindByUniqueID(id,&dest,&type)!=noErr || type!=kMIDIObjectType_Destination || dest==m->destination) return false;
+    if (!m->output && MIDIOutputPortCreate(m->client,CFSTR("Symphos feedback"),&m->output)!=noErr) return false;
+    MIDIPacketList list;
+    Byte data[]={0x90 | ((channel-1)&15),note,velocity};
+    if (!MIDIPacketListAdd(&list,sizeof(list),MIDIPacketListInit(&list),0,3,data)) return false;
+    return MIDISend(m->output,dest,&list)==noErr;
+}
+#pragma clang diagnostic pop

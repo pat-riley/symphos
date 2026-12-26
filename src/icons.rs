@@ -32,8 +32,6 @@ pub enum Icon {
     Folder,
     Media,
     Plus,
-    LayerUp,
-    LayerDown,
     Export,
     Save,
     GridView,
@@ -57,7 +55,6 @@ pub enum Icon {
     Monitor,
     #[cfg(feature = "development")]
     Camera,
-    #[cfg(feature = "development")]
     Clock,
     AudioMappings,
     Controller,
@@ -113,7 +110,7 @@ pub(crate) fn toolbar_toggle(
     paint(ui, rect, icon, color);
     response
         .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .help_text(description)
+        .help_text(crate::shortcuts::platform_label(description))
 }
 
 /// Larger, high-contrast glyphs for the studio's bottom navigation.
@@ -186,10 +183,25 @@ pub(crate) fn paint_dock_icon(ui: &egui::Ui, rect: Rect, icon: Icon, color: Colo
 }
 
 pub fn paint(ui: &egui::Ui, rect: Rect, icon: Icon, color: Color32) {
+    paint_glyph(ui, rect, icon, color, 1.);
+}
+
+/// Keep browser glyphs compact without shrinking their click targets.
+pub(crate) fn browser_icon(ui: &egui::Ui, rect: Rect, icon: Icon, color: Color32) {
+    paint_glyph(
+        ui,
+        Rect::from_center_size(rect.center(), Vec2::splat(15.)),
+        icon,
+        color,
+        0.75,
+    );
+}
+
+fn paint_glyph(ui: &egui::Ui, rect: Rect, icon: Icon, color: Color32, scale: f32) {
     let painter = ui.painter_at(rect);
-    let origin = rect.center() - Vec2::splat(10.0);
-    let p = |x: f32, y: f32| origin + Vec2::new(x, y);
-    let stroke = Stroke::new(1.4, color);
+    let origin = rect.center() - Vec2::splat(10.0 * scale);
+    let p = |x: f32, y: f32| origin + Vec2::new(x, y) * scale;
+    let stroke = Stroke::new(1.4 * scale, color);
     let line = |points: &[(f32, f32)]| {
         painter.add(egui::Shape::line(
             points.iter().map(|&(x, y)| p(x, y)).collect(),
@@ -211,7 +223,7 @@ pub fn paint(ui: &egui::Ui, rect: Rect, icon: Icon, color: Color32) {
         Icon::GridView => {
             for (x, y) in [(3.0, 3.0), (11.0, 3.0), (3.0, 11.0), (11.0, 11.0)] {
                 painter.rect_stroke(
-                    Rect::from_min_size(p(x, y), Vec2::splat(6.0)),
+                    Rect::from_min_size(p(x, y), Vec2::splat(6.0 * scale)),
                     1.0,
                     stroke,
                     egui::StrokeKind::Inside,
@@ -220,12 +232,10 @@ pub fn paint(ui: &egui::Ui, rect: Rect, icon: Icon, color: Color32) {
         }
         Icon::ListView => {
             for y in [4.0, 10.0, 16.0] {
-                painter.circle_filled(p(3.0, y), 1.0, color);
+                painter.circle_filled(p(3.0, y), scale, color);
                 line(&[(7.0, y), (18.0, y)]);
             }
         }
-        Icon::LayerUp => line(&[(4., 13.), (10., 7.), (16., 13.)]),
-        Icon::LayerDown => line(&[(4., 7.), (10., 13.), (16., 7.)]),
         Icon::Export => {
             line(&[(3., 11.), (3., 17.5), (17., 17.5), (17., 11.)]);
             line(&[(10., 12.5), (10., 2.)]);
@@ -291,11 +301,11 @@ pub fn paint(ui: &egui::Ui, rect: Rect, icon: Icon, color: Color32) {
             }
         }
         Icon::Palette => {
-            painter.circle_stroke(p(10.0, 10.0), 8.0, stroke);
+            painter.circle_stroke(p(10.0, 10.0), 8.0 * scale, stroke);
             for (x, y) in [(6.0, 5.0), (11.0, 4.0), (15.0, 8.0), (6.0, 11.0)] {
-                painter.circle_filled(p(x, y), 1.5, color);
+                painter.circle_filled(p(x, y), 1.5 * scale, color);
             }
-            painter.circle_stroke(p(12.0, 14.0), 2.0, stroke);
+            painter.circle_stroke(p(12.0, 14.0), 2.0 * scale, stroke);
         }
         #[cfg(feature = "development")]
         Icon::Camera => {
@@ -308,7 +318,6 @@ pub fn paint(ui: &egui::Ui, rect: Rect, icon: Icon, color: Color32) {
             painter.circle_stroke(p(10.0, 11.0), 3.4, stroke);
             line(&[(5.0, 5.0), (6.0, 2.0), (12.0, 2.0), (14.0, 5.0)]);
         }
-        #[cfg(feature = "development")]
         Icon::Clock => {
             painter.circle_stroke(p(10.0, 10.0), 8.0, stroke);
             line(&[(10.0, 4.0), (10.0, 10.0), (14.0, 12.0)]);

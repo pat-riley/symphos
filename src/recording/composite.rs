@@ -4,7 +4,7 @@ use crate::layers::Layer;
 use eframe::egui_wgpu::wgpu as w;
 
 pub struct Mixer {
-    pipelines: [w::RenderPipeline; 4],
+    pipelines: [w::RenderPipeline; 5],
     sampler: w::Sampler,
     layout: w::BindGroupLayout,
     destination_pipeline: w::RenderPipeline,
@@ -84,12 +84,19 @@ impl Mixer {
             w::BlendFactor::One,
             w::BlendFactor::OneMinusSrc,
             w::BlendFactor::Src,
+            w::BlendFactor::OneMinusConstant,
         ]
         .map(|dst_factor| {
             let mut blend = w::BlendState::PREMULTIPLIED_ALPHA_BLENDING;
             blend.color.dst_factor = dst_factor;
             if dst_factor == w::BlendFactor::Src {
                 blend.color.src_factor = w::BlendFactor::Zero;
+            }
+            if dst_factor == w::BlendFactor::OneMinusConstant {
+                // Interpolate premultiplied color AND coverage. An alpha-over
+                // would expose the destination through transparent pixels at t=0.
+                blend.color.src_factor = w::BlendFactor::Constant;
+                blend.alpha = blend.color;
             }
             device.create_render_pipeline(&w::RenderPipelineDescriptor {
                 label: Some("Layer blend"),
@@ -400,6 +407,26 @@ impl Mixer {
             );
             input.values = Some(values);
         }
+    }
+
+    pub fn crossfade(
+        &self,
+        pass: &mut w::RenderPass<'_>,
+        queue: &w::Queue,
+        previous: &mut Input,
+        weight: f32,
+    ) {
+        Self::uniforms(queue, previous, Layer::default(), 0.);
+        let v = f64::from(weight);
+        pass.set_blend_constant(w::Color {
+            r: v,
+            g: v,
+            b: v,
+            a: v,
+        });
+        pass.set_pipeline(&self.pipelines[4]);
+        pass.set_bind_group(0, previous.group(), &[]);
+        pass.draw(0..3, 0..1);
     }
 
     pub fn blend(

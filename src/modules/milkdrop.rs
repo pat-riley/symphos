@@ -715,7 +715,7 @@ impl Milkdrop {
             .min(self.presets.len().saturating_sub(1));
         settings_panel(ui, "Presets", |ui| {
             ui.horizontal(|ui| {
-                ui.menu_button("Import…",|ui| {
+                crate::dropdown::menu_button(ui, "Import…",|ui| {
                     if ui.add_enabled(self.presets.len()<preset::MAX_PRESETS,egui::Button::new("Preset file…")).clicked() {
                         ui.close();
                         if let Some(path)=preset::choose(false,"",false) {

@@ -45,17 +45,22 @@ fn glass(p:vec3f, surface:f32, pixel:f32) -> vec3f {
     let bowl = surface>0.;
     let h = p.y;
     let radial = r / max(0.05,f.shape.x);
-    let age = select(clamp((0.69-h)*0.78,0.,1.),clamp(1.-radial/0.66,0.,1.),bowl);
+    // Start the history at the visible lip. Older notes fall down the
+    // outer glass and converge on the iris across the inner surface.
+    let age = clamp(select(abs(h-0.15)*0.83,1.-radial/0.472,bowl),0.,1.);
     let a = atan2(p.x,p.z+0.00001)-f.clock.y;
     let logR = log2(0.033+radial);
     let twist = f.bands[1].z;
     let angle = a + twist*select(0.92*h,logR*0.38,bowl);
     let u = angle*f.clock.z;
-    let k = 95.*abs(fract(0.5+angle/TAU)*2.-1.);
-    let live = spectrum(k,age);
+    let k = 95.*abs(fract(0.5+a/TAU)*2.-1.);
+    let live = band(0u,k);
+    let trail = spectrum(k,age);
     let echo = spectrum(95.*abs(cos(u*0.5)),age);
-    let power = (live*0.83 + echo*0.42)*f.motion.x*f.motion.y;
-    let fold = f.bands[1].x*(1.+0.35*f.audio.y);
+    let hit = f.bands[2].xyz;
+    let crest = min(1.5,live*live*f.motion.x*f.bands[2].w);
+    let power = min(2.,(trail*trail + echo*echo*0.54)*f.motion.x*f.motion.y);
+    let fold = f.bands[1].x*(1.+0.31*f.audio.y+0.35*hit.y);
     let ripple = f.bands[1].w;
     let path = select(h*6.2,logR*1.65,bowl);
     // 100 turns of t advance the surface by 75 turns, exactly 600
@@ -81,10 +86,16 @@ fn glass(p:vec3f, surface:f32, pixel:f32) -> vec3f {
     let echoLine = caustic(sin(8.*wave + 1.28*cos(2.*u+phase) + 0.75*fold*lobe),0.105*f.shape.w);
     let gem = mix(violet, gold, smoothstep(0.14,0.86,shimmer));
     let faceted = 0.5+0.5*cos(2.*u+0.6*sin(wave));
-    let spectral = power*(0.18 + 0.72*arcs.y + 0.4*rays);
+    let spectral = power*(0.42 + 1.12*arcs.y + 0.62*rays);
+    // Open up headroom between notes. With drive off retain the ambient glass.
+    let activity = max(f.audio.x,max(f.audio.y,f.audio.z));
+    let base = 1.-0.68*min(1.,f.motion.x)+0.55*min(1.2,activity);
+    let accent = 0.35*hit.x+0.16*hit.y;
+    let spark = hit.z*(0.44*beam+0.7*arcs.z);
+    let trace = mix(gold, violet, smoothstep(26.,82.,k));
     if bowl {
         let rim = 0.472 + 0.019*fold*lobe + 0.02*ripple*tide;
-        let d = radial-rim;
+        let d = radial-rim+0.096*crest;
         let flower = sin(wave*2.8 + 0.32*sin(u+wave) + 0.55*fold*lobe);
         let bandLight = caustic(flower,0.21*f.shape.w);
         let reflect = caustic(d,0.012*f.shape.w)+0.45*caustic(d-0.038,0.009);
@@ -105,10 +116,13 @@ fn glass(p:vec3f, surface:f32, pixel:f32) -> vec3f {
         let loopLight = caustic(1.-flow,0.045*f.shape.w);
         light *= 0.32+0.38*sink+0.16*flow;
         light += (0.84*violet+0.18*core)*loopLight*(0.27+0.82*petal);
+        light *= base+accent;
+        light += (0.66*core+trace)*crest*(2.1*reflect+0.38*glow);
+        light += core*spark*petal;
         return light*edge*surface*0.86;
     }
     let edge = (1.-smoothstep(0.54,0.79,h))*smoothstep(-1.48,-0.86,h);
-    let neck = h-0.148+0.036*fold*lobe-0.035*power+0.019*ripple*tide;
+    let neck = h-0.148+0.036*fold*lobe-0.15*crest+0.019*ripple*tide;
     let furnace = caustic(neck,0.103);
     let foot = caustic(h+0.43+0.027*lobe,0.035);
     let gather = furnace*(0.21+0.95*hot+0.36*rays);
@@ -136,6 +150,9 @@ fn glass(p:vec3f, surface:f32, pixel:f32) -> vec3f {
     light += (ruby+violet*0.34)*lower*(0.16+0.22*strands+0.3*arcs.x);
     light += (violet*0.86+gold*0.57)*arcs.y*caustic(h-0.37,0.11);
     light += gem*(0.22*echoLine+0.26*fringe)*reflection;
+    light *= base+accent*furnace;
+    light += (0.66*core+trace)*crest*(2.*caustic(neck,0.014*f.shape.w)+0.44*furnace);
+    light += core*spark*(0.24+upper+0.55*furnace);
     return light*edge;
 }
 
@@ -151,7 +168,8 @@ fn glass(p:vec3f, surface:f32, pixel:f32) -> vec3f {
     var d = transpose(m)*vec3f(0.,0.,1.);
     o.y /= f.shape.y;
     d.y /= f.shape.y;
-    let throat = f.shape.x*(1.-min(0.43,0.18*f.audio.x*f.audio.w));
+    let pull = 0.14*f.audio.x + 0.24*f.bands[2].x;
+    let throat = f.shape.x*(1.-min(0.43,pull*f.audio.w));
     let radius = 0.51*throat;
     let flare = f.shape.z*0.75;
     // x² + z² = radius² + flare² (y - neck)²

@@ -50,6 +50,7 @@ const LOOKS: [&str; 6] = [
 const QUALITY: [&str; 4] = ["32,768", "65,536", "131,072", "262,144"];
 macro_rules! controls {
     ($($field:ident : $default:expr,$min:expr,$max:expr,$group:literal,$label:literal,$help:literal;)*) => {
+        #[derive(symphos_motion::ClipMotion)]
         #[derive(Clone,Debug,PartialEq,serde::Serialize,serde::Deserialize)]
         #[serde(default)]
         pub(crate) struct Settings {

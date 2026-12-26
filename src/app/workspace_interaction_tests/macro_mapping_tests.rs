@@ -74,6 +74,25 @@ fn macro_click_to_map_preserves_sources_and_undo_cross_scene_identity() {
     );
     assert_eq!(app.panes[0].copy_settings(), manual);
     assert!(app.capture_scene().validate());
+    settle_drawers(&mut app, &ctx, now);
+    let out = frame(&mut app, vec![]);
+    click(&mut app, text_pos(&out, "+ Add destination"));
+    assert_eq!(macros::armed_slot(&ctx), Some(0));
+    for _ in 0..5 {
+        frame(&mut app, vec![]);
+    }
+    let out = frame(&mut app, vec![]);
+    click(&mut app, text_pos(&out, "Length X"));
+    assert_eq!(
+        app.scene_macros.slots[0].destinations[0].parameter.field,
+        "length_x"
+    );
+    assert!(app.scene_macros.slots[0].contains(&app.panes[0].target_context(), "length_x"));
+    assert_eq!(app.panes[0].copy_settings(), manual);
+    assert_eq!(app.scene_macros.slots[0].signal, Some(signal));
+    assert!(app.capture_scene().validate());
+    app.undo_edit(false);
+    assert!(app.scene_macros.slots[0].destinations.is_empty());
     app.undo_edit(false);
     assert!(app.scene_macros.slots[0].parameter.is_none());
     assert_eq!(app.scene_macros.slots[0].signal, Some(signal));
@@ -82,6 +101,8 @@ fn macro_click_to_map_preserves_sources_and_undo_cross_scene_identity() {
         app.scene_macros.slots[0].parameter.as_ref().unwrap().field,
         "height"
     );
+    app.undo_edit(true);
+    assert_eq!(app.scene_macros.slots[0].destinations.len(), 1);
     app.scene_action(crate::scenes::Action::New);
     assert!(
         app.scene_macros
@@ -95,6 +116,7 @@ fn macro_click_to_map_preserves_sources_and_undo_cross_scene_identity() {
         "height"
     );
     assert_eq!(app.scene_macros.slots[0].signal, Some(signal));
+    assert_eq!(app.scene_macros.slots[0].destinations.len(), 1);
 }
 
 #[test]
@@ -161,6 +183,41 @@ fn macro_context_menu_maps_from_inspector_with_dock_closed() {
         "height"
     );
     assert_eq!(app.panes[0].copy_settings(), settings);
+    app.inspect_panel(0);
+    let rgb = [80, 193, 238];
+    app.scene_macros.slots[0].color = Some(rgb);
+    let knob_color = Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
+    let output = frame(&mut app, vec![]);
+    let parameter = output
+        .shapes
+        .iter()
+        .find_map(|shape| match &shape.shape {
+            egui::Shape::Text(text)
+                if text.galley.job.text == "Height"
+                    && text.pos.x > ctx.content_rect().center().x =>
+            {
+                Some(text.galley.rect.translate(text.pos.to_vec2()))
+            }
+            _ => None,
+        })
+        .expect("Height label in the inspector");
+    assert!(
+        output.shapes.iter().any(|shape| {
+            let egui::Shape::Text(text) = &shape.shape else {
+                return false;
+            };
+            let center = text.pos + text.galley.size() * 0.5;
+            text.galley.job.text == "1"
+                && parameter.y_range().contains(center.y)
+                && (0.0..=12.0).contains(&(text.pos.x - parameter.right()))
+                && text.galley.job.sections[0].format.color == knob_color
+        }),
+        "Macro 1 should follow the Height label in the knob's color"
+    );
+    assert!(output.shapes.iter().any(|shape| {
+        matches!(&shape.shape, egui::Shape::Circle(dot)
+            if dot.radius == 3.0 && dot.fill == knob_color && dot.center.y > parameter.bottom())
+    }));
     app.undo_edit(false);
     assert!(app.scene_macros.slots[0].parameter.is_none());
 }
@@ -203,7 +260,12 @@ fn render_scene_and_visual_preset_browsers() {
         .insert("My festival preset".into(), app.capture_scene(), None)
         .unwrap();
     app.scene_library.presets = preview;
-    for mode in ["scene-library", "scene-launcher", "visual-presets"] {
+    for mode in [
+        "scene-library",
+        "scene-launcher",
+        "visual-presets",
+        "instrument-presets",
+    ] {
         for [w, h] in [[1440, 900], [900, 680], [640, 510]] {
             let ctx = egui::Context::default();
             apply_style(&ctx, &app.theme);
@@ -232,7 +294,11 @@ fn render_scene_and_visual_preset_browsers() {
             library.open(&app.scenes);
             library.presets = app.scene_library.presets.clone();
             let mut manager = workspace_ui::Manager::default();
-            manager.open_presets(workspace_ui::Scope::View);
+            manager.open_presets(if mode == "instrument-presets" {
+                Scope::Component
+            } else {
+                Scope::View
+            });
             for _ in 0..4 {
                 let out = ctx.run_ui(
                     egui::RawInput {
@@ -251,13 +317,10 @@ fn render_scene_and_visual_preset_browsers() {
                             }
                             "scene-launcher" => {
                                 app.manager.library_open = true;
-                                app.scenes_drawer(
-                                    ui,
-                                    Rect::from_min_size(Pos2::ZERO, Vec2::new(236.0, h as f32)),
-                                );
+                                app.scenes_dock(ui, ui.max_rect());
                             }
                             _ => {
-                                manager.dialogs(ui.ctx(), &app.storage, ModuleKind::Waterfall);
+                                manager.dialogs(ui.ctx(), &app.storage, ModuleKind::Filament);
                             }
                         }
                     },

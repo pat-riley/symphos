@@ -34,6 +34,7 @@ pub enum Action {
     PasteSettings,
     Components,
     Inspector,
+    MidiMap,
     Macros,
     Signals,
     Info,
@@ -58,6 +59,8 @@ pub enum Action {
     PreviousScene,
     NextScene,
     Presets,
+    SceneLauncher,
+    Layouts,
     DisplaySettings,
     ThemeSettings,
     AudioSettings,
@@ -104,6 +107,7 @@ impl Action {
             Self::PasteSettings => 15,
             Self::Components => 20,
             Self::Inspector => 21,
+            Self::MidiMap => 33,
             Self::Macros => 22,
             Self::Signals => 23,
             Self::Info => 24,
@@ -128,6 +132,8 @@ impl Action {
             Self::PreviousScene => 54,
             Self::NextScene => 55,
             Self::Presets => 56,
+            Self::SceneLauncher => 57,
+            Self::Layouts => 58,
             Self::DisplaySettings => 60,
             Self::ThemeSettings => 61,
             Self::AudioSettings => 62,
@@ -298,7 +304,7 @@ pub fn menus() -> &'static [Entry] {
                     Sep,
                     plain(Presets, "Scene Library…"),
                     Sep,
-                    item(CloseComponent, "Close Selected Component", "w", CMD | SHIFT),
+                    item(CloseComponent, "Close Selected Pane", "w", CMD | SHIFT),
                 ],
             ),
             Menu(
@@ -358,7 +364,7 @@ pub fn menus() -> &'static [Entry] {
                     item(NextScene, "Next Scene", "\u{f703}", CMD | ALT),
                     Sep,
                     plain(RenameScene, "Rename Scene…"),
-                    plain(DeleteScene, "Delete Scene…"),
+                    plain(DeleteScene, "Delete Scene"),
                 ],
             ),
             Menu(
@@ -377,9 +383,12 @@ pub fn menus() -> &'static [Entry] {
                     item(Output, "Output Window", "o", CMD | SHIFT),
                     plain(OutputSettings, "Output Settings…"),
                     Sep,
-                    item(Components, "Component Browser", "a", CMD | SHIFT),
-                    item(Inspector, "Inspector", "n", 0),
-                    item(Macros, "Macros", "b", CMD),
+                    item(Components, "Browser", "b", CMD),
+                    item(Inspector, "Properties", "p", CMD),
+                    plain(Layouts, "Layouts & Full Views…"),
+                    plain(SceneLauncher, "Scenes"),
+                    item(MidiMap, "MIDI Map Mode", "m", CMD),
+                    item(Macros, "Macros", "m", CMD | SHIFT),
                     item(Signals, "Signals", "b", CMD | SHIFT),
                     item(Info, "Info View", "\u{f704}", 0),
                     Sep,
@@ -477,6 +486,7 @@ unsafe extern "C" {
     fn symphos_project_choose(
         save: std::ffi::c_int,
         initial: *const std::ffi::c_char,
+        preset: std::ffi::c_int,
     ) -> *mut std::ffi::c_char;
     fn symphos_project_path_free(path: *mut std::ffi::c_char);
 }
@@ -649,10 +659,15 @@ pub fn show(
 }
 #[cfg(target_os = "macos")]
 pub fn choose(save: bool, initial: &str) -> Option<std::path::PathBuf> {
+    choose_json(save, initial, false)
+}
+#[cfg(target_os = "macos")]
+pub fn choose_json(save: bool, initial: &str, preset: bool) -> Option<std::path::PathBuf> {
     let path = std::ffi::CString::new(initial).ok()?;
     // SAFETY: called on the main thread; input lives across the call. The bridge
     // returns null on cancel or an owned NUL-terminated UTF-8 allocation.
-    let selected = unsafe { symphos_project_choose(i32::from(save), path.as_ptr()) };
+    let selected =
+        unsafe { symphos_project_choose(i32::from(save), path.as_ptr(), i32::from(preset)) };
     if selected.is_null() {
         return None;
     }

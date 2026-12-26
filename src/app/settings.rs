@@ -525,6 +525,9 @@ impl SymphosApp {
                         20.0 * frame.mix_rms.max(1e-9).log10()
                     ));
                 });
+                if matches!(self.status, AudioStatus::Streaming) && frame.silent_input() {
+                    ui.weak("Both channels are receiving silence. If playback is audible, retry capture and check audio permissions. Reopen Symphos if it was updated while running.");
+                }
                 let mut retry = false;
                 row(ui, "Connection", |ui| {
                     retry = ui
@@ -577,13 +580,62 @@ impl SymphosApp {
                     section(ui, "MIDI inputs");
                     ui.weak("MIDI input is unavailable.");
                 }
-                section(ui, "Controller mappings · current scene");
+                section(ui, "Controller mappings");
+                self.mapping_settings(ui);
+                let slots = self
+                    .scene_macros
+                    .slots_for(&self.panes[self.selected_pane].target_context());
+                ui.label(format!(
+                    "Macro controllers · {}",
+                    self.panes[self.selected_pane].display_name()
+                ));
                 ui.weak("Right-click a parameter or assigned macro and choose Learn MIDI controller, then move a hardware control.");
-                if self.scene_macros.midi.is_empty() {
+                if self.scene_macros.midi.is_empty() && slots.iter().all(|s| s.controller.is_none())
+                {
                     ui.weak("No direct controller mappings in this scene.");
                 }
                 let snapshot = self.midi_runtime.as_ref().map(|m| m.snapshot.load_full());
-                for (index, mapping) in self.scene_macros.midi.iter().enumerate() {
+                for (index, slot) in slots.iter().enumerate() {
+                    let Some(binding) = &slot.controller else {
+                        continue;
+                    };
+                    ui.push_id(("macro-midi", index), |ui| {
+                        egui::Frame::group(ui.style()).show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.strong(format!(
+                                    "Macro {} · {}",
+                                    index + 1,
+                                    slot.name
+                                        .as_deref()
+                                        .or_else(|| slot
+                                            .parameter
+                                            .as_ref()
+                                            .map(|p| p.label.as_str()))
+                                        .unwrap_or("")
+                                ));
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if ui.small_button("Remove").clicked() {
+                                            crate::midi::mapping::remove_macro(ui.ctx(), index);
+                                        }
+                                    },
+                                );
+                            });
+                            let port = snapshot
+                                .as_ref()
+                                .and_then(|s| s.ports.iter().find(|p| Some(p.id) == binding.port))
+                                .map_or("Input unavailable", |p| &p.name);
+                            ui.weak(format!(
+                                "{port} · Ch {} · {} {}",
+                                binding.channel.unwrap_or(1),
+                                binding.message.label(),
+                                binding.number.map_or(String::new(), |n| n.to_string())
+                            ));
+                        })
+                    });
+                }
+                for (index, mapping) in self.scene_macros.midi.iter_mut().enumerate() {
                     ui.push_id(("midi-mapping", index), |ui| {
                         egui::Frame::group(ui.style()).show(ui, |ui| {
                             ui.horizontal(|ui| {
@@ -625,10 +677,28 @@ impl SymphosApp {
                                     .number
                                     .map_or(String::new(), |n| n.to_string())
                             ));
+                            ui.horizontal(|ui| {
+                                ui.weak("Min / Max");
+                                let mut range = mapping.range;
+                                for value in [&mut range.start, &mut range.end] {
+                                    ui.add(
+                                        egui::DragValue::new(value)
+                                            .range(0.0..=1.)
+                                            .speed(0.01)
+                                            .fixed_decimals(2),
+                                    );
+                                }
+                                if ui.small_button("Reverse").clicked() {
+                                    std::mem::swap(&mut range.start, &mut range.end);
+                                }
+                                if range.valid() {
+                                    mapping.range = range;
+                                }
+                            });
                             ui.small(format!(
                                 "{}–{} · {}",
-                                mapping.parameter.min,
-                                mapping.parameter.max,
+                                mapping.parameter.value(mapping.range.start),
+                                mapping.parameter.value(mapping.range.end),
                                 if snapshot
                                     .as_ref()
                                     .is_some_and(|s| s.available(&mapping.input))

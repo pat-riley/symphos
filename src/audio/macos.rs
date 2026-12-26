@@ -263,6 +263,35 @@ impl Drop for AudioEngine {
     }
 }
 
+// A default-device change may arrive before AirPlay has finished negotiating its
+// format. Retry only after a route change, never just because playback is quiet.
+#[derive(Default)]
+struct RouteRecovery {
+    due: Option<Instant>,
+    retries: usize,
+}
+impl RouteRecovery {
+    fn changed(&mut self, now: Instant) {
+        self.due = Some(now + Duration::from_millis(250));
+        self.retries = 0;
+    }
+    fn ready(&mut self, now: Instant) -> bool {
+        if self.due.is_some_and(|deadline| now >= deadline) {
+            self.due = None;
+            return true;
+        }
+        false
+    }
+    fn retry(&mut self, now: Instant) -> bool {
+        let Some(&delay) = [500, 1500, 3000].get(self.retries) else {
+            return false;
+        };
+        self.due = Some(now + Duration::from_millis(delay));
+        self.retries += 1;
+        true
+    }
+}
+
 fn capture_worker(
     commands: mpsc::Receiver<Command>,
     sender: mpsc::Sender<Event>,
@@ -273,12 +302,13 @@ fn capture_worker(
         let _ = sender.send(Event::Audio(AudioEvent::Status(status)));
     };
     let mut capture: Option<Capture> = None;
+    let mut recovery = RouteRecovery::default();
     let mut last_received = 0;
     let mut last_audio = Instant::now();
     let mut streaming = false;
     let mut waiting = false;
     loop {
-        let reconnect = match commands.recv_timeout(Duration::from_millis(100)) {
+        let manual = match commands.recv_timeout(Duration::from_millis(100)) {
             Ok(Command::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
             Ok(Command::Refresh) => {
                 let _ = sender.send(Event::Audio(AudioEvent::Sources(vec![AudioSource {
@@ -294,11 +324,18 @@ fn capture_worker(
                 hardware.request(inputs);
                 false
             }
-            Err(mpsc::RecvTimeoutError::Timeout) => capture.as_ref().is_some_and(Capture::changed),
+            Err(mpsc::RecvTimeoutError::Timeout) => false,
         };
-        if reconnect {
-            capture.take(); // Stop callbacks before starting another session.
+        if manual || capture.as_ref().is_some_and(Capture::changed) {
+            capture.take();
             send_status(AudioStatus::Connecting);
+            if manual {
+                recovery = RouteRecovery::default();
+            } else {
+                recovery.changed(Instant::now());
+            }
+        }
+        if manual || recovery.ready(Instant::now()) {
             match Capture::open(settings.clone()) {
                 Ok((next, analysis)) => {
                     if sender.send(Event::Session(analysis)).is_err() {
@@ -309,6 +346,9 @@ fn capture_worker(
                     last_audio = Instant::now();
                     streaming = false;
                     waiting = false;
+                }
+                Err(error) if !manual && recovery.retry(Instant::now()) => {
+                    log::warn!("Audio route still changing, retrying capture: {error}");
                 }
                 Err(error) => send_status(AudioStatus::Error(error)),
             }
@@ -336,6 +376,25 @@ fn capture_worker(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn airplay_route_recovery_settles_and_retries_only_a_bounded_number_of_times() {
+        let mut state = RouteRecovery::default();
+        let mut now = Instant::now();
+        assert!(!state.ready(now));
+        state.changed(now);
+        assert!(!state.ready(now + Duration::from_millis(249)));
+        now += Duration::from_millis(250);
+        assert!(state.ready(now));
+        for delay in [500, 1500, 3000] {
+            assert!(state.retry(now));
+            now += Duration::from_millis(delay);
+            assert!(state.ready(now));
+            assert!(!state.ready(now));
+        }
+        assert!(!state.retry(now));
+        assert!(!state.ready(now + Duration::from_secs(60)));
+    }
 
     #[test]
     fn reconnect_uses_new_samples_and_rate_but_preserves_controls() {

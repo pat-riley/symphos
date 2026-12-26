@@ -10,6 +10,7 @@ pub(super) struct MacroDrag {
 }
 #[derive(Clone)]
 struct Clipboard {
+    pane: String,
     kind: ModuleKind,
     slot: Slot,
 }
@@ -70,13 +71,14 @@ pub(super) fn macro_menu(
     ui: &mut egui::Ui,
     index: usize,
     bank: &[Slot; 12],
-    _pane: &str,
+    pane: &str,
     kind: ModuleKind,
     color: egui::Color32,
     can_undo: bool,
 ) -> Option<MacroAction> {
     ui.set_min_width(328.0);
-    if super::mapping::available(ui.ctx())
+    if !bank[index].full()
+        && super::mapping::available(ui.ctx())
         && ui
             .button(if bank[index].parameter.is_some() {
                 "Map another parameter…"
@@ -88,17 +90,19 @@ pub(super) fn macro_menu(
         super::mapping::arm(ui.ctx(), index);
         ui.close();
     }
-    if let (Some(target), Some(spec)) = (&bank[index].target, &bank[index].parameter) {
-        crate::midi::mapping::menu(ui, target, spec);
+    if bank[index].parameter.is_some() {
+        crate::midi::mapping::macro_menu(ui, index, &bank[index]);
         #[cfg(target_os = "macos")]
-        crate::controller::menu(ui, target, spec);
+        if let (Some(target), Some(spec)) = (&bank[index].target, &bank[index].parameter) {
+            crate::controller::menu(ui, target, spec);
+        }
     }
     let mut action = None;
     let occupied = bank[index].parameter.is_some();
     let vacant = bank.iter().any(|s| s.parameter.is_none());
     let can_paste = ui
         .data(|d| d.get_temp::<Clipboard>(egui::Id::new(CLIPBOARD)))
-        .is_some_and(|clip| clip.kind == kind);
+        .is_some_and(|clip| clip.kind == kind && clip.pane == pane);
     for (label, command, enabled) in [
         ("Cut", MacroAction::Cut(index), occupied),
         ("Copy", MacroAction::Copy(index), true),
@@ -165,7 +169,7 @@ fn insert(bank: &mut [Slot; 12], boundary: usize, slot: Slot) {
 }
 pub(super) fn apply_macro_action(
     ui: &egui::Ui,
-    _pane: &str,
+    pane: &str,
     kind: ModuleKind,
     state: &mut State,
     action: MacroAction,
@@ -179,6 +183,7 @@ pub(super) fn apply_macro_action(
                 d.insert_temp(
                     egui::Id::new(CLIPBOARD),
                     Clipboard {
+                        pane: pane.into(),
                         kind,
                         slot: bank[i].clone(),
                     },
@@ -191,8 +196,10 @@ pub(super) fn apply_macro_action(
         MacroAction::Paste(i) => {
             if let Some(clip) = ui.data(|d| d.get_temp::<Clipboard>(egui::Id::new(CLIPBOARD)))
                 && clip.kind == kind
+                && clip.pane == pane
             {
                 bank[i] = clip.slot;
+                bank[i].starter = None;
             }
         }
         MacroAction::Duplicate(i) => {
@@ -203,6 +210,8 @@ pub(super) fn apply_macro_action(
                     .take(80)
                     .collect(),
             );
+            slot.controller = None;
+            slot.starter = None;
             slot.enabled = false;
             insert(bank, i + 1, slot);
         }

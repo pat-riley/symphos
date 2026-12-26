@@ -19,7 +19,7 @@ impl SymphosApp {
         self.scene_library.canvas = Some(rect);
         #[cfg(test)]
         ui.data_mut(|d| d.insert_temp(egui::Id::new("test-studio-canvas"), rect));
-        if self.tiles.is_none() {
+        if self.tiles.is_none() && self.studio.master_pane.is_none() {
             self.dashboard(ui, rect, frame);
             return;
         }
@@ -70,10 +70,17 @@ impl SymphosApp {
                     self.theme.accent,
                 );
                 if ui.input(|i| i.pointer.any_released()) {
-                    self.studio.master_view = false;
+                    self.reveal_pane(source);
                     self.apply_pane_content(source, pane_menu::PaneContent::Visualizer(source));
                     egui::DragAndDrop::clear_payload(ui.ctx());
                 }
+            }
+        } else if self.studio.master_pane.is_some() && self.canvas_layout().is_none() {
+            // Hidden instruments still feed Master. Preserve the dock position
+            // and split ratio for when a track is shown again.
+            self.monitor_pane(ui, rect);
+            if !dragging_master {
+                self.empty_canvas_drop(ui, rect);
             }
         } else if let Some(edge) = self.studio.master_pane {
             let (panes, monitor, divider) = split(
@@ -120,7 +127,7 @@ impl SymphosApp {
         {
             let edge = workspace::drop_zone(rect, pos).0;
             let target = if edge == Edge::Center && !self.studio.master_view {
-                self.tiles.as_ref().and_then(|tree| {
+                self.canvas_layout().and_then(|tree| {
                     let (leaves, _) = tree.geometry_with_gaps(
                         self.scene_library.canvas.unwrap_or(rect),
                         self.appearance.show_panel_gaps,
@@ -137,6 +144,8 @@ impl SymphosApp {
             };
             if let Some((_, cell)) = target {
                 workspace_ui::drop_hint(ui, cell.shrink(4.), "Show Master here", self.theme.accent);
+            } else if self.canvas_layout().is_none() {
+                workspace_ui::drop_hint(ui, rect.shrink(4.), "Show Master here", self.theme.accent);
             } else {
                 let (_, preview, _) = split(rect, dock_edge, 0.5, self.appearance.show_panel_gaps);
                 workspace_ui::drop_hint(ui, preview, "Dock Master", self.theme.accent);
@@ -156,6 +165,16 @@ impl SymphosApp {
     }
 
     fn monitor_pane(&mut self, ui: &mut egui::Ui, rect: Rect) {
+        #[cfg(test)]
+        ui.data_mut(|d| d.insert_temp(egui::Id::new("test-master-monitor"), rect));
+        let focus = ui.interact(
+            rect,
+            egui::Id::new("master-preview-focus"),
+            Sense::focusable_noninteractive(),
+        );
+        if ui.rect_contains_pointer(rect) && ui.input(|i| i.pointer.primary_clicked()) {
+            focus.request_focus();
+        }
         if ui.rect_contains_pointer(rect)
             && ui.input(|i| {
                 i.pointer.any_click()
@@ -178,7 +197,7 @@ impl SymphosApp {
             ui.painter_at(rect).rect_stroke(
                 rect,
                 7.0,
-                Stroke::new(1.0, pane_border_color(&self.theme, false)),
+                Stroke::new(1.0, pane_border_color(&self.theme, focus.has_focus())),
                 egui::StrokeKind::Inside,
             );
         }
@@ -234,7 +253,7 @@ impl SymphosApp {
                 self.inspect_mix(None);
             }
             r.on_hover_and_drag_cursor(egui::CursorIcon::Grab)
-                .on_hover_text("Drag to a canvas edge to move the preview");
+                .on_hover_text("Drag to a canvas edge to move the preview or to Scenes to save the full layout");
             let tag = Rect::from_min_size(drag.min, Vec2::new(drag.width().min(66.), 24.));
             bar.painter()
                 .rect_filled(tag, 4., Color32::from_black_alpha(175));

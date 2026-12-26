@@ -18,6 +18,10 @@ state. Deleting and recreating a component necessarily recreates that runtime.
 
 ## Assigning macros
 
+Open **Macros** after adding an instrument. Try **+ Bass** on Particle Waves’ Scatter for
+audio modulation, or use **Connect…** to choose a source. See the
+[starter controls](performance-modulation.md#playing-the-starter-macros).
+
 Click **+ Map parameter** in an empty macro strip. The selected visualizer's
 inspector opens with eligible numeric labels highlighted. Click the parameter
 label to assign it, then choose its modulation source from the macro strip.
@@ -34,42 +38,48 @@ or LFO, or create a new one. The first available macro is proposed automatically
 
 ## Scene launcher and preset browser
 
-Open Scenes in the left toolbar or click the current scene name in the top
-navigation to launch from a grid. A colored outline identifies the active scene.
-Drag cards to rearrange the scene order. The grid follows the project's scene
-order. Every scene keeps its own identity, visualizers, routed audio and macros.
-Use Library for managing complete scenes and saved scene presets. Preview
-images are used when available; pane-layout diagrams identify uncaptured scenes.
-The Library supports grid and list views, search, rename, duplicate and delete.
+Open **Scenes** in the bottom bar. Each instrument has a track. Launch individual
+clips to combine variations or click a **Master** row to launch the whole row.
+Empty slots clear their tracks. The play icons show what is running.
+Switch to **Macros** to play the selected instrument.
 
-Choose **Visual presets…** in the scene menu to browse existing full-view,
-layout and component presets in a compact searchable grid. Click a compatible
-card to apply it. Right-click a saved card to manage its name, note or deletion.
+With a Master row selected, Cmd/Ctrl+D inserts a copy below and launches it.
+To save a combination of clips from different rows, use Cmd/Ctrl+Shift+I.
+Right-click a row for editing commands. See the [user guide](user-guide.md)
+for shortcuts and the difference between row and clip selection.
+
+Select a pane and open the [Browser](library.md) to browse instrument presets. The arrows
+step through compatible presets. The Save icon creates a new instrument preset.
+Use **View → Layouts & Full Views…** for layouts and full views. Right-click a saved card to manage its name, note or deletion.
 Factory scene packs also show preview cards by collection.
 
 ## MIDI Learn
 
-Enable the desired input under **Settings > MIDI**. Right-click a numeric
+Enable **Remote** for the desired input under **Settings → MIDI**. Use
+[Cmd+M and the 8×8 grid setup](user-guide.md#midi-map-mode) for live
+controls and scene launches. You can also right-click a numeric
 component parameter or an assigned macro and choose **Learn MIDI controller**.
 Move an absolute knob, fader, or pad. The next supported message from an enabled
-input binds that component parameter; it does not create a signal channel.
+input binds that parameter or the entire knob. A learned knob maps the controller
+through each destination’s range and keeps its modulation source.
 
 Mappings are saved with the scene, address components by stable identity, and
 appear under Settings > MIDI. Mapped inspector fields display a small **M**.
 Right-click again to relearn or remove the mapping. A controller can address
 several parameters. Each parameter has one direct controller binding.
 
-This MVP maps normalized absolute values into the parameter's ordinary range,
+Symphos maps normalized absolute values into the parameter's ordinary range,
 including logarithmic and integer behavior. Pitch bend maps its center to the
 middle of the parameter range. A released note returns gate/velocity mappings to
 zero. A controller that has not sent a new value does not continuously overwrite
-a manual edit. Relative encoders, pickup/soft takeover, scene launch bindings, and
-MIDI feedback to hardware remain future work.
+a manual edit. For encoders, choose absolute CC mode on the controller.
+Enable **Pickup** to avoid sudden jumps when changing clips.
 
-Learning from a macro currently binds its assigned parameter. Replacing that
-macro's target does not move an existing direct parameter binding. For a MIDI
-source that should pass through normalization, smoothing, and modulation strength,
-create a MIDI signal channel instead and connect it to the macro.
+MIDI Learn from a macro's menu follows the knob as you reorder it. Each
+destination also has its own Learn action under **Details**. Direct bindings
+stay on their parameter when you unlink it. To drive the entire group with
+normalization, smoothing and modulation strength, connect a MIDI signal
+channel to the macro.
 
 ## Visual signal processing
 

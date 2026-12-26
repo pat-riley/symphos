@@ -70,6 +70,7 @@ pub struct Stereometer {
     correlation_mode: CorrelationMode,
     window_ms: f32,
     dot_size: f32,
+    fade: f32,
     intensity: f32,
     guides: bool,
     labels: bool,
@@ -85,6 +86,8 @@ color_mode: ColorMode => color_mode,
 correlation_mode: CorrelationMode => correlation_mode,
 window_ms: f32 => window_ms,
 dot_size: f32 => dot_size,
+#[serde(default="default_fade")]
+fade:f32 => fade,
 intensity: f32 => intensity,
 guides: bool => guides,
 labels: bool => labels,
@@ -92,6 +95,9 @@ show_correlation: bool => show_correlation,
 show_balance: bool => show_balance,
 });
 
+fn default_fade() -> f32 {
+    1.6
+}
 impl Default for Stereometer {
     fn default() -> Self {
         Self {
@@ -101,10 +107,11 @@ impl Default for Stereometer {
             correlation_mode: CorrelationMode::MultiBand,
             window_ms: 120.0,
             dot_size: 2.2,
+            fade: default_fade(),
             intensity: 0.9,
             guides: true,
             labels: true,
-            show_correlation: true,
+            show_correlation: false,
             show_balance: true,
         }
     }
@@ -185,6 +192,12 @@ impl Stereometer {
                         .text("Size px"),
                 )
                 .help_text("Screen-space size of each plotted audio sample.");
+                ui.add(
+                    crate::parameter::Parameter::new(&mut self.fade, 0.2..=5.0, default_fade())
+                        .key("fade")
+                        .text("Trace decay"),
+                )
+                .help_text("Higher values fade older dots more quickly within each trace.");
                 ui.add(
                     crate::parameter::Parameter::new(&mut self.intensity, 0.1..=1.0, 0.9)
                         .key("intensity")
@@ -300,6 +313,7 @@ impl Stereometer {
                     None,
                     self.display_mode,
                     self.dot_size,
+                    self.fade,
                     self.intensity,
                     self.palette,
                     theme,
@@ -311,6 +325,7 @@ impl Stereometer {
                     Some(usize::MAX),
                     self.display_mode,
                     self.dot_size,
+                    self.fade,
                     self.intensity,
                     self.palette,
                     theme,
@@ -324,6 +339,7 @@ impl Stereometer {
                             Some(band),
                             self.display_mode,
                             self.dot_size,
+                            self.fade,
                             self.intensity,
                             self.palette,
                             theme,
@@ -469,6 +485,7 @@ fn paint_samples(
     color_or_band: Option<usize>,
     display_mode: DisplayMode,
     dot_size: f32,
+    fade: f32,
     intensity: f32,
     palette: Palette,
     theme: &AppTheme,
@@ -498,7 +515,7 @@ fn paint_samples(
             Some(_) => rgb_color(sample.envelopes, theme),
         };
         let age = (index + 1) as f32 / samples.len() as f32;
-        let color = base_color.gamma_multiply(intensity * (0.12 + 0.88 * age.powf(1.6)));
+        let color = base_color.gamma_multiply(intensity * (0.12 + 0.88 * age.powf(fade)));
         let base = mesh.vertices.len() as u32;
         for corner in [
             Vec2::new(-radius, -radius),

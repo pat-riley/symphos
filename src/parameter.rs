@@ -111,6 +111,13 @@ impl<T: Numeric + Display> Parameter<'_, T> {
                 },
             ))
         });
+        #[cfg(test)]
+        if let Some((_, spec)) = &descriptor {
+            ui.data_mut(|d| {
+                d.get_temp_mut_or_default::<TestSpecs>(egui::Id::new("macro-test-specs"))
+                    .insert(spec.field.clone(), spec.clone())
+            });
+        }
         let midi_mapped = descriptor.as_ref().is_some_and(|(target, spec)| {
             crate::midi::mapping::mapped(ui.ctx(), target, &spec.field)
         });
@@ -133,6 +140,25 @@ impl<T: Numeric + Display> Parameter<'_, T> {
         let mut row_rect = ui.available_rect_before_wrap();
         row_rect.max.y = row_rect.top() + ui.spacing().interact_size.y.max(22.0);
         crate::modules::property_background(ui, row_rect);
+        if crate::midi::remote::active(ui)
+            && let Some((target, spec)) = &descriptor
+        {
+            let (rect, r) = ui.allocate_exact_size(row_rect.size(), egui::Sense::hover());
+            let p = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+            p.text(
+                rect.left_center() + egui::vec2(5., 0.),
+                egui::Align2::LEFT_CENTER,
+                &spec.label,
+                egui::FontId::proportional(12.),
+                ui.visuals().text_color(),
+            );
+            crate::midi::remote::paint(
+                ui,
+                rect,
+                crate::midi::remote::Learn::Parameter(target.clone(), spec.clone()),
+            );
+            return r;
+        }
         let inner = ui.scope_builder(egui::UiBuilder::new().layout(layout).max_rect(row_rect), |ui| {
             let width = ui.available_width().min(420.0);
             let label_width = if inspector { width * 0.43 } else { (width * 0.38).min(104.0) };
@@ -145,6 +171,45 @@ impl<T: Numeric + Display> Parameter<'_, T> {
                 .max_rect(label_rect)
                 .layout(egui::Layout::left_to_right(egui::Align::Center)));
             label_ui.set_clip_rect(label_rect.intersect(ui.clip_rect()));
+            let macro_number = if modulation.is_none() {
+                descriptor.as_ref().and_then(|(context, spec)| {
+                    let (index, color) = crate::macros::mapped_slot(ui, context, &spec.field)?;
+                    let number = index + 1;
+                    let text = egui::RichText::new(number.to_string())
+                        .size(10.0)
+                        .color(color);
+                    let galley = egui::WidgetText::from(text).into_galley(
+                        &label_ui,
+                        Some(egui::TextWrapMode::Extend),
+                        f32::INFINITY,
+                        egui::TextStyle::Body,
+                    );
+                    Some((number, galley))
+                })
+            } else {
+                None
+            };
+            if midi_mapped {
+                label_ui.add(egui::Label::new(egui::RichText::new("M").small().color(ui.visuals().selection.stroke.color)))
+                    .help_text("MIDI controller assigned. Right-click to relearn or remove; Settings → MIDI lists all scene mappings.");
+            }
+            let badge_width = if modulation.is_some() {
+                10.0
+            } else {
+                macro_number.as_ref().map_or(0.0, |(_, galley)| galley.size().x)
+            };
+            // Truncate long names before the badge so the mapping stays visible.
+            if badge_width > 0.0 {
+                let available = label_ui.available_rect_before_wrap();
+                let mut name_rect = available;
+                name_rect.max.x = (available.right() - badge_width - label_ui.spacing().item_spacing.x)
+                    .max(available.left());
+                label_ui.scope_builder(egui::UiBuilder::new().max_rect(name_rect), |ui| {
+                    ui.add(egui::Label::new(self.text.as_ref()).truncate());
+                });
+            } else {
+                label_ui.add(egui::Label::new(self.text.as_ref()).truncate());
+            }
             if let Some(m) = &modulation {
                 let (badge, response) = label_ui.allocate_exact_size(egui::vec2(10.0,height),egui::Sense::hover());
                 let color = if m.enabled { m.color } else { ui.visuals().weak_text_color() };
@@ -153,19 +218,15 @@ impl<T: Numeric + Display> Parameter<'_, T> {
                 response.help_text(format!("Macro {} · {}\n{} · depth {:+.0}%\nBase {:.3} · current {:.3}",
                     m.macro_index,m.source,if m.enabled {"Modulating"} else {"Bypassed"},m.depth*100.0,before,m.current));
             }
-            if modulation.is_none() && let Some((context,spec))=&descriptor && let Some(index)=crate::macros::mapped_slot(ui.ctx(),context,&spec.field) {
-                label_ui.add(egui::Label::new(egui::RichText::new(format!("{}",index+1)).size(10.0).color(ui.visuals().selection.bg_fill))).help_text(format!("Mapped to Macro {}. Right-click to show its controls.",index+1));
+            if let Some((number, galley)) = macro_number {
+                label_ui.add(egui::Label::new(galley))
+                    .help_text(format!("Mapped to Macro {number}. Right-click to show its controls."));
             }
-            if midi_mapped {
-                label_ui.add(egui::Label::new(egui::RichText::new("M").small().color(ui.visuals().selection.stroke.color)))
-                    .help_text("MIDI controller assigned. Right-click to relearn or remove; Settings → MIDI lists all scene mappings.");
-            }
-            label_ui.add(egui::Label::new(self.text.as_ref()).truncate());
             let label_response = if let Some((context, spec)) = &descriptor {
                 let mapping = crate::macros::armed_slot(ui.ctx());
                 let drag=label_ui.interact(label_rect,label_ui.id().with("macro-parameter-drag"),egui::Sense::click_and_drag())
                     .help_text(modulation.as_ref().map_or_else(|| "Drag this parameter label onto a macro slot".into(), |m| {
-                        format!("Macro {} · {}\n{} · depth {:+.0}%\nBase {:.3} · current {:.3}\nDrag this label onto a macro slot to reassign it.",
+                        format!("Macro {} · {}\n{} · depth {:+.0}%\nBase {:.3} · current {:.3}\nDrop this label on another macro to add a mapping.",
                             m.macro_index,m.source,if m.enabled {"Modulating"} else {"Bypassed"},m.depth*100.0,before,m.current)
                     }));
                 if mapping.is_some() {
@@ -382,6 +443,9 @@ impl<T: Numeric + Display> Parameter<'_, T> {
         response
     }
 }
+
+#[cfg(test)]
+pub(crate) type TestSpecs = std::collections::BTreeMap<String, schema::ParameterSpec>;
 
 #[cfg(test)]
 mod tests {

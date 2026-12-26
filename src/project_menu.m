@@ -94,8 +94,9 @@ void symphos_menu_finish(void) {
         [NSApp.mainMenu insertItem:root atIndex:helpIndex >= 0 ? helpIndex : NSApp.mainMenu.numberOfItems];
         NSApp.windowsMenu = window;
     }
+    [window itemWithTitle:@"Minimize"].keyEquivalent = @"";
     if (![window itemWithTitle:@"Minimize"]) {
-        NSMenuItem *minimize = [[NSMenuItem alloc] initWithTitle:@"Minimize" action:@selector(performMiniaturize:) keyEquivalent:@"m"];
+        NSMenuItem *minimize = [[NSMenuItem alloc] initWithTitle:@"Minimize" action:@selector(performMiniaturize:) keyEquivalent:@""];
         minimize.keyEquivalentModifierMask = NSEventModifierFlagCommand;
         [window addItem:minimize];
         [window addItem:[[NSMenuItem alloc] initWithTitle:@"Zoom" action:@selector(performZoom:) keyEquivalent:@""]];
@@ -125,9 +126,9 @@ int symphos_file_menu_take(void) {
     return first.intValue;
 }
 // Called on the application's main thread; Rust owns and frees the returned UTF-8 path.
-char *symphos_project_choose(int save, const char *initial) {
+char *symphos_project_choose(int save, const char *initial, int preset) {
     NSSavePanel *panel = save ? [NSSavePanel savePanel] : [NSOpenPanel openPanel];
-    panel.title = save ? @"Save Symphos Project" : @"Open Symphos Project";
+    panel.title = preset ? (save ? @"Export Instrument Preset" : @"Import Instrument Preset") : (save ? @"Save Symphos Project" : @"Open Symphos Project");
     panel.allowedContentTypes = @[UTTypeJSON];
     panel.canCreateDirectories = YES;
     if (initial && initial[0]) {
@@ -137,7 +138,7 @@ char *symphos_project_choose(int save, const char *initial) {
     } else if (save) panel.nameFieldStringValue = @"Untitled.symphos.json";
     if (!save) {
         NSOpenPanel *open = (NSOpenPanel *)panel;
-        open.canChooseDirectories = YES; open.canChooseFiles = YES; open.allowsMultipleSelection = NO;
+        open.canChooseDirectories = !preset; open.canChooseFiles = YES; open.allowsMultipleSelection = NO;
     }
     if ([panel runModal] != NSModalResponseOK) return NULL;
     return strdup(panel.URL.path.UTF8String);

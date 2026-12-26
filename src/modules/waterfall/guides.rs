@@ -3,7 +3,9 @@ use egui::{Painter, Pos2, Stroke};
 
 use super::super::plot_grid;
 
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    symphos_motion::ClipMotion, Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize,
+)]
 #[serde(default)]
 pub(super) struct Settings {
     pub grid: plot_grid::Settings,

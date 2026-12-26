@@ -22,6 +22,14 @@ Move the window to the intended display. Press **F** to enter fullscreen and
 **Esc** to return to a window. Closing output leaves the editor and any active
 recording running.
 
+On macOS, leave the editor on the Mac and move **Symphos Output** to an
+extended display before pressing **F** or clicking the green button. Symphos
+uses a stationary borderless window across Spaces on that display to keep the
+picture in place during Mission Control. Only the separate audience window
+is raised above the Dock. **Esc** restores the previous window and its level.
+AirPlay display selection is independent of audio routing. For music playing
+through the Mac speakers, keep **System audio** selected in Symphos.
+
 Click a Master pane or the Master strip to reveal its inspector. **View → Output
 Settings…** opens the same panel. Resolution defaults to **Automatic** and frame
 rate to **Match editor**. The canvas follows the largest visible
@@ -47,10 +55,15 @@ keep audio response current during demanding scenes. A skipped frame holds the
 last image. Actual monitor refresh and the selected visualizer's complexity
 determine how much motion the audience can see.
 
-Choose **Cut** for immediate switches or a fade from the previous scene's last
-frame over 0.25 to 2 seconds. The new scene moves during the fade. The old scene
-can release its simulation and GPU resources immediately. A scene without panes
-or with every layer hidden shows its background.
+In Output Settings choose **Cut** or a default fade of 0.25 to 2 seconds.
+To override it, select the incoming clip in **Scenes** and open **Properties →
+Transition**. **Crossfade** blends the last rendered frame into the moving
+destination over 0.05 to 2 seconds. A track without a previous frame starts
+directly on the destination. **Animate** interpolates the saved camera and
+continuous parameters on the same instrument. Each track transitions independently
+in the editor, Master and recording. A scene with every layer hidden shows its
+background. See [launch timing and transitions](user-guide.md#launch-timing-and-transitions)
+for sync and queue controls.
 
 ## Build a composition
 
@@ -59,15 +72,15 @@ other visualizers, or use **View Master** in Mixer to enlarge the composed frame
 Use the restore icon or Escape to return to the editable layout. The separate
 output window can remain open while editing.
 
-Open **Layers** on the left or use **Mixer** at the bottom.
+Open **Mixer** at the bottom.
 Every scene visualizer appears automatically as a mixer channel. Double-click
-a mixer header or right-click a pane, layer or mixer header and choose **Rename
+a mixer header or right-click a pane or mixer header and choose **Rename
 channel…**. Channel names appear alongside the visualizer type in routing and
 preview menus. Names are saved with the scene. Existing
 compositions keep their saved visibility and blend settings. Use the eye
 control or the mixer channel’s **Visible** button to include a visualizer in Master.
 
-The Layers drawer shows the frontmost layer at the top. In Mixer, layers are
+In Mixer, layers are
 composited left to right. Drag their headers horizontally to reorder them, or
 drag a channel onto a pane to show its existing visualizer. Drop at a pane edge
 to move that channel to the new position. Click the channel header to inspect
@@ -174,8 +187,8 @@ gradient to compatible visualizers in this scene. Shaders with fixed colors
 keep their authored palette.
 
 Open **Scenes** to launch a scene, set a cut or fade, or duplicate a look before
-changing it. **Save scene as preset…** stores a reusable scene with an optional
-note. **New scene from preset…** adds a saved or factory scene to the set.
+changing it. **Save scene…** stores a reusable scene with an optional
+note. Open **Library** to add a saved or factory scene to the set.
 Save the project to keep the whole sequence.
 
 The audience display and [Export](live-recording.md) share the composed frame.
@@ -185,7 +198,7 @@ Unused space is letterboxed. Editor controls stay off the canvas.
 
 ## A/B performance looks
 
-Open **Scenes → Performance looks**. Capture A and B with different layer opacities, transforms,
+Open **Scenes → ••• → Performance looks**. Capture A and B with different layer opacities, transforms,
 effects and Master levels. MIDI bindings stay in place. Move **A ↔ B** to interpolate them while performing. For a
 crossfade, keep both layers visible, then reverse their opacity values between
 A and B. Changes to order, visibility and blending remain live. Removing a layer
@@ -212,8 +225,8 @@ Removing a component removes its captured parameter entries too.
 
 ## Original scene packs
 
-Open **Library → Scene packs** and choose **Add scene**. The app adds a project
-scene without replacing your existing ones or writing into Saved presets. Each
+Open **Scenes → Library → Scene packs** and choose **Add scene**. The app adds a project
+scene without replacing your existing ones or writing into Saved scenes. Each
 scene includes four named macros and ready A/B looks. Save an edited scene as a
 personal preset normally; shipped recipes stay unchanged.
 

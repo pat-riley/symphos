@@ -28,11 +28,27 @@
   and retry. Opening another project or starting a template prompts to save
   unsaved edits. Saved projects keep one previous valid revision; use File →
   Recover Previous Save to open that revision as an unsaved recovery copy.
-- Shared top scene navigation with a full-screen **Library** for project scenes
-  and reusable scene presets. Select, rename, duplicate, delete, search, and drag
-  scenes into performance order. The Save icon captures a named preset with its
-  signals, mappings, visuals, macros, and a thumbnail. File → Save Project keeps
-  the entire scene collection.
+- Select a pane and open the [Browser](library.md). The Save icon saves that
+  instrument. **Scenes** in the bottom bar opens a performance grid with
+  one-click launches and drag reordering. **File → Save Project** keeps the entire scene collection.
+- The launcher starts with eight rows and grows as you fill the last row. Use **+ Add row** below Master to leave space between clips. Each column belongs to one visualizer pane. New clips use the track color and a row name such as **Scene 2**. Named presets keep their names. Drop a Browser visualizer or preset into the space to the right of the tracks to add a new pane. Two copies have independent macros and separate mixer channels.
+- Drag a track header left or right and release at the thin insertion line. **Scenes** and **Mixer** share the same order, including the layer order in the Master mix. Clips stay in their rows and the pane layout stays in place.
+- Select a clip, track header or Master row and press Cmd/Ctrl+R or F2 to edit its name inline. Enter or a click outside saves the name. Escape cancels.
+- Drop a preset into its instrument’s column to save a variation. Dropping a different instrument there replaces the whole track’s clips. Cmd/Ctrl+Z restores the previous track. Drag a pane’s six-dot grip to a row to capture its current settings in its own column.
+- Click a clip, drag it to the canvas, or press Enter or Space to recall its settings, colors and macros. The playing clip remembers edits, including camera position, when you switch clips or save the project. A green play triangle marks the running clip. Click it to launch again. Pause is available on the pane header. Its audio routing, mixer settings and MIDI bindings stay in place.
+- Click anywhere on a row in **Master** to launch the whole row at once. Each empty slot clears its track, so an empty row clears the entire mix. Click individual clips to mix rows again, or click an empty slot to clear just that track. Drag the **Master** header onto a canvas edge to monitor the mix. Close all the instrument panes and Master fills the canvas. Reopen a track to restore the split.
+- Right-click any **Master** row, even an empty one, to **Rename** it or choose a **Scene color** without launching it. You can also start a rename from Properties. Clear the name to show just the number. Choose **Automatic** to restore the default color. Names and colors stay with their row when clips move.
+- Selecting a clip updates the inspector without opening it. Open the inspector to rename the clip, choose a color, update its thumbnail, add notes or set an incoming transition. Each clip keeps its own transition, even when launching a whole row.
+- Open the **…** menu on Master or right-click the grid to choose **Text** (default), **Thumbnails** or **Live preview**. Live preview animates up to five visible clips at reduced resolution. Hover to prioritize one.
+- Use arrows to browse, Cmd/Ctrl-click to toggle individual clips, Shift-click or Shift+arrows to select a range, and Cmd/Ctrl+A to select all. Selecting a group leaves playback running. Right-click to change the group’s color or edit it.
+- Delete or Backspace clears selected slots immediately. Select a track header first to remove that track, its clips and its linked pane. Other clips stay in place. Undo restores the group in one step.
+- In **Master**, Shift-click or use Shift+↑/↓ to select a range. Cmd/Ctrl-click toggles individual rows. Cmd/Ctrl+A selects every row, including empty ones. These gestures leave playback alone.
+- Drag a row in **Master** to the insertion line. Hold Option (Alt) on release to copy. Selected rows travel together in top-to-bottom order, including names, colors and empty slots. The current mix keeps playing. Hover near the top or bottom to scroll, or press Escape to cancel.
+- With a **Master** row selected, press Delete or Backspace to remove the whole row. To delete it without launching it, right-click the row and choose **Delete row**. Lower rows move up with their clips, names and colors. Cmd/Ctrl+Z restores the row in one step.
+- **Duplicate and launch** with Cmd/Ctrl+D on a Master row. The copy appears directly below with independent clips, camera settings, macros, colors, transitions and the same empty slots. Later rows move down. Adjust the playing copy immediately or press Cmd/Ctrl+R to rename it. With several rows selected, copies go below the last selected row and the focused row’s copy plays. If the full selection would exceed 64 rows, nothing is inserted.
+- Use ↑ and ↓ to select a Master row without launching it, or Page Up and Page Down to jump eight rows. Enter or Space launches the focused row. Cmd/Ctrl+↑ or ↓ moves selected rows one step, preserving gaps. Cmd/Ctrl+X or C cuts or copies the selected rows. Cmd/Ctrl+V inserts it below the selection and keeps the current mix playing. Clips follow their original instruments if you reorder tracks before pasting.
+- From a Master row or a clip slot, Cmd/Ctrl+I inserts a blank row below. Cmd/Ctrl+Shift+I captures the clips currently playing across tracks into a new row below and launches it. Use this to save a combination you built by launching individual clips.
+- Drag vertically or use Cmd/Ctrl+Up or Down to move or swap clips. Use Cmd/Ctrl+D to duplicate, or Cmd/Ctrl+X/C/V to cut, copy and paste. Option-drag (Alt-drag) to copy to a specific slot. Duplicating one clip launches the copy so you can edit it immediately. Click an empty slot or press Space on it to clear just that track from the canvas and output. Launch a clip to bring it back. To select a paste destination without affecting playback, use the arrow keys. Press Enter or choose **Capture track** from its context menu to save the current variation there.
 
 - Spectrogram/waterfall history continues while panes are hidden or the app window
   is occluded. Returning views catch up from the latest 30 seconds of independently
@@ -46,7 +62,7 @@
 - [Creative Undo/Redo, MIDI Learn, and visual signal processing](workflow-foundations.md)
   support grouped edits, absolute controller mappings, and a floating signal editor.
 - [Export](live-recording.md) records the clean output with stereo audio as MP4
-  on macOS at a 30, 60 or 120 FPS target. Use [Layers](output-performance.md#layers)
+  on macOS at a 30, 60 or 120 FPS target. Use [Mixer](output-performance.md#build-a-composition)
   to mix scene visualizers and keep one take running through scene changes.
 - **Fine-tune response** in the artistic sketch inspector shows two seconds of
   input and visual drive. Auto sensitivity follows recording level; choose Punch,
@@ -121,6 +137,34 @@
 - GPU rendering with `wgpu` on native Wayland
 - Colors derived from the active Omarchy theme
 
+## Launch timing and transitions
+
+The top-left clock starts at 120 BPM in 4/4. **Now** is the default and launches immediately. Pick **1 bar** to cue clips for the next downbeat. An amber clock marks queued slots. **Cancel cue** or Escape clears the queue. Pausing the internal clock holds pending cues while the visualizers keep running. Click the bar, beat and sixteenth counter to return to bar one and clear the queue. Tap quarter notes or drag the BPM value to set tempo.
+
+- **Sync** lets you select an enabled MIDI Clock input on macOS. Enable the source in Settings → MIDI, or send MIDI Clock from your DAW to **Symphos Input**. Start resets to beat one, Stop holds position, and Continue resumes. If clock pulses disappear, quantized launches wait. The source and global timing are session controls.
+- In **Scenes**, use the arrow keys to select a destination clip without launching it. Open Properties with Cmd/Ctrl+P. **Launch → Timing** overrides the global grid for that clip. **Master** always cues every track at the same global boundary, including blanks. A later manual launch replaces only that track’s cue.
+- Under **Transition**, choose **Cut**, **Crossfade** from the last rendered frame, or **Animate** between settings of the same instrument. Animate moves the camera and continuous controls together by default. Choose Camera or Parameters for just one group. Set easing and duration in seconds or beats. Beat durations use the tempo at launch. Menus, toggles and discrete values switch at launch. MilkDrop and external instruments support cut and crossfade.
+- Select a Master row or several clips to assign one incoming transition to all selected clips. A mixed selection keeps each clip’s transition until you choose a mode. Clip timing and transitions are saved in the project.
+
+## MIDI Map Mode
+
+1. On macOS, open **Settings → MIDI**. Turn on **Remote** for your controller. **Sync** accepts MIDI Clock and **Signals** feeds modulation. Enable each role independently. For a DAW, send to **Symphos Input**.
+2. Press **Cmd+M** or click **MIDI** in the transport. Select a blue control and move an absolute knob or fader, or press a note pad. The badge shows the channel and message. Select a mapping and press Delete to remove it. Press **Cmd+M** again or Escape to perform.
+3. Map individual clip slots, Master rows or track headers. A blank pad clears its track. Master uses the global launch grid and clears empty slots in the row. Pads follow grid positions when clips move. Mixer and instrument mappings follow the instrument.
+4. For an eight-by-eight note grid, choose **8×8** in Map Mode. Pick the corner that sends the lowest note and the distance between rows (8 or 10 notes), then press that corner pad. Notes must increase from left to right. This replaces the first eight rows and tracks of pad mappings and reassigns any matching trigger notes. Use Undo to restore them. Map **‹ 8** and **8 ›** to page the first eight rows of pads and Master buttons through longer sets. Map irregular grids one pad at a time.
+5. In **Settings → MIDI**, adjust ranges or reverse a direct parameter, mixer, signal or tempo binding. **Pickup** waits for an absolute CC to reach the current value. **Pad LED output** is optional. Choose only a compatible controller output that does not echo back to the input. Symphos sends note velocities 0 for empty, 45 for loaded, 13 for queued and 21 for playing. Device colors vary.
+
+Assignments are saved in the project. MIDI input roles, pickup and output ports stay on this Mac. Cmd+Shift+M still opens Macros. You can minimize the window from the Window menu.
+
+## Follow Actions
+
+Select a clip or Master row and open Properties with **Cmd+P**. Enable **Follow Actions**, set bars and beats, then choose actions A and B and their odds. Launch the clip or row to start the timer. For example, set A to Next at 75% and B to Repeat to vary a four-bar loop. Relaunch after changing a rule.
+
+- The countdown starts when the clip plays, including after a quantized launch. Changing tempo changes the remaining time in seconds. Pausing the clock holds the countdown.
+- **Next**, **Previous**, **First** and **Last** use occupied slots in the track. Next and Previous wrap around. **Random** can repeat the current slot. **Other** excludes it. **Jump** uses the displayed row number and can clear a track by targeting an empty slot.
+- **Hold** leaves the visual playing and ends the chain. **Stop** clears the track or whole row. **Repeat** launches the same clip or row again.
+- A Master follow rule takes priority over individual clips launched in that row. Without one, each launched clip runs its own rule. A manual cue takes over its track and cancels a pending Master follow. Rearranging the grid clears pending actions.
+
 ## Menus and common commands
 
 On macOS, the menu bar exposes **File, Edit, Create, Scene, Playback, View,
@@ -136,10 +180,10 @@ Window, and Help**. Other desktops expose the same app commands under **Menu**.
   empty scene (Cmd+Shift+N), or duplicates the current scene (Cmd+Shift+D).
   Creating components never creates signal channels automatically.
 - **Scene** navigates previous/next scenes (Cmd+Option+Left/Right), renames the
-  current scene, or opens the existing delete confirmation.
+  current scene or deletes it immediately.
 - **Playback** pauses one/all components, clears captured history, and resets
-  peak/clip hold. **View** toggles the component browser (Cmd+Shift+A), inspector,
-  Macros (Cmd+B), Signals (Cmd+Shift+B), and Info View; balances pane sizes;
+  peak/clip hold. **View** toggles the Browser (Cmd+B), Properties (Cmd+P),
+  Macros (Cmd+Shift+M), Signals (Cmd+Shift+B), and Info View; balances pane sizes;
   toggles panel gaps (Cmd+Shift+G); controls fullscreen; and changes interface
   zoom (Cmd+= / Cmd+- / Cmd+0).
 - **Window** uses the native Minimize, Zoom, and Bring All to Front commands.
@@ -166,10 +210,12 @@ pane. Turn off **View → Pane Headers on Hover**, or **Settings → Display & L
 → Pane titles and controls → Show only on hover**, to keep them visible. This
 preference is saved on this computer. Hovering does not resize the visualization.
 
-Use **+** in the left rail to browse visualizers. Click to add beside the selected
+Open the [Browser](library.md) at the top left. Double-click a row to add beside the selected
 pane, or drag to an edge to split and to the center to replace. Drag any divider
 to resize its neighboring sections; double-click a divider to equalize that split.
-Close a pane with its header X and its neighbor fills the space. Drag a pane's
+Close a pane with its header X and its neighbor fills the space. The track stays
+in Scenes and Mixer. Click its track header to reopen the pane without restarting
+the clip, or launch a clip to reopen it with that variation. Drag a pane's
 dotted header grip to move it, or onto another pane's center to swap them.
 See [workspace layouts and presets](workspace-layouts.md) for preset behavior.
 
@@ -178,12 +224,17 @@ Parameters are grouped into tabs and collapsible sections. The fullscreen icon
 in the pane header fills the app window with that visualization and hides its
 header. Escape returns to the workspace. F11 toggles native application fullscreen.
 
-A new **3D Waterfall** starts with 128 time slices, light frequency smoothing
+A new **3D Waterfall** starts with 144 time slices, light frequency smoothing
 and the surface mesh overlay hidden. **Appearance → Smooth surface** interpolates
 the 96 measured bands into 191 points per row and blends adjacent captures in
 time. This adds display detail without changing the FFT. Existing projects keep
 their saved detail. To update an older pane, enable **Smooth surface** and set
-**Geometry → Time & detail → Time slices** to 128.
+**Geometry → Time & detail → Time slices** to 144.
+
+Under **Geometry → Crests**, try **Height curve** to lift quieter ridges,
+**Trail falloff** to flatten older rows, and **Peak lean** to tilt the crests
+toward bass or treble. **Frequency tint** moves the palette from level to
+frequency when using a gradient. All four controls start at zero.
 
 Drag the waterfall to orbit fully around either axis, including over and under
 the grid. Right-drag, middle-drag, or Shift + left-drag pans the view. Rotation
@@ -307,7 +358,11 @@ history and leaving global settings and other panes alone.
   frequency ranges, display gain and dB limits, frequency smoothing, classic dB/s
   decay, independent rise/fall times, instant response, and optional between-frame
   smoothing. Peak behavior includes timed or indefinite hold and independent marker
-  falloff. The default peak-bin response retains the original FFT and level ballistics.
+  falloff. New panes use **Smooth** with a 42 ms rise and 210 ms fall. Choose
+  **Fast** for a tighter response or **Classic** for the original peak and decay.
+  These controls leave the source FFT and the peak-bin measurement unchanged.
+  Try **Appearance → Look → Prism** for tapered bars with a fading base and
+  a bright tip. All three controls are adjustable on solid bars.
   Appearance adds palettes, heatmap contrast, and independent grid/axis-label switches.
   Capture a live spectrum as a comparison overlay; frozen panes allow a frequency,
   note, and dBFS measurement to be pinned.
@@ -326,8 +381,10 @@ history and leaving global settings and other panes alone.
   Trigger, auto scale, peak history, and Loop default off; the travel span defaults
   to 250 ms.
 - **Spectrogram:** 0.1–30 seconds of visible history (8 seconds by default), newest
-  at right or bottom, smooth or pixelated rendering, 64–1024 time cells and 24–96
-  frequency cells. Lower frequency display resolution preserves the loudest band
+  at right or bottom, smooth or pixelated rendering, 64–1024 time cells and 24–256
+  frequency cells. **Geometry → Layout & detail** offers Standard (240 × 96),
+  High (480 × 192) and Ultra (1024 × 256). Higher detail samples the retained
+  FFT bins again, including when paused. Lower frequency display resolution preserves the loudest band
   in each cell. Display detail does not increase FFT resolution or the 30 Hz history
   capture rate. Palettes, contrast, levels, grid, and labels are independently
   adjustable without clearing history. Frozen panes allow a frequency, note,
@@ -335,7 +392,7 @@ history and leaving global settings and other panes alone.
 - **Stereometer:** Scaled, one-to-one rotated Linear, and unrotated Lissajous
   views of the recent full-rate stereo signal. Static color, frequency-balanced
   RGB dots, and separate red/green/blue low/mid/high overlays are available.
-  The side meter shows overall phase correlation alone or alongside the three
+  Turn on **Correlation meter** to show the optional sidebar. It shows overall phase correlation alone or alongside the three
   bands, from −1 through 0 to +1. Persistence, dot size/intensity, guides,
   labels, and the Left/Right RMS balance indicator are independent per pane.
   The display-only crossovers are 200 Hz and 2 kHz and do not alter capture or
@@ -359,7 +416,7 @@ Level bars show RMS with live and retained peak markers. Left, Right, and Mix
 maxima are held independently, clipping latches visibly, and both can be reset
 from Settings → Analysis & Meters or by restarting capture. Mixed levels are measured from the
 summed signal, including phase cancellation. Waveform time
-windows are independent of the FFT capture window. The borderless plus button at the top left toggles the component browser;
+windows are independent of the FFT capture window. The top-left sidebar icon toggles the Browser and
 the outline icon at the top right toggles the inspector. Audio source selection is in **Settings → Audio**.
 
 **Symphos → Settings…** (Cmd+, on macOS; File → Settings… on other desktops) opens
@@ -487,7 +544,7 @@ individual mono input or stereo pair. Use its routing menu to feed visualizers,
 and choose a response to filter the audio or create a macro modulation signal.
 Click a colored channel header to open its inspector. To keep the final image
 visible alongside sources, drag the Master strip from Mixer to a canvas edge
-or drop it onto an existing pane. Signals, Macros, Mixer, and Export share one dock height.
+or drop it onto an existing pane. Scenes, Signals, Macros, Mixer, and Export share one dock height.
 Drag its top edge to resize it. Pull below its minimum height to close it.
 Reopening any tab restores the last height you set. Clicking a channel
 shows its right inspector; clicking a visual pane returns to component settings.
@@ -496,22 +553,18 @@ visualizer to add it, or drag one into the workspace. Drag the browser’s right
 to resize it; double-click that edge to restore its compact width. The width is
 remembered locally across restarts. FFT size, analysis
 rate and mono/stereo meters live in **Settings → Analysis & Meters**. **File → Save Project** saves signals,
-mappings, layouts and component settings for every scene together. The scene
-selector remains in the top bar, and switching retains edits. Use **Duplicate** to
-copy a setup, or **New scene** to start fresh. **Library**
-opens a full-screen manager: select cards without changing the playing scene,
+mappings, layouts and component settings for every scene together. Use the bottom **Scenes** tab to launch individual clips or whole rows. Capture a variation before switching to keep your edits. In the full-screen scene manager, select cards without changing the playing scene,
 then use **Load scene** or double-click to recall one and close Library. Switch
 between thumbnail grid and compact list views; the choice is remembered locally.
 Right-click an item or use **More** for rename, duplicate, delete and ordering
 commands. New and duplicated cards stay unloaded
 until you choose them. Drag cards (with search cleared), or use Move earlier / later,
-to change order. The toolbar Save icon opens a naming dialog for a reusable scene
+to change order. **Save layout preset…** opens a naming dialog for a reusable scene
 preset. Loading one adds a scene to the project and keeps existing scenes intact.
 Scene presets include all channels, mappings, macros, components, and analysis
 settings; MIDI port preferences and GUI preferences stay local. Thumbnails capture the
 active workspace when opening Library or saving; **Refresh preview** updates the
-active scene. Older scenes show a placeholder until captured. The Scene presets
-section also links to the existing visual/component preset collection.
+active scene. Older scenes show a placeholder until captured. Open **View → Layouts & Full Views…** to browse or save pane layouts and full views.
 File → New Project starts a fresh scene collection; older projects become one
 initial scene. GUI and hardware preferences stay local. On macOS, **Settings → MIDI** enables
 hardware and virtual MIDI inputs. MIDI signal channels support Learn, CC, note
@@ -540,11 +593,25 @@ labels can be dragged onto the twelve empty macro slots, including scientific
 processing controls. Project and view presets preserve settings and macro banks;
 older projects gain a default Sphere bank without altering existing components.
 
-Sphere’s **Geometry → Surface motion** picker also offers **Pole ripples**. Audio
-energy and rising hits launch circular crests and troughs that travel from the top
-pole toward the bottom pole. Adjust Travel speed, Ripple rate Hz, Damping, and
-Hit emphasis; Displacement controls their depth. Reverse history flow starts
-from the opposite pole. **Launch ripple** sends a manual wave, including in
+On both Sphere and Cylinder, choose **Geometry → Surface motion → Flowing
+spectrogram** to paint the level of each frequency onto the surface. New sound
+starts at the top by default. **History s** sets the travel time. Turn on
+**Reverse history flow** to start at the bottom. **Relief** raises the loudest
+bands, and **Surface grid** adds a wire overlay. Switch back to Wrapped spectrum
+to restore your previous rendering style. Both modes offer **Live mix** for
+immediate movement across the shape and **Trail falloff** to fade old rings.
+Try **Crisp**, **Classic** or **Silk** under **History & resolution** to adjust
+the rise and decay of the measured levels.
+
+Under **Geometry → Surface motion**, choose **Pole ripples** on Sphere or
+**Axial ripples** on Cylinder. Audio energy and rising hits launch circular
+waves that travel from top to bottom. Adjust Travel speed, Ripple rate Hz,
+Damping, Hit emphasis and Displacement to shape the wave. Both modes start
+at 1.6 Hz with 200 ms of **Wave smoothing**. Lower smoothing for percussion
+or raise it for gentler changes in height and color. **Reset ripple motion**
+applies the new motion defaults to a saved pane while keeping its history
+length, shape, palette and flow direction. Reverse history flow starts
+from the opposite end. **Launch ripple** sends a manual wave, including in
 silence. The numeric ripple controls can be assigned to macros.
 
 Sphere rotation uses a free trackball: drag near the center to tilt, or around
@@ -611,32 +678,27 @@ primitives. Numeric controls can be dragged onto twelve initially empty macro
 slots. Project and view presets save settings and assignments; adding Rings does
 not create signal channels or alter existing components.
 
-### 3D Resonance
+### Lotus Flower
 
-Add **3D Resonance** for layered, petal-shaped wavefronts inspired by radiation
-and merging-black-hole artwork. Start with **Radiation petals**, **Solar waves**,
-or **Bloom** in Geometry. Adjust one to sixteen layers, one to eight petals,
-spacing, depth, flattening, waist, sharpness, twist, and shell opening. This is
-an artistic primitive rather than a physical simulation.
+Start with **Silk lotus** for a slowly turning flower. Each petal follows
+a slice of the selected frequency range, from bass to treble around the
+flower. In **Geometry → Audio motion**, lower **Opening ms** for faster
+movement or increase **Settling ms** to let the petals close gradually.
+**Audio expansion** and **Attack accent** move the whole flower.
 
-Flow controls layer expansion and recycling, with independent spin, traveling
-ripples, phase spread, and optional alternating rotation. Audio can expand the
-shells, displace their surfaces, and brighten them; frequency range, input gain,
-and response smoothing control the reaction. Membranes, wireframe, contours,
-and points share palettes and layer/petal/energy/position coloring, transparency,
-rim light, and optional wire overlays. Detail is bounded to keep geometry costs
-predictable as layers increase.
+Choose **Geometry → Starting form → Echo bloom** for a petal spectrogram.
+The innermost petals show the latest levels. Older levels travel outward
+over the selected **History s**. Try **Night orchid** for five deeper petals
+with a reversed curl. **Map spectrum** switches the mapping independently
+of the form. The original layer, pole and mirrored petal modes remain available.
 
-Free trackball rotation, roll, pan, zoom, and axis views match the other 3D
-components. Numeric controls support scene macro assignment. Projects and
-presets save the configuration; the **Resonance petals** view preset provides
-another starting point. Existing projects gain default Resonance settings
-without changing their components, macros, or signal channels.
-
+Drag **Petal curl**, **Spectrum movement** or **Vein light** onto a macro
+to perform the shape and lighting. The flow, spin and camera controls remain
+independent of the audio. Existing projects retain their saved forms.
 
 ### Caldera
 
-Choose **+ → Surfaces & Patterns → Caldera**. The default **Spectrogram**
+Choose **Visualizers → Surfaces & Patterns → Caldera**. The default **Spectrogram**
 surface wraps 96 frequency bands around a glass funnel. New sound appears at
 the rim. Older sound travels inward through smaller reflections. Switch to
 **Spectrum** to see the current bands across the entire surface.
@@ -647,8 +709,12 @@ the rim. Older sound travels inward through smaller reflections. Switch to
 - **Symmetry** sets the number of repeating sectors. **Recursion** adds finer
   copies inside them. Try mapping **Folding**, **Twist** and **Opening** to
   macros, then turn up **Bass pull** to tighten the opening on low notes.
-- Set **Band relief** for stronger spectral traces. **Audio drive** controls
-  the overall reaction. At zero, the motion continues on its own.
+- Under **Geometry → Sound**, raise **Hit response** to emphasize new
+  attacks. Bass tightens the opening, mids bend the folds and highs light
+  the fine edges. Lower it for a smoother response to sustained sounds.
+- Raise **Live rim** to bring out the current frequencies around the lip.
+  **Band relief** controls their imprint across the glass. **Audio drive**
+  controls the overall reaction. At zero, the motion continues on its own.
 - In **Appearance**, edit the gradient, adjust **Glow** and **Dispersion**,
   or lower background alpha to reveal layers behind the glass. For a view
   straight into the opening, set **Camera → Elevation** to 90°.

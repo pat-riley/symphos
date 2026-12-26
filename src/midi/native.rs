@@ -7,6 +7,7 @@ use std::{
     },
 };
 struct Packet {
+    received: Instant,
     port: i32,
     bytes: [u8; 256],
     len: usize,
@@ -29,6 +30,20 @@ unsafe extern "C" {
         name: *mut c_char,
         capacity: usize,
     ) -> i32;
+    fn MIDIGetNumberOfDestinations() -> usize;
+    fn symphos_midi_output(
+        handle: *mut c_void,
+        index: usize,
+        name: *mut c_char,
+        capacity: usize,
+    ) -> i32;
+    fn symphos_midi_light(
+        handle: *mut c_void,
+        id: i32,
+        channel: u8,
+        note: u8,
+        velocity: u8,
+    ) -> bool;
     fn symphos_midi_destroy(handle: *mut c_void);
 }
 extern "C" fn receive(context: *mut c_void, port: i32, bytes: *const u8, len: usize) {
@@ -39,6 +54,7 @@ extern "C" fn receive(context: *mut c_void, port: i32, bytes: *const u8, len: us
     }
     for chunk in unsafe { std::slice::from_raw_parts(bytes, len) }.chunks(256) {
         let mut packet = Packet {
+            received: Instant::now(),
             port,
             bytes: [0; 256],
             len: chunk.len(),
@@ -53,6 +69,8 @@ pub(super) struct Backend {
     handle: *mut c_void,
     callback: Box<Callback>,
     receiver: Receiver<Packet>,
+    sent: remote::Lights,
+    previous: Option<Arc<remote::Lights>>,
 }
 impl Backend {
     pub fn new(preferences: Arc<ArcSwap<Preferences>>) -> Result<Self, String> {
@@ -77,6 +95,8 @@ impl Backend {
             handle,
             callback,
             receiver,
+            sent: Default::default(),
+            previous: None,
         })
     }
     pub fn ports(&mut self) -> Vec<Port> {
@@ -98,6 +118,57 @@ impl Backend {
         }
         ports
     }
+    pub fn outputs(&mut self) -> Vec<Port> {
+        let mut ports = vec![];
+        for index in 0..unsafe { MIDIGetNumberOfDestinations() }.min(256) {
+            let mut name = [0 as c_char; 512];
+            let id =
+                unsafe { symphos_midi_output(self.handle, index, name.as_mut_ptr(), name.len()) };
+            if id != 0 {
+                ports.push(Port {
+                    id,
+                    name: unsafe { CStr::from_ptr(name.as_ptr()) }
+                        .to_string_lossy()
+                        .into_owned(),
+                });
+            }
+        }
+        self.sent
+            .retain(|(id, _, _), _| ports.iter().any(|p| p.id == *id));
+        self.previous = None;
+        ports
+    }
+    pub fn feedback(&mut self, lights: &Arc<remote::Lights>, prefs: &Preferences) {
+        if self
+            .previous
+            .as_ref()
+            .is_some_and(|old| Arc::ptr_eq(old, lights))
+        {
+            return;
+        }
+        self.previous = Some(lights.clone());
+        let mut next = remote::Lights::new();
+        for (&(port, ch, n), &v) in lights.iter() {
+            if prefs.enabled.contains(&port)
+                && !prefs.no_remote.contains(&port)
+                && let Some(&id) = prefs.feedback.get(&port)
+            {
+                next.insert((id, ch, n), v);
+            }
+        }
+        for &(id, ch, n) in self.sent.keys() {
+            if !next.contains_key(&(id, ch, n)) {
+                unsafe {
+                    symphos_midi_light(self.handle, id, ch, n, 0);
+                }
+            }
+        }
+        next.retain(|&(id, ch, n), v| {
+            self.sent.get(&(id, ch, n)) == Some(v)
+                || unsafe { symphos_midi_light(self.handle, id, ch, n, *v) }
+        });
+        self.sent = next;
+    }
     pub fn drain(&mut self, engine: &mut Engine) {
         let dropped = self.callback.dropped.swap(0, Ordering::Relaxed);
         if dropped > 0 {
@@ -110,12 +181,13 @@ impl Backend {
             let Ok(packet) = self.receiver.try_recv() else {
                 break;
             };
-            engine.bytes(packet.port, &packet.bytes[..packet.len]);
+            engine.timed_bytes(packet.port, &packet.bytes[..packet.len], packet.received);
         }
     }
 }
 impl Drop for Backend {
     fn drop(&mut self) {
+        self.feedback(&Default::default(), &Preferences::default());
         unsafe {
             symphos_midi_destroy(self.handle);
         }

@@ -11,7 +11,9 @@ use crate::{analysis::AnalysisFrame, help::HoverHelp, parameter::Parameter, them
 
 use crate::colors::Palette;
 
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    symphos_motion::ClipMotion, Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize,
+)]
 #[serde(default)]
 pub(crate) struct VeroniSettings {
     #[serde(default)]

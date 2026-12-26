@@ -168,10 +168,10 @@ impl Project {
             _ => Err("Choose a project file inside this folder.".into()),
         }
     }
-    pub fn capture(session: Session) -> Self {
+    pub fn capture(mut session: Session) -> Self {
         let mut scenes = session
             .scenes
-            .clone()
+            .take()
             .unwrap_or_else(|| crate::scenes::Book::new(SceneState::capture(session.clone())));
         scenes.store(SceneState::capture(session));
         Self {
@@ -313,7 +313,7 @@ pub fn dependencies(content: &PresetContent, bank: &Bank) -> Vec<Definition> {
     });
     if let PresetContent::View { panes, macros, .. } = content {
         if let Some(macros) = macros {
-            for slot in &macros.slots {
+            for slot in macros.all_slots() {
                 if let Some(id) = slot.signal {
                     ids.insert(id);
                 }
@@ -371,7 +371,7 @@ pub fn bind_preset_sources(content: &mut PresetContent, definitions: &[Definitio
     };
     if let PresetContent::View { panes, macros, .. } = content {
         if let Some(macros) = macros {
-            for slot in &mut macros.slots {
+            for slot in macros.all_slots_mut() {
                 if let Some(id) = slot.signal {
                     slot.signal = resolve(id);
                 }
@@ -861,6 +861,7 @@ mod tests {
         let mut content = PresetContent::Component(Box::new(settings));
         let deps = dependencies(&content, &project.signals);
         let preset = crate::workspace::Preset {
+            performance: None,
             audio_inputs: Vec::new(),
             id: "user:test".into(),
             name: "Test".into(),

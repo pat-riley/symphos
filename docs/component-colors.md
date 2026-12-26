@@ -36,7 +36,7 @@ all new visualizers. The upgrade treats the previous Classic LED launch setting
 as the old default. Existing panes and presets keep their saved colors.
 MilkDrop continues to use its own preset artwork.
 
-Open **Colors** from the left toolbar to browse all gradients in rows, or choose **Palette** in the component’s Appearance inspector. The 31 factory gradients include
+Open **Gradients** in the Browser to browse all gradients in rows, or choose **Palette** in the component’s Appearance inspector. The 31 factory gradients include
 Moon dust, Porcelain, Tidal glass, Iridescence and Afterglow, plus Copper patina,
 Bioluminescence, Alpenglow, Liquid metal, Black light and Coral reef.
 **Default colors** follows

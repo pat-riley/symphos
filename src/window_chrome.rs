@@ -24,3 +24,12 @@ pub fn apply(theme: &AppTheme, presentation: Option<Background>) {
     #[cfg(not(target_os = "macos"))]
     let _ = (theme, presentation);
 }
+
+#[cfg(target_os = "macos")]
+pub fn output_fullscreen(requested: bool) -> bool {
+    unsafe extern "C" {
+        fn symphos_output_fullscreen(fullscreen: bool) -> bool;
+    }
+    // SAFETY: AppKit checks the main thread and keeps only a weak window reference.
+    unsafe { symphos_output_fullscreen(requested) }
+}

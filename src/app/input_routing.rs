@@ -66,6 +66,7 @@ impl SymphosApp {
         }
         panel.selected = Some(id);
         panel.selected_insert = None;
+        self.studio.scenes = false;
         self.studio.mixer = false;
         self.recording.open = false;
         panel.show_signals = true;
