@@ -145,6 +145,7 @@ fn valid_size(size: [u32; 2]) -> bool {
 
 struct Saved {
     path: PathBuf,
+    warning: bool,
     summary: String,
 }
 
@@ -213,7 +214,6 @@ impl CaptureRate {
     }
 }
 pub struct Recorder {
-    pub open: bool,
     size: [u32; 2],
     fps: u32,
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -232,13 +232,13 @@ pub struct Recorder {
     destination: destination::Destination,
     file: Option<PathBuf>,
     saved_at: Option<Instant>,
+    saved_warning: bool,
     timeline: timeline::Timeline,
     samples: Option<Receiver<timeline::Sample>>,
 }
 impl Default for Recorder {
     fn default() -> Self {
         Self {
-            open: false,
             size: [1920, 1080],
             fps: 60,
             state: None,
@@ -258,6 +258,7 @@ impl Default for Recorder {
             destination: Default::default(),
             file: None,
             saved_at: None,
+            saved_warning: false,
             timeline: Default::default(),
             samples: None,
         }
@@ -616,6 +617,7 @@ impl Recorder {
             match result {
                 Ok(saved) => {
                     self.saved_at = Some(Instant::now());
+                    self.saved_warning = saved.warning;
                     self.file = Some(saved.path);
                     self.notice = Some(saved.summary);
                 }
@@ -639,43 +641,8 @@ impl Recorder {
         valid_size(self.size)
     }
 
-    pub fn transport(&mut self, ui: &mut egui::Ui, available: bool, rate: u32) {
-        let valid = self.valid_canvas();
-        let (label, enabled) = match &self.session {
-            Some(s) if s.stopping || !s.running.load(Ordering::Acquire) => ("Saving…", false),
-            Some(s) if s.armed => ("Stop & save", true),
-            Some(_) => ("Cancel", true),
-            None => (
-                "Record",
-                available && valid && self.valid_destination() && cfg!(target_os = "macos"),
-            ),
-        };
-        let color = if self.active() {
-            egui::Color32::from_rgb(211, 54, 68)
-        } else {
-            ui.visuals().selection.bg_fill
-        };
-        let fg = if self.active() {
-            egui::Color32::WHITE
-        } else {
-            ui.visuals().selection.stroke.color
-        };
-        let response = ui.add_enabled(
-            enabled,
-            egui::Button::new(egui::RichText::new(label).color(fg).strong())
-                .fill(color)
-                .min_size(egui::vec2(95., 25.)),
-        );
-        #[cfg(test)]
-        ui.data_mut(|d| d.insert_temp(egui::Id::new("test-export-transport"), response.rect));
-        if !valid {
-            response
-                .on_disabled_hover_text("Choose even dimensions up to 4096 × 2160 total pixels.");
-            return;
-        }
-        if response.clicked() {
-            self.toggle_capture(rate);
-        }
+    pub fn ready(&self) -> bool {
+        cfg!(target_os = "macos") && self.valid_canvas() && self.valid_destination()
     }
     #[cfg(all(test, feature = "development", target_os = "macos"))]
     pub(crate) fn set_test_size(&mut self, size: [u32; 2]) {
@@ -928,6 +895,10 @@ fn encode_performance(
             .unwrap_or_default();
         Ok(Saved {
             path,
+            warning: ended_reason.is_some()
+                || missed > 0
+                || counters.audio_frames.load(Ordering::Relaxed) == 0
+                || counters.audio_dropped.load(Ordering::Relaxed) > 0,
             summary: format!(
                 "{}{file_size}{count} frames · {average:.1} FPS · {missed} missed · {audio}",
                 ended_reason.map_or(String::new(), |reason| format!("{reason}. ")),

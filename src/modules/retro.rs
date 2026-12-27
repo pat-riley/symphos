@@ -135,12 +135,11 @@ impl Appearance {
         .help_text("Display brightness only. Does not change audio gain or the measurement scale.");
         ui.add(Parameter::new(&mut self.glow, 0.0..=1.0, 0.0).key("appearance.glow").text("Glow"))
             .help_text("A soft halo around waveform traces, or luminous edges around spectrogram cells. Smooth spectrogram pixels use color bloom.");
-        ui.checkbox(&mut self.reverse, "Reverse gradient")
-            .help_text(
-                "Reverse the color gradient without reversing the signal or scrolling direction.",
-            );
+        crate::modules::toggle_row(ui, &mut self.reverse, "Reverse gradient").help_text(
+            "Reverse the color gradient without reversing the signal or scrolling direction.",
+        );
         if !crate::modules::flat_inspector(ui) {
-            ui.checkbox(&mut self.black_background, "Black canvas")
+            crate::modules::toggle_row(ui, &mut self.black_background, "Black canvas")
                 .help_text("Use a black component canvas independently of the app theme.");
         }
     }

@@ -205,7 +205,7 @@ pub fn show(ctx: &egui::Context, open: &mut bool) {
     if !*open {
         return;
     }
-    let modal = egui::Modal::new(egui::Id::new("keybindings")).show(ctx, |ui| {
+    let modal = crate::workspace_ui::modal(ctx,egui::Id::new("keybindings")).show(ctx, |ui| {
         ui.set_width(490.0_f32.min(ctx.content_rect().width() - 48.0));
         ui.heading("Keyboard shortcuts");
         ui.label("Application shortcuts are disabled while typing or using a modal/menu. Bindings are currently fixed.");

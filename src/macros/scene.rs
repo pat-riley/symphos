@@ -14,6 +14,9 @@ pub struct SceneMacros {
     pub open: bool,
     #[serde(skip_serializing_if = "crate::layers::Master::is_default")]
     pub master: crate::layers::Master,
+    // Cross-track mappings belong to the project, never to a launcher clip.
+    #[serde(skip_serializing_if = "empty_project_bank")]
+    pub project: Box<[Slot; 12]>,
     pub snapshots: super::snapshots::Snapshots,
     // Keep the first bank inline for compatibility with older project files.
     #[serde(rename = "target", skip_serializing_if = "Option::is_none")]
@@ -23,12 +26,16 @@ pub struct SceneMacros {
     pub slots: [Slot; 12],
     pub midi: Vec<crate::midi::mapping::Mapping>,
 }
+fn empty_project_bank(bank: &[Slot; 12]) -> bool {
+    bank.iter().all(|s| s == &Slot::default())
+}
 impl Default for SceneMacros {
     fn default() -> Self {
         Self {
             open: true,
             master: Default::default(),
             snapshots: Default::default(),
+            project: Box::default(),
             owner: None,
             instruments: Vec::new(),
             slots: std::array::from_fn(|_| Slot::default()),
@@ -47,7 +54,8 @@ impl SceneMacros {
             index,
             self.slots
                 .iter()
-                .chain(self.instruments.iter().flat_map(|b| b.slots.iter())),
+                .chain(self.instruments.iter().flat_map(|b| b.slots.iter()))
+                .chain(self.project.iter()),
             panes,
         );
         let look = self.snapshots.looks[index].get_or_insert_with(|| super::snapshots::Look {
@@ -217,6 +225,7 @@ impl SceneMacros {
     }
     pub fn for_panes(&self, panes: &[PaneState]) -> Self {
         let mut macros = self.clone();
+        macros.project = Box::default();
         macros.snapshots.retain(
             &panes
                 .iter()
@@ -248,6 +257,7 @@ impl SceneMacros {
             slot.retain_targets(|t| t.pane != id);
         }
     }
+    #[allow(clippy::too_many_arguments)]
     pub fn bar(
         &mut self,
         ui: &mut egui::Ui,
@@ -256,23 +266,26 @@ impl SceneMacros {
         scope: &str,
         panes: &mut [ModulePane],
         show_gaps: bool,
+        project: bool,
     ) {
         let Some(pane) = panes.first() else { return };
-        let target = pane.target_context();
-        let Some(settings) = pane.target_settings(&target) else {
-            return;
-        };
-        let slots = self.slots_for_mut(&target);
-        let mut components = [Component::new(
-            0,
-            target,
-            settings,
-            if pane.channel_name().is_empty() {
-                pane.visualizer_name().into_owned()
-            } else {
-                pane.channel_name().to_owned()
-            },
-        )];
+        let slots = self.edit_slots_mut(project, &pane.target_context());
+        let mut components = components(panes, slots);
+        if let Some(payload) = egui::DragAndDrop::payload::<ParameterDrag>(ui.ctx())
+            && !components.iter().any(|c| c.target == payload.context)
+            && let Some((index, pane)) = panes
+                .iter()
+                .enumerate()
+                .find(|(_, p)| p.target_context() == payload.context)
+            && let Some(settings) = pane.target_settings(&payload.context)
+        {
+            components.push(Component::new(
+                index,
+                payload.context.clone(),
+                settings,
+                pane.display_name().into_owned(),
+            ));
+        }
         let mut adapter = State::default();
         adapter.banks[0] = std::mem::take(slots);
         let mut placeholder = panes[0].copy_settings();
@@ -286,12 +299,35 @@ impl SceneMacros {
             &mut placeholder,
             Some(&mut components),
             show_gaps,
+            project,
         );
         *slots = std::mem::take(&mut adapter.banks[0]);
         for component in components {
             component.commit(panes);
         }
     }
+}
+// Only materialize documents for mapped destinations or the current drag.
+pub(super) fn components(panes: &[ModulePane], slots: &[Slot; 12]) -> Vec<Component> {
+    panes
+        .iter()
+        .enumerate()
+        .filter_map(|(index, pane)| {
+            let target = pane.target_context();
+            if !slots
+                .iter()
+                .any(|s| s.routes().any(|(t, _, _)| t == &target))
+            {
+                return None;
+            }
+            Some(Component::new(
+                index,
+                target.clone(),
+                pane.target_settings(&target)?,
+                pane.display_name().into_owned(),
+            ))
+        })
+        .collect()
 }
 pub(super) struct Component {
     index: usize,
@@ -382,6 +418,66 @@ mod tests {
             logarithmic: false,
             scale: 1.0,
         }
+    }
+    #[test]
+    fn project_bank_survives_localization_and_projects_routes_without_copying_into_clips() {
+        let mut panes = [
+            ModulePane::new(ModuleKind::Waterfall),
+            ModulePane::new(ModuleKind::Waterfall),
+        ];
+        let mut macros = SceneMacros::default();
+        for pane in &panes {
+            macros.project[0].add_destination(
+                &ParameterDrag {
+                    context: pane.target_context(),
+                    spec: parameter(),
+                },
+                Travel::default(),
+            );
+        }
+        macros.project[0].signal = Some(13);
+        macros.project[0].depth = 0.2;
+        macros.project[0].controller = Some(Default::default());
+        macros.localize(&panes, &[0, 1]);
+        let saved = panes.each_ref().map(|p| p.snapshot());
+        assert!(macros.valid(&saved));
+        let mut loaded: SceneMacros =
+            serde_json::from_slice(&serde_json::to_vec(&macros).unwrap()).unwrap();
+        assert_eq!(loaded, macros);
+        let clip = loaded.for_panes(&saved[..1]);
+        assert!(
+            serde_json::to_value(&clip)
+                .unwrap()
+                .get("project")
+                .is_none()
+        );
+        let mut mapped = components(&panes, &loaded.project);
+        move_knob(&loaded.project[0], &mut mapped, 0.5);
+        for component in mapped {
+            component.commit(&mut panes);
+        }
+        let mut snapshot = signals::Snapshot::default();
+        snapshot.values.insert(
+            13,
+            signals::Sample {
+                value: 0.5,
+                availability: 1.,
+                ..Default::default()
+            },
+        );
+        for pane in &mut panes {
+            pane.set_scene_macros(&loaded);
+            assert_eq!(get(&pane.copy_settings(), "height"), Some(5.));
+            let values = pane.performance_state().effective(
+                pane.kind,
+                &pane.copy_settings(),
+                Some(&snapshot),
+            );
+            assert!((values[0].1 - 6.).abs() < 1e-5);
+        }
+        loaded.remove_component(panes[0].instance_id());
+        assert_eq!(loaded.project[0].routes().count(), 1);
+        assert!(loaded.project[0].contains(&panes[1].target_context(), "height"));
     }
     #[test]
     fn linked_knob_routes_same_and_cross_pane_and_recalls_independent_ranges() {

@@ -386,7 +386,7 @@ pub fn menus() -> &'static [Entry] {
                     item(Components, "Browser", "b", CMD),
                     item(Inspector, "Properties", "p", CMD),
                     plain(Layouts, "Layouts & Full Views…"),
-                    plain(SceneLauncher, "Scenes"),
+                    plain(SceneLauncher, "Session"),
                     item(MidiMap, "MIDI Map Mode", "m", CMD),
                     item(Macros, "Macros", "m", CMD | SHIFT),
                     item(Signals, "Signals", "b", CMD | SHIFT),

@@ -284,7 +284,7 @@ impl Oscilloscope {
 
         settings_panel(ui, "Amplitude", |ui| {
             super::settings_group(ui, "Scaling", |ui| {
-                ui.checkbox(&mut self.auto_scale, "Auto scale")
+                crate::modules::toggle_row(ui,&mut self.auto_scale,"Auto scale")
                     .help_text("Fit the current trace with a small amount of headroom. Does not change audio volume.");
                 ui.add_enabled_ui(!self.auto_scale, |ui| {
                     ui.add(
@@ -359,14 +359,14 @@ impl Oscilloscope {
                 });
             });
             super::settings_group(ui, "Guides", |ui| {
-                ui.checkbox(&mut self.centerline, "Centerline")
+                crate::modules::toggle_row(ui, &mut self.centerline, "Centerline")
                     .help_text("Show the zero-amplitude reference.");
-                ui.checkbox(&mut self.grid, "Grid")
+                crate::modules::toggle_row(ui, &mut self.grid, "Grid")
                     .help_text("Show time and amplitude reference lines.");
                 self.grid_detail
                     .controls(ui, self.grid, "Time divisions", "Amplitude divisions");
-                ui.checkbox(&mut self.labels, "Axis labels").help_text("Time in milliseconds and normalized display amplitude. Auto scale changes display gain, not the incoming audio.");
-                ui.checkbox(&mut self.status_labels, "Signal status")
+                crate::modules::toggle_row(ui,&mut self.labels,"Axis labels").help_text("Time in milliseconds and normalized display amplitude. Auto scale changes display gain, not the incoming audio.");
+                crate::modules::toggle_row(ui,&mut self.status_labels,"Signal status")
                     .help_text(
                         "Optionally show channel, display gain mode, pitch and synchronization status above the plot.",
                     );

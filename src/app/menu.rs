@@ -129,15 +129,19 @@ impl SymphosApp {
                 checked = self.output.is_open();
                 selected || checked
             }
-            OutputSettings => true,
-            Recording => {
-                checked = self.recording.open && !panel_fullscreen;
+            OutputSettings | Recording => {
+                let tab = if matches!(action, Recording) {
+                    OutputPanel::Export
+                } else {
+                    OutputPanel::Display
+                };
+                checked =
+                    self.output_properties_visible(ctx) && self.studio.output_panel == Some(tab);
                 true
             }
             ToggleRecording => {
                 checked = self.recording.active();
-                checked
-                    || (!self.recording.busy() && !ids.is_empty() && self.recording.valid_canvas())
+                checked || (!self.recording.busy() && !ids.is_empty() && self.recording.ready())
             }
             CopySettings | ResetComponent => selected,
             CloseComponent => selected && !self.pane_hidden(self.selected_pane),
@@ -160,7 +164,7 @@ impl SymphosApp {
             NewScene => self.scenes.scenes.len() < crate::scenes::MAX_SCENES,
             DuplicateScene if self.focused_slot(ctx).is_some() => self.focused_clip(ctx).is_some(),
             DuplicateScene => self.scenes.scenes.len() < crate::scenes::MAX_SCENES,
-            RenameScene if self.studio.scenes => self.launcher_rename_action().is_some(),
+            RenameScene if self.studio.session.open => self.launcher_rename_action().is_some(),
             RenameScene => self.scenes.current().is_some(),
             DeleteScene if self.focused_row(ctx).is_some() => true,
             DeleteScene => {
@@ -181,6 +185,7 @@ impl SymphosApp {
                     && (selected
                         || signals_open
                         || self.inspecting_macro.is_some()
+                        || self.studio.output_panel.is_some()
                         || self.scene_inspected())
             }
             MidiMap => {
@@ -191,13 +196,13 @@ impl SymphosApp {
                 checked = if panel_fullscreen {
                     self.fullscreen_macros
                 } else {
-                    self.scene_macros.open && !self.studio.mixer && !signals_open
+                    self.scene_macros.open && !self.studio.session.open && !signals_open
                 };
                 true
             }
             Layouts => !panel_fullscreen,
             SceneLauncher => {
-                checked = self.studio.scenes;
+                checked = self.studio.session.open;
                 !panel_fullscreen
             }
             Signals => {
@@ -262,26 +267,10 @@ impl SymphosApp {
         }
     }
 
-    pub(super) fn toggle_scenes(&mut self) {
-        self.recording.open = false;
-        self.studio.mixer = false;
+    pub(super) fn toggle_session(&mut self) {
         self.studio.inspecting_scene = false;
-        self.studio.scenes = !self.studio.scenes;
-        if self.studio.scenes {
-            self.panel_fullscreen = None;
-            self.scene_macros.open = false;
-            self.signal_ui
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .show_signals = false;
-            self.inspecting_signal = false;
-        }
-    }
-    pub(super) fn toggle_export(&mut self) {
-        self.studio.scenes = false;
-        self.studio.mixer = false;
-        self.recording.open = !self.recording.open;
-        if self.recording.open {
+        self.studio.session.open = !self.studio.session.open;
+        if self.studio.session.open {
             self.panel_fullscreen = None;
             self.scene_macros.open = false;
             self.signal_ui
@@ -293,10 +282,8 @@ impl SymphosApp {
     }
     pub(super) fn toggle_macros(&mut self) {
         self.studio.inspecting_mix = false;
-        let switching_docks = self.studio.scenes || self.studio.mixer || self.recording.open;
-        self.studio.scenes = false;
-        self.studio.mixer = false;
-        self.recording.open = false;
+        let switching_docks = self.studio.session.open;
+        self.studio.session.open = false;
         if self.panel_fullscreen.is_some() {
             self.fullscreen_macros = !self.fullscreen_macros;
             if self.fullscreen_macros {
@@ -315,9 +302,7 @@ impl SymphosApp {
     }
     pub(super) fn toggle_signals(&mut self) {
         self.studio.inspecting_mix = false;
-        self.studio.scenes = false;
-        self.studio.mixer = false;
-        self.recording.open = false;
+        self.studio.session.open = false;
         let mut panel = self.signal_ui.lock().unwrap_or_else(|e| e.into_inner());
         panel.show_signals = !panel.show_signals;
         if panel.show_signals {
@@ -333,7 +318,7 @@ impl SymphosApp {
             return;
         }
         use Action::*;
-        if action == RenameScene && self.studio.scenes {
+        if action == RenameScene && self.studio.session.open {
             if let Some(rename) = self.launcher_rename_action() {
                 self.scene_action(rename);
             }
@@ -413,17 +398,12 @@ impl SymphosApp {
             Undo => self.undo_edit(false),
             Redo => self.undo_edit(true),
             Performance => self.performance.open = true,
-            Recording => {
-                self.studio.scenes = false;
-                self.studio.mixer = false;
-                self.recording.open = false;
-                self.toggle_export();
-            }
+            Recording => self.show_output_properties(ctx, OutputPanel::Export),
             ToggleRecording => {
                 let rate = self.engine.analysis().snapshot.load().sample_rate;
                 self.recording.toggle_capture(rate);
             }
-            OutputSettings => self.inspect_mix(None),
+            OutputSettings => self.show_output_properties(ctx, OutputPanel::Display),
             Output => self.output.toggle(&self.panes[self.selected_pane]),
             DesignSystem => {
                 #[cfg(feature = "development")]
@@ -470,7 +450,7 @@ impl SymphosApp {
                 }
                 self.sidebar_open = compact || !self.sidebar_open;
             }
-            SceneLauncher => self.toggle_scenes(),
+            SceneLauncher => self.toggle_session(),
             Layouts => self.manager.open_presets(Scope::Layout),
             MidiMap => self.toggle_midi_map(ctx),
             Macros => self.toggle_macros(),
@@ -535,9 +515,8 @@ impl SymphosApp {
                 }) {
                     panel.bank.sync_slots();
                     panel.selected = Some(id);
-                    self.studio.scenes = false;
-                    self.studio.mixer = false;
-                    self.recording.open = false;
+                    self.studio.session.open = false;
+                    self.studio.output_panel = None;
                     panel.show_signals = true;
                     panel.inspect_requested = true;
                     self.scene_macros.open = false;

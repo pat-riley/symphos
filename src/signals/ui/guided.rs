@@ -2,26 +2,117 @@
 use super::*;
 use crate::signals::guided::{Feel, Kind};
 
+pub(super) fn part_picker(ui: &mut egui::Ui, d: &mut Definition) {
+    let title = match d.part {
+        None => "Audio · Full input".to_string(),
+        Some(p) if d.full_audio => format!("Full audio · {} mod", p.label()),
+        Some(p) => format!("Audio · {}", p.label()),
+    };
+    crate::dropdown::ComboBox::from_id_salt(("audio-part", d.id))
+        .width(ui.available_width())
+        .selected_text(title)
+        .show_ui(ui, |ui| {
+            if ui.selectable_label(d.part.is_none(), "Full input").clicked() {
+                d.set_part(None);
+                ui.close();
+            }
+            crate::dropdown::menu_separator(ui);
+            ui.weak("Estimated parts");
+            for p in Part::ALL {
+                if ui.selectable_label(d.part == Some(p), p.label()).help_text(p.hint()).clicked() {
+                    d.set_part(Some(p));
+                    ui.close();
+                }
+            }
+            if d.part.is_some() {
+                crate::dropdown::menu_separator(ui);
+                if ui.checkbox(&mut d.full_audio, "Full input to visuals")
+                    .help_text("Send the original waveform to visualizers. Keep the part and its filters for modulation.").changed() {
+                    ui.close();
+                }
+            }
+        }).response.help_text("Extract an estimated part before filtering and detection. Overlapping instruments may bleed through. Use a dedicated input for isolation.");
+}
+
+pub(super) fn part_controls(ui: &mut egui::Ui, d: &mut Definition) {
+    property_row(ui, "Analyze", |ui| part_picker(ui, d));
+    if let Some(part) = d.part {
+        property_row(ui, "To visualizers", |ui| {
+            crate::dropdown::ComboBox::from_id_salt(("visual-feed", d.id))
+                .width(ui.available_width())
+                .selected_text(if d.full_audio {
+                    "Full input"
+                } else {
+                    part.label()
+                })
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(
+                        &mut d.full_audio,
+                        false,
+                        format!("{} · processed", part.label()),
+                    );
+                    ui.selectable_value(&mut d.full_audio, true, "Full input");
+                });
+        });
+        ui.add(
+            egui::Label::new(
+                egui::RichText::new(format!(
+                    "{} estimate · {}. Other sounds may bleed through.",
+                    part.label(),
+                    part.hint()
+                ))
+                .weak()
+                .size(11.),
+            )
+            .wrap(),
+        );
+    }
+}
+
 pub(super) fn type_picker(ui: &mut egui::Ui, d: &mut Definition) {
-    let current = d.signal_kind();
+    let current = if d.detector_enabled() {
+        d.signal_kind()
+    } else {
+        Kind::Audio
+    };
     crate::dropdown::ComboBox::from_id_salt(("signal-type", d.id))
         .width(ui.available_width())
+        .height(320.)
         .selected_text(current.label())
         .show_ui(ui, |ui| {
-            for kind in Kind::ALL {
-                let enabled = if kind == Kind::Audio {
-                    current == Kind::Audio
+            ui.weak("Modulation detector");
+            for kind in std::iter::once(Kind::Audio)
+                .chain(Kind::ALL.into_iter().filter(|k| *k != Kind::Audio))
+            {
+                let enabled = kind == Kind::Audio
+                    || d.detection_index().is_some()
+                    || d.inserts
+                        .as_ref()
+                        .is_some_and(|c| c.stages.len() < crate::signals::inserts::MAX_INSERTS);
+                let response = ui.add_enabled(
+                    enabled,
+                    egui::Button::selectable(current == kind, kind.label()),
+                );
+                if response.clicked() {
+                    if kind != Kind::Audio {
+                        d.set_signal_kind(kind);
+                    }
+                    if let Some(index) = d.detection_index() {
+                        d.inserts.as_mut().unwrap().stages[index].enabled = kind != Kind::Audio;
+                    }
+                    ui.close();
+                }
+                response.help_text(if kind == Kind::Audio {
+                    "Bypass modulation and keep all settings. Choose a detector to resume."
                 } else {
-                    d.detection_index().is_some() || d.inserts.as_ref().is_some_and(|c| c.stages.len() < crate::signals::inserts::MAX_INSERTS)
-                };
-                let response = ui.add_enabled(enabled,
-                    egui::Button::selectable(current == kind, kind.label()));
-                if response.clicked() { d.set_signal_kind(kind); }
-                response.help_text(if kind == Kind::Audio && !enabled {
-                    "To return to audio only, remove the detector and following controls in Advanced. Existing processing is never discarded by this menu."
-                } else { kind.description() });
+                    kind.description()
+                });
             }
-        });
+        })
+        .response
+        .help_text(
+            "Modulation for macros and parameters. The detector leaves the audio output unchanged.",
+        );
 }
 
 pub(super) fn response_controls(ui: &mut egui::Ui, d: &mut Definition, snapshot: &Snapshot) {
@@ -32,9 +123,16 @@ pub(super) fn response_controls(ui: &mut egui::Ui, d: &mut Definition, snapshot:
         type_picker(ui, d);
         ui.add(
             egui::Label::new(
-                egui::RichText::new(d.signal_kind().description())
-                    .weak()
-                    .size(11.0),
+                egui::RichText::new(
+                    if d.detector_enabled() {
+                        d.signal_kind()
+                    } else {
+                        Kind::Audio
+                    }
+                    .description(),
+                )
+                .weak()
+                .size(11.0),
             )
             .wrap(),
         );
@@ -89,7 +187,12 @@ impl Panel {
                 ui.weak("No audio output. This source produces modulation only.");
                 return;
             }
-            ui.add(egui::Label::new("Waveform and spectrum for visualizers. Detection and control processors leave this audio feed available.").wrap());
+            let description = match d.part {
+                Some(_) if d.full_audio => "Original waveform and spectrum. Part extraction and filters affect modulation only.".to_owned(),
+                Some(p) => format!("{} estimate after audio filters. Visualizers receive this waveform and spectrum.", p.label()),
+                None => "Input waveform and spectrum after audio filters. Detection affects modulation only.".to_owned(),
+            };
+            ui.add(egui::Label::new(description).wrap());
             let (rect, _) = ui.allocate_exact_size(
                 egui::vec2(ui.available_width(), 112.0),
                 egui::Sense::hover(),
@@ -117,7 +220,17 @@ impl Panel {
 
     pub(super) fn guided_preview(&self, ui: &mut egui::Ui, d: &Definition) {
         audio_channel::inspector_group(ui, "Modulation output", |ui| {
-            ui.weak("Control value for macros & parameter mappings");
+            if d.input == Input::System && !d.detector_enabled() {
+                ui.weak("Detection off · audio continues");
+            } else if let Some(p) = d.part {
+                ui.weak(format!(
+                    "{} → {} → macros & parameters",
+                    p.label(),
+                    d.signal_kind().label()
+                ));
+            } else {
+                ui.weak("Control value for macros & parameter mappings");
+            }
             let output = self.snapshot.values.get(&d.id).cloned().unwrap_or_default();
             let color = channel_color(d);
             let (rect, response) = ui.allocate_exact_size(
@@ -376,6 +489,34 @@ mod tests {
         assert!(audio.y < receiver.y && receiver.y < modulation.y && modulation.y < mapping.y);
         assert_eq!(panel.bank, before);
     }
+    #[test]
+    fn choose_part_and_bypass_detection_without_losing_settings() {
+        let ctx = egui::Context::default();
+        let mut panel = Panel::default();
+        panel.act(StripAction::AddAudioAt(0));
+        let id = panel.selected.unwrap();
+        render(&mut panel, &ctx, id, vec![]);
+        let out = render(&mut panel, &ctx, id, vec![]);
+        let out = click(&mut panel, &ctx, id, position(&out, "Audio · Full input"));
+        let out = click(&mut panel, &ctx, id, position(&out, "Snare"));
+        assert_eq!(panel.bank.channels[0].part, Some(Part::Snare));
+        let out = click(&mut panel, &ctx, id, position(&out, "Audio · Snare"));
+        let out = click(
+            &mut panel,
+            &ctx,
+            id,
+            position(&out, "Full input to visuals"),
+        );
+        assert!(panel.bank.channels[0].full_audio);
+        let saved = panel.bank.channels[0].clone();
+        let out = click(&mut panel, &ctx, id, position(&out, "Percussive Attacks"));
+        let out = click(&mut panel, &ctx, id, position(&out, "Audio only"));
+        assert!(!panel.bank.channels[0].detector_enabled());
+        let out = click(&mut panel, &ctx, id, position(&out, "Audio only"));
+        click(&mut panel, &ctx, id, position(&out, "Percussive Attacks"));
+        assert_eq!(panel.bank.channels[0], saved);
+    }
+
     #[test]
     fn guided_type_picker_changes_detector_without_discarding_mappings_or_extra_controls() {
         let ctx = egui::Context::default();

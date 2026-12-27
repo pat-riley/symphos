@@ -254,13 +254,14 @@ pub(super) fn strip(
     controls.set_clip_rect(row.intersect(ui.clip_rect()));
     controls.style_mut().override_font_id = Some(egui::FontId::proportional(11.0));
     controls.spacing_mut().interact_size.y = 22.;
-    controls.spacing_mut().item_spacing.y = 4.;
+    controls.spacing_mut().item_spacing.y = 2.;
     if audio_source {
         if let Some(bus) = bus.as_deref_mut() {
             audio::hardware_picker(&mut controls, &mut bus.hardware, Some(&mut d.audio_input));
         } else {
             controls.label(audio::default_source_label(controls.ctx()));
         }
+        super::guided::part_picker(&mut controls, d);
         if audio_only {
             super::compact::response_picker(&mut controls, d);
         } else {
@@ -468,7 +469,10 @@ impl Panel {
                             audio::hardware_picker(ui, &mut bus.hardware, Some(&mut d.audio_input));
                         }
                     });
-                    super::compact::response_picker(ui, &mut d);
+                    super::guided::part_controls(ui, &mut d);
+                    property_row(ui, "Filter", |ui| {
+                        super::compact::response_picker(ui, &mut d)
+                    });
                     if self
                         .bank
                         .audio_inputs

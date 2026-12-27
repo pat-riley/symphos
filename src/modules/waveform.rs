@@ -256,7 +256,7 @@ impl Waveform {
             });
             super::settings_group(ui, "Trigger", |ui| {
                 ui.add_enabled_ui(!self.looped, |ui| {
-                    ui.checkbox(&mut self.trigger, "Stabilize repeating signals")
+                    crate::modules::toggle_row(ui,&mut self.trigger,"Stabilize repeating signals")
                     .help_text("Align the left edge to a recent threshold crossing in Channel 1 and keep both lanes aligned. Falls back to the latest window when no crossing is found.");
                 });
                 ui.add_enabled_ui(self.trigger && !self.looped, |ui| {
@@ -271,7 +271,7 @@ impl Waveform {
         });
         settings_panel(ui, "Amplitude", |ui| {
             super::settings_group(ui, "Scaling", |ui| {
-                ui.checkbox(&mut self.auto_scale, "Auto scale")
+                crate::modules::toggle_row(ui,&mut self.auto_scale,"Auto scale")
                 .help_text("Fit the visible signal to the lane height. Both stereo lanes share one gain so their relative levels remain accurate. Does not change audio volume.");
                 ui.add_enabled_ui(!self.auto_scale, |ui| {
                     ui.add(
@@ -343,15 +343,15 @@ impl Waveform {
                         self.palette.contrast_controls(ui, &mut self.contrast);
                     }
                 }
-                ui.checkbox(&mut self.peak_history, "Multi-band peak history")
+                crate::modules::toggle_row(ui,&mut self.peak_history,"Multi-band peak history")
                     .help_text("Overlay the recent low-, mid-, and high-frequency peak envelopes behind the waveform.");
             });
             super::settings_group(ui, "Guides", |ui| {
-                ui.checkbox(&mut self.centerline, "Centerline")
+                crate::modules::toggle_row(ui, &mut self.centerline, "Centerline")
                     .help_text("Show the zero-amplitude reference in each lane.");
-                ui.checkbox(&mut self.grid, "Grid")
+                crate::modules::toggle_row(ui, &mut self.grid, "Grid")
                     .help_text("Show time divisions and half-scale amplitude guides.");
-                ui.checkbox(&mut self.labels, "Axis & channel labels")
+                crate::modules::toggle_row(ui, &mut self.labels, "Axis & channel labels")
                     .help_text("Show channel names and the visible time range.");
             });
         });

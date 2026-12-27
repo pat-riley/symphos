@@ -491,6 +491,109 @@ fn effect_controls(ui: &mut egui::Ui, fx: &mut Effects, effect: EffectKind, owne
     }
 }
 
+fn mix_switches(
+    ui: &mut egui::Ui,
+    theme: &AppTheme,
+    layer: &mut layers::Layer,
+    owner: &str,
+    width: f32,
+) {
+    ui.spacing_mut().item_spacing.x = 4.;
+    for (control, short, label, active, color, hint) in [
+        (
+            Control::Mute,
+            "M",
+            "Mute",
+            !layer.visible,
+            theme.warning,
+            "Mute this track in Master. Its pane and audio input stay active.",
+        ),
+        (
+            Control::Solo,
+            "S",
+            "Solo",
+            layer.solo,
+            Color32::from_rgb(105, 172, 244),
+            "Solo this track in Master. You can solo several tracks together. Mute takes priority.",
+        ),
+    ] {
+        let text = RichText::new(if width >= 54. { label } else { short }).strong();
+        let button = if active {
+            egui::Button::new(text.color(Color32::BLACK)).fill(color)
+        } else {
+            egui::Button::new(text)
+        };
+        let r = ui.add_sized([width, 22.], button);
+        r.widget_info(|| {
+            egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, active, label)
+        });
+        #[cfg(test)]
+        ui.data_mut(|d| d.insert_temp(egui::Id::new(("mix-switch", owner, control)), r.rect));
+        if remote::active(ui) {
+            remote::target(ui, r.rect, Target::Mix(Some(owner.to_owned()), control));
+        } else if r.on_hover_text(hint).clicked() {
+            match control {
+                Control::Mute => layer.visible = !layer.visible,
+                Control::Solo => layer.solo = !layer.solo,
+                _ => unreachable!(),
+            }
+        }
+    }
+}
+
+fn compact_fader(
+    ui: &mut egui::Ui,
+    level: &mut f32,
+    color: Color32,
+    layer: bool,
+) -> egui::Response {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 3.;
+        let (rect, mut response) = ui.allocate_exact_size(
+            Vec2::new((ui.available_width() - 48.).max(24.), 22.),
+            Sense::click_and_drag(),
+        );
+        let x = rect.x_range().shrink(3.);
+        if response.double_clicked() {
+            *level = 1.;
+            response.mark_changed();
+        } else if (response.clicked() || response.dragged())
+            && let Some(pos) = response.interact_pointer_pos()
+        {
+            *level = egui::remap_clamp(pos.x, x, 0.0..=1.);
+            response.mark_changed();
+        }
+        let value = egui::lerp(x, *level);
+        let y = rect.center().y;
+        let painter = ui.painter();
+        painter.hline(x, y, Stroke::new(4., ui.visuals().extreme_bg_color));
+        painter.hline(x.min..=value, y, Stroke::new(4., color));
+        painter.rect_filled(
+            Rect::from_center_size(Pos2::new(value, y), Vec2::new(5., 13.)),
+            1.,
+            ui.visuals().text_color(),
+        );
+        let mut pct = *level * 100.;
+        if ui
+            .add_sized(
+                [45., 22.],
+                egui::DragValue::new(&mut pct).range(0.0..=100.).suffix("%"),
+            )
+            .changed()
+        {
+            *level = pct / 100.;
+        }
+        let label = if layer { "Opacity" } else { "Master level" };
+        response.widget_info(|| egui::WidgetInfo::slider(true, pct.into(), label));
+        response
+            .on_hover_cursor(egui::CursorIcon::ResizeHorizontal)
+            .on_hover_text(format!(
+                "{label} · Double-click for 100% · Right-click for MIDI learn"
+            ))
+    })
+    .inner
+}
+
 fn fader(ui: &mut egui::Ui, value: &mut f32, height: f32, color: Color32) -> egui::Response {
     let (rect, mut r) = ui.allocate_exact_size(
         Vec2::new(ui.available_width(), height),
@@ -535,27 +638,19 @@ fn fader(ui: &mut egui::Ui, value: &mut f32, height: f32, color: Color32) -> egu
 }
 
 impl SymphosApp {
+    #[cfg(all(test, feature = "development"))]
     pub(super) fn open_mixer(&mut self) {
-        self.studio.scenes = false;
-        self.studio.mixer = true;
-        self.ensure_mix_layers();
-        self.scene_macros.open = false;
-        self.recording.open = false;
-        self.signal_ui
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .show_signals = false;
-        self.inspecting_signal = false;
-    }
-    pub(super) fn toggle_mixer(&mut self) {
-        if self.studio.mixer {
-            self.studio.mixer = false;
-        } else {
-            self.open_mixer();
+        if !self.studio.session.open {
+            self.toggle_session();
         }
+        self.studio.session.scenes = false;
+        self.studio.session.mixer_previews = true;
+        self.studio.session.mixer = true;
+        self.ensure_mix_layers();
     }
 
     pub(super) fn inspect_mix(&mut self, channel: Option<usize>) {
+        self.studio.output_panel = None;
         self.ensure_mix_layers();
         self.studio.fx_target = channel;
         self.studio.inspecting_scene = false;
@@ -627,184 +722,53 @@ impl SymphosApp {
         color.map_or(automatic, |[r, g, b]| Color32::from_rgb(r, g, b))
     }
 
-    fn strip(&mut self, ui: &mut egui::Ui, channel: Option<usize>, h: f32, width: f32) -> Rect {
-        let color = self.mixer_color(channel);
-        let selected = self.studio.inspecting_mix && channel == self.studio.fx_target;
-        let number = channel
-            .and_then(|i| self.panes[i].layer)
-            .map_or(0, |layer| layer.order + 1);
-        let name = channel.map_or_else(
-            || "Master".to_string(),
-            |i| format!("{}  {}", number, self.panes[i].layer_name()),
+    fn strip_preview(&mut self, ui: &mut egui::Ui, channel: Option<usize>) {
+        let (preview, preview_response) = ui.allocate_exact_size(
+            Vec2::new(ui.available_width(), 50.),
+            Sense::click_and_drag(),
         );
-        let (area, _) = ui.allocate_exact_size(Vec2::new(width, h), Sense::hover());
-        workspace_ui::strip_surface(ui, area, color, selected);
-        let header = Rect::from_min_size(area.min, Vec2::new(width, 28.));
-        if let Some(i) = channel
-            && let Some((id, draft, focus)) = &mut self.studio.rename_channel
-            && self.panes[i].instance_id() == id
-        {
-            let mut field = ui.new_child(
-                egui::UiBuilder::new()
-                    .id_salt(("mix-name", id.as_str()))
-                    .max_rect(header)
-                    .layout(Layout::top_down(Align::Min)),
-            );
-            field.set_clip_rect(header.intersect(ui.clip_rect()));
-            if *focus {
-                ui.scroll_to_rect(header, None);
-            }
-            if let Some(save) = workspace_ui::inline_name_field(
-                &mut field,
-                header,
-                draft,
-                focus,
-                color,
-                80,
-                |name| name.trim().is_empty() || workspace::valid_name(name.trim()),
-            ) {
-                let name = std::mem::take(draft);
-                self.studio.rename_channel = None;
-                if save {
-                    self.begin_edit(true);
-                    self.panes[i].rename_channel(&name);
-                    self.finish_edit();
-                }
+        let output = self.studio.master_preview.as_ref().unwrap_or(&self.output);
+        ui.painter().rect_filled(preview, 3., Color32::BLACK);
+        if let Some(i) = channel {
+            let id = self.panes[i].instance_id();
+            if let Some(texture) = output
+                .thumbnail(id)
+                .or_else(|| self.recording.thumbnail(id))
+            {
+                crate::output::paint(ui, texture, crate::output::fit(preview, output.canvas()));
+            } else {
+                icons::paint(
+                    ui,
+                    Rect::from_center_size(preview.center(), Vec2::splat(24.)),
+                    self.panes[i].kind.icon(),
+                    self.theme.muted,
+                );
             }
         } else {
-            let ink = contrasting_color(color, Color32::WHITE, Color32::BLACK);
-            let title = header.shrink2(Vec2::new(8., 0.));
-            if let Some(i) = channel.filter(|&i| !self.panes[i].channel_name().is_empty()) {
-                let pane = &self.panes[i];
-                let top =
-                    Rect::from_min_max(title.min, Pos2::new(title.right(), title.top() + 15.));
-                workspace_ui::strip_title(
-                    ui,
-                    top,
-                    format!("{}  {}", number, pane.channel_name()),
-                    ink,
-                );
-                let subtitle = egui::WidgetText::from(
-                    RichText::new(pane.visualizer_name()).size(10.0).color(ink),
-                )
-                .into_galley(
-                    ui,
-                    Some(egui::TextWrapMode::Truncate),
-                    title.width(),
-                    FontId::proportional(10.),
-                );
-                ui.painter_at(title).galley(
-                    Pos2::new(title.left(), title.bottom() - subtitle.size().y - 1.),
-                    subtitle,
-                    ink,
-                );
-            } else {
-                workspace_ui::strip_title(ui, title, name.clone(), ink);
-            }
-            let response = ui
-            .interact(header, ui.id().with("mixer-title"), Sense::click_and_drag())
-            .on_hover_and_drag_cursor(egui::CursorIcon::Grab)
-            .on_hover_text(if channel.is_some() {
-                "Drag horizontally to change layer order, or onto the canvas to show this channel."
-            } else {
-                "Drag Master onto the canvas or click to inspect its output."
-            });
-            response.dnd_set_drag_payload(workspace_ui::DragPayload::Mixer(channel));
-            #[cfg(test)]
-            ui.data_mut(|d| {
-                d.insert_temp(egui::Id::new(("test-mixer-title", channel)), response.rect)
-            });
-            if response.clicked() {
-                self.inspect_mix(channel);
-            }
-            if let Some(i) = channel
-                && response.double_clicked()
-            {
-                self.begin_channel_rename(i);
-            }
-            crate::dropdown::context_popup(ui, egui::Popup::context_menu(&response)).show(|ui| {
-                if let Some(i) = channel
-                    && ui.button("Rename channel").clicked()
-                {
-                    self.begin_channel_rename(i);
-                    ui.close();
-                }
-                if ui
-                    .button(if channel.is_some() {
-                        "Inspect layer…"
-                    } else {
-                        "Inspect Master…"
-                    })
-                    .clicked()
-                {
-                    self.inspect_mix(channel);
-                    ui.close();
-                }
-                crate::dropdown::menu_separator(ui);
-                ui.small("Channel color");
-                let mut choice = crate::signals::ui::color_palette(ui, color).map(Some);
-                if ui.button("Automatic color").clicked() {
-                    choice = Some(None);
-                    ui.close();
-                }
-                if let Some(choice) = choice {
-                    self.begin_edit(true);
-                    if let Some(i) = channel {
-                        self.panes[i].layer.as_mut().unwrap().color = choice;
-                    } else {
-                        self.scene_macros.master.color = choice;
-                    }
-                    self.finish_edit();
-                }
-            });
+            output.monitor(ui, preview);
         }
-        let body = Rect::from_min_max(area.min + Vec2::new(8., 36.), area.max - Vec2::splat(8.));
-        let mut controls = ui.new_child(
-            egui::UiBuilder::new()
-                .id_salt("mixer-strip")
-                .max_rect(body)
-                .layout(Layout::top_down(Align::Min)),
-        );
-        controls.set_clip_rect(body.intersect(ui.clip_rect()));
-        let ui = &mut controls;
-        // A compact source monitor gives the same visual identity to the strip and its layer.
-        if h >= 242. {
-            let (preview, preview_response) =
-                ui.allocate_exact_size(Vec2::new(body.width(), 50.), Sense::click_and_drag());
-            let output = self.studio.master_preview.as_ref().unwrap_or(&self.output);
-            ui.painter().rect_filled(preview, 3., Color32::BLACK);
-            if let Some(i) = channel {
-                let id = self.panes[i].instance_id();
-                if let Some(texture) = output
-                    .thumbnail(id)
-                    .or_else(|| self.recording.thumbnail(id))
-                {
-                    crate::output::paint(ui, texture, crate::output::fit(preview, output.canvas()));
-                } else {
-                    icons::paint(
-                        ui,
-                        Rect::from_center_size(preview.center(), Vec2::splat(24.)),
-                        self.panes[i].kind.icon(),
-                        self.theme.muted,
-                    );
-                }
-            } else {
-                output.monitor(ui, preview);
-            }
-            preview_response.dnd_set_drag_payload(workspace_ui::DragPayload::Mixer(channel));
-            if preview_response.clicked() {
-                self.inspect_mix(channel);
-            }
+        preview_response.dnd_set_drag_payload(workspace_ui::DragPayload::Mixer(channel));
+        if preview_response.clicked() {
+            self.inspect_mix(channel);
         }
+    }
+
+    fn mix_controls(
+        &mut self,
+        ui: &mut egui::Ui,
+        channel: Option<usize>,
+        color: Color32,
+        compact: bool,
+    ) {
         let owner = channel.map(|i| self.panes[i].instance_id().to_owned());
         let master = &mut self.scene_macros.master;
         let (level, cc, fx) = if let Some(i) = channel {
             let layer = self.panes[i].layer.as_mut().unwrap();
-            blend(ui, &mut layer.blend, body.width());
+            blend(ui, &mut layer.blend, ui.available_width());
             (&mut layer.opacity, &mut layer.cc, layer.fx)
         } else {
             let view = ui.add_sized(
-                [body.width(), 22.],
+                [ui.available_width(), 22.],
                 egui::Button::new(if self.studio.master_view {
                     "Show panes"
                 } else {
@@ -818,17 +782,24 @@ impl SymphosApp {
             }
             (&mut master.level, &mut master.cc, master.fx)
         };
-        let height = (ui.available_height() - 56.).max(36.);
+        let height = if compact {
+            22.
+        } else {
+            (ui.available_height() - 48.).max(36.)
+        };
         let r = if remote::active(ui) {
             let (rect, r) =
                 ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::hover());
             remote::target(ui, rect, Target::Mix(owner.clone(), Control::Level));
             r
+        } else if compact {
+            compact_fader(ui, level, color, channel.is_some())
         } else {
             fader(ui, level, height, color)
         };
         #[cfg(test)]
         ui.data_mut(|d| d.insert_temp(egui::Id::new(("mix-fader", channel)), r.rect));
+        let mut choice = None;
         crate::dropdown::context_popup(ui, egui::Popup::context_menu(&r)).show(|ui| {
             if ui.button("Learn MIDI CC…").clicked() {
                 self.studio.learn = Some((channel, self.studio.serial.unwrap_or(0)));
@@ -842,69 +813,73 @@ impl SymphosApp {
                 *cc = None;
                 ui.close();
             }
+            crate::dropdown::menu_separator(ui);
+            ui.small("Channel color");
+            choice = crate::signals::ui::color_palette(ui, color).map(Some);
+            if ui.button("Automatic color").clicked() {
+                choice = Some(None);
+                ui.close();
+            }
         });
-        let mut pct = *level * 100.;
-        ui.horizontal(|ui| {
-            ui.weak(if channel.is_some() {
-                "Opacity"
+        if !compact {
+            let mut pct = *level * 100.;
+            ui.horizontal(|ui| {
+                ui.weak(if channel.is_some() {
+                    "Opacity"
+                } else {
+                    "Level"
+                });
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui
+                        .add_sized(
+                            [48., 22.],
+                            egui::DragValue::new(&mut pct).range(0.0..=100.).suffix("%"),
+                        )
+                        .changed()
+                    {
+                        *level = pct / 100.;
+                    }
+                });
+            });
+        }
+        if let Some(choice) = choice {
+            self.begin_edit(true);
+            if let Some(i) = channel {
+                self.panes[i].layer.as_mut().unwrap().color = choice;
             } else {
-                "Level"
-            });
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui
-                    .add_sized(
-                        [66., 22.],
-                        egui::DragValue::new(&mut pct).range(0.0..=100.).suffix("%"),
-                    )
-                    .changed()
-                {
-                    *level = pct / 100.;
-                }
-                if let Some(input) = *cc {
-                    ui.small(format!("CC {}", input.number));
-                }
-            });
-        });
+                self.scene_macros.master.color = choice;
+            }
+            self.finish_edit();
+        }
         let mut inspect = false;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.;
-            let button_width = (ui.available_width() - 4.) * 0.5;
+            let buttons = if channel.is_some() { 3. } else { 2. };
+            let button_width = (ui.available_width() + 4.) / buttons - 4.;
             if let Some(i) = channel {
-                let layer = self.panes[i].layer.as_mut().unwrap();
-                if remote::active(ui) {
-                    let r = ui.add_sized([button_width, 22.], egui::Button::new("Visible"));
-                    remote::target(ui, r.rect, Target::Mix(owner.clone(), Control::Visible));
-                } else if ui
-                    .add_sized(
-                        [button_width, 22.],
-                        egui::Button::selectable(
-                            layer.visible,
-                            if layer.visible { "Visible" } else { "Hidden" },
-                        ),
-                    )
-                    .on_hover_text("Include this layer in Master")
-                    .clicked()
-                {
-                    layer.visible = !layer.visible;
-                }
-            } else {
-                if ui
-                    .add_sized(
-                        [button_width, 22.],
-                        egui::Button::selectable(
-                            self.studio.master_pane.is_some() && !self.studio.master_view,
-                            "Dock",
-                        ),
-                    )
-                    .on_hover_text("Show or hide Master alongside the pane layout")
-                    .clicked()
-                {
-                    if self.studio.master_pane.is_some() && !self.studio.master_view {
-                        self.studio.master_pane = None;
-                    } else {
-                        self.studio.master_pane = Some(Edge::Right);
-                        self.studio.master_view = false;
-                    }
+                mix_switches(
+                    ui,
+                    &self.theme,
+                    self.panes[i].layer.as_mut().unwrap(),
+                    owner.as_deref().unwrap(),
+                    button_width,
+                );
+            } else if ui
+                .add_sized(
+                    [button_width, 22.],
+                    egui::Button::selectable(
+                        self.studio.master_pane.is_some() && !self.studio.master_view,
+                        "Dock",
+                    ),
+                )
+                .on_hover_text("Show or hide Master alongside the pane layout")
+                .clicked()
+            {
+                if self.studio.master_pane.is_some() && !self.studio.master_view {
+                    self.studio.master_pane = None;
+                } else {
+                    self.studio.master_pane = Some(Edge::Right);
+                    self.studio.master_view = false;
                 }
             }
             inspect = ui
@@ -924,134 +899,144 @@ impl SymphosApp {
         if inspect {
             self.inspect_mix(channel);
         }
-        area
     }
 
-    pub(super) fn mixer_dock(&mut self, ui: &mut egui::Ui, rect: Rect) {
-        self.ensure_mix_layers();
-        let gaps = self.appearance.show_panel_gaps;
-        let rect = rect.shrink2(Vec2::new(0., workspace_ui::dock_inset(gaps)));
-        if rect.width() < 32. || rect.height() < 32. {
+    fn session_sources(&self) -> Vec<crate::signals::audio::InputBus> {
+        if !self.studio.session.inputs {
+            return Vec::new();
+        }
+        self.signal_ui
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .bank
+            .audio_inputs
+            .clone()
+    }
+
+    fn session_input(
+        &mut self,
+        ui: &mut egui::Ui,
+        channel: Option<usize>,
+        buses: &[crate::signals::audio::InputBus],
+    ) {
+        let Some(i) = channel else {
+            if ui
+                .add_sized([ui.available_width(), 22.], egui::Button::new("Signals…"))
+                .help_text("Manage the shared audio inputs for these tracks")
+                .clicked()
+            {
+                self.toggle_signals();
+            }
+            return;
+        };
+        if self.panes[i].is_media() {
+            ui.add_sized(
+                [ui.available_width(), 22.],
+                egui::Label::new(RichText::new("Media").weak()),
+            );
             return;
         }
-        let radius = if gaps { 7. } else { 0. };
-        ui.painter()
-            .rect_filled(rect, radius, self.theme.navigation);
-        let content = rect.shrink(1.);
-        let width = 180_f32.min(content.width() * 0.48);
-        let master_rect = Rect::from_min_max(
-            Pos2::new(content.right() - width, content.top()),
-            content.max,
+        let mut inspect = false;
+        let mut next = self.panes[i].audio_input;
+        let response = crate::signals::audio::connection_menu(ui, &mut next, buses, 22., |ui| {
+            ui.separator();
+            if ui
+                .add_enabled(
+                    match self.panes[i].audio_input {
+                        crate::signals::audio::Connection::Main => true,
+                        crate::signals::audio::Connection::Input(id) => {
+                            buses.iter().any(|bus| bus.id == id)
+                        }
+                        crate::signals::audio::Connection::Off => false,
+                    },
+                    egui::Button::new("Inspect input…"),
+                )
+                .clicked()
+            {
+                inspect = true;
+                ui.close();
+            }
+        });
+        #[cfg(test)]
+        ui.data_mut(|d| d.insert_temp(egui::Id::new(("session-input", i)), response.rect));
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, "Track audio input")
+        });
+        if next != self.panes[i].audio_input {
+            self.begin_edit(true);
+            self.panes[i].audio_input = next;
+            self.finish_edit();
+        }
+        if inspect {
+            self.inspect_audio_signal(i);
+        }
+    }
+
+    pub(super) fn session_strips(
+        &mut self,
+        ui: &mut egui::Ui,
+        rect: Rect,
+        columns: crate::scenes::library::TrackColumns,
+        headers: &[crate::scenes::library::TrackHeader],
+    ) {
+        let session = &self.studio.session;
+        let previews =
+            session.mixer_previews_visible() && rect.height() >= session.compact_height();
+        let vertical = session.vertical_faders(rect.height().round());
+        let buses = self.session_sources();
+        let mut panel = ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt("session-strips")
+                .max_rect(rect),
         );
-        let tracks =
-            Rect::from_min_max(content.min, Pos2::new(master_rect.left(), content.bottom()));
-        let mut panel = ui.new_child(egui::UiBuilder::new().max_rect(content).id_salt("mixer"));
-        panel.set_clip_rect(content.intersect(ui.clip_rect()));
         workspace_ui::sidebar_style(&mut panel, &self.theme);
         workspace_ui::dock_style(&mut panel);
-        panel.spacing_mut().item_spacing = Vec2::new(0., 5.);
-        panel.style_mut().override_font_id = Some(FontId::proportional(12.));
-        let mut stack = layers::stack(&self.panes, &self.open_panes());
-        if self.studio.fx_target.is_some_and(|i| !stack.contains(&i)) {
-            self.studio.fx_target = None;
-            self.studio.inspecting_mix = false;
-        }
-        let mut reorder = None;
-        let mut board = panel.new_child(
-            egui::UiBuilder::new()
-                .max_rect(tracks)
-                .id_salt("mix-channels")
-                .layout(Layout::top_down(Align::Min)),
-        );
-        board.set_clip_rect(tracks.intersect(panel.clip_rect()));
-        board
-            .painter()
-            .rect_filled(tracks, 0., board.visuals().extreme_bg_color);
-        egui::ScrollArea::both()
-            .id_salt("mix-scroll")
-            .auto_shrink([false, false])
-            .show(&mut board, |ui| {
-                let h = ui.available_height().max(200.);
-                ui.horizontal_top(|ui| {
-                    for (n, &i) in stack.iter().enumerate() {
-                        let area = ui.push_id(i, |ui| self.strip(ui, Some(i), h, 180.)).inner;
-                        if let Some(payload) =
-                            egui::DragAndDrop::payload::<workspace_ui::DragPayload>(ui.ctx())
-                            && let workspace_ui::DragPayload::Mixer(Some(source)) = *payload
-                            && ui.rect_contains_pointer(area)
-                            && tracks.contains(ui.ctx().pointer_interact_pos().unwrap_or_default())
-                        {
-                            let before =
-                                ui.ctx().pointer_interact_pos().unwrap().x < area.center().x;
-                            let boundary = n + usize::from(!before);
-                            let x = if before { area.left() } else { area.right() };
-                            ui.painter().vline(
-                                x,
-                                area.y_range(),
-                                Stroke::new(2., self.theme.accent),
-                            );
-                            if ui.input(|i| i.pointer.any_released()) {
-                                reorder = Some((source, boundary));
-                            }
-                        }
-                    }
-                    let free = (tracks.right() - ui.next_widget_position().x).max(0.);
-                    let (empty, _) = ui.allocate_exact_size(Vec2::new(free, h), Sense::hover());
-                    if let Some(payload) =
-                        egui::DragAndDrop::payload::<workspace_ui::DragPayload>(ui.ctx())
-                        && let workspace_ui::DragPayload::Mixer(Some(source)) = *payload
-                        && ui.rect_contains_pointer(empty)
-                        && free > 0.
-                    {
-                        ui.painter().vline(
-                            empty.left(),
-                            empty.y_range(),
-                            Stroke::new(2., self.theme.accent),
-                        );
-                        if ui.input(|i| i.pointer.any_released()) {
-                            reorder = Some((source, stack.len()));
-                        }
-                    }
-                });
-            });
-        if let Some((source, boundary)) = reorder
-            && let Some(from) = stack.iter().position(|&i| i == source)
-        {
-            stack.remove(from);
-            stack.insert(
-                boundary
-                    .saturating_sub(usize::from(from < boundary))
-                    .min(stack.len()),
-                source,
+        // Leave the unused drop area on the same surface as the launcher.
+        panel.painter().rect_filled(rect, 0., self.theme.navigation);
+        let master_color = self.mixer_color(None);
+        let mut strip = |area: Rect, clip: Rect, channel: Option<usize>, color: Color32| {
+            let visible = clip.intersect(area).intersect(ui.clip_rect());
+            if !visible.is_positive() {
+                return;
+            }
+            let selected = self.studio.inspecting_mix && self.studio.fx_target == channel;
+            panel.painter().rect_filled(
+                visible,
+                0.,
+                workspace_ui::strip_background(&panel, selected),
             );
-            self.begin_edit(true);
-            self.apply_mixer_order(&stack);
-            self.finish_edit();
-            egui::DragAndDrop::clear_payload(ui.ctx());
+            let mut controls = panel.new_child(
+                egui::UiBuilder::new()
+                    .id_salt(("channel", channel))
+                    .max_rect(area.shrink2(Vec2::new(5., 2.)))
+                    .layout(Layout::top_down(Align::Min)),
+            );
+            controls.set_clip_rect(visible);
+            controls.spacing_mut().item_spacing = Vec2::new(3., 2.);
+            controls.spacing_mut().button_padding.x = 3.;
+            if previews {
+                self.strip_preview(&mut controls, channel);
+            }
+            if self.studio.session.inputs {
+                self.session_input(&mut controls, channel, &buses);
+            }
+            if self.studio.session.mixer {
+                self.mix_controls(&mut controls, channel, color, !vertical);
+            }
+        };
+        let tracks = Rect::from_x_y_ranges(columns.tracks, rect.y_range());
+        for (index, header) in headers.iter().enumerate() {
+            if let Some(i) = header.pane {
+                strip(
+                    Rect::from_x_y_ranges(columns.column(index), rect.y_range()),
+                    tracks,
+                    Some(i),
+                    header.color,
+                );
+            }
         }
-        let mut master = panel.new_child(
-            egui::UiBuilder::new()
-                .id_salt("master-strip")
-                .max_rect(master_rect)
-                .layout(Layout::top_down(Align::Min)),
-        );
-        master.set_clip_rect(master_rect.intersect(panel.clip_rect()));
-        egui::ScrollArea::vertical()
-            .id_salt("master-scroll")
-            .auto_shrink([false, false])
-            .show(&mut master, |ui| {
-                let height = ui.available_height().max(200.);
-                self.strip(ui, None, height, width);
-            });
-        if gaps {
-            workspace_ui::rounded_content_corners(ui, content, radius - 1., self.theme.navigation);
-        }
-        ui.painter().rect_stroke(
-            rect,
-            radius,
-            Stroke::new(1., self.theme.foreground.gamma_multiply(0.22)),
-            egui::StrokeKind::Inside,
-        );
+        let master = Rect::from_x_y_ranges(columns.master, rect.y_range());
+        strip(master, master, None, master_color);
     }
 
     pub(super) fn mix_inspector(&mut self, ui: &mut egui::Ui) {
@@ -1115,7 +1100,10 @@ impl SymphosApp {
                         0.0..=1.,
                         1.,
                     );
-                    ui.checkbox(&mut layer.visible, "Visible in Master");
+                    crate::modules::property_row(ui, "Master mix", |ui| {
+                        let width = (ui.available_width() - 4.) * 0.5;
+                        mix_switches(ui, &self.theme, layer, &id, width);
+                    });
                     ui.separator();
                     ui.strong("Transform");
                     mix_amount(
@@ -1138,16 +1126,9 @@ impl SymphosApp {
             } else {
                 self.output_window_toggle(ui);
                 ui.separator();
-                ui.strong("Output");
-                self.output.format_controls(ui, self.recording.active());
-                let ids = self.open_panes();
-                self.output.routing(
-                    ui,
-                    &self.panes,
-                    &ids,
-                    self.selected_pane,
-                    self.recording.active(),
-                );
+                if ui.button("External display settings…").clicked() {
+                    self.show_output_properties(ui.ctx(), OutputPanel::Display);
+                }
                 ui.separator();
                 mix_amount(
                     ui,

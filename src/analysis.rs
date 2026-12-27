@@ -115,6 +115,8 @@ pub struct AnalysisFrame {
     pub features: Option<Arc<crate::modulation::AudioFeatures>>,
     pub capture_epoch: u64,
     pub sequence: u64,
+    /// End of the PCM window in capture samples, independent of UI/FFT cadence.
+    pub sample_end: u64,
     pub silent_frames: u64,
     pub sample_rate: u32,
     pub channels: u32,
@@ -157,6 +159,7 @@ impl Default for AnalysisFrame {
             features: None,
             capture_epoch: 0,
             sequence: 0,
+            sample_end: 0,
             silent_frames: 0,
             sample_rate: 48_000,
             channels: 2,
@@ -532,6 +535,7 @@ impl Analyzer {
             features,
             capture_epoch: 0,
             sequence,
+            sample_end: 0,
             silent_frames: 0,
             sample_rate,
             channels,
@@ -578,6 +582,7 @@ fn run_analysis(
     let mut available = 0_usize;
     let mut since_analysis = 0_usize;
     let mut sequence = 0_u64;
+    let mut sample_end = 0_u64;
     let mut silent_frames = 0_u64;
     let mut analyzer = Analyzer::new(4096, WindowFunction::Hann);
     let mut capture_epoch = requested_epoch.load(Ordering::Acquire);
@@ -591,6 +596,7 @@ fn run_analysis(
             available = 0;
             since_analysis = 0;
             silent_frames = 0;
+            sample_end = 0;
             analyzer = Analyzer::new(analyzer.size, analyzer.last_window);
             // Discard samples queued before the requested source/analysis reset.
             while consumer.pop().is_ok() {}
@@ -603,6 +609,7 @@ fn run_analysis(
             available = 0;
             since_analysis = 0;
             silent_frames = 0;
+            sample_end = 0;
             analyzer = Analyzer::new(analyzer.size, analyzer.last_window);
         }
         let mut received = 0_usize;
@@ -626,6 +633,7 @@ fn run_analysis(
             received += 1;
         }
 
+        sample_end += received as u64;
         if let Some(tap) = recording {
             tap.submit(recorded, rate);
         }
@@ -650,6 +658,7 @@ fn run_analysis(
                 dropped_samples.load(Ordering::Relaxed),
             );
             frame.capture_epoch = capture_epoch;
+            frame.sample_end = sample_end;
             frame.silent_frames = silent_frames;
             if requested_epoch.load(Ordering::Acquire) != capture_epoch {
                 continue;

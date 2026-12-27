@@ -40,6 +40,7 @@ pub enum Icon {
     Restore,
     Close,
     Stereo,
+    #[cfg(feature = "development")]
     Settings,
     Surface,
     Lines,
@@ -386,18 +387,14 @@ fn paint_glyph(ui: &egui::Ui, rect: Rect, icon: Icon, color: Color32, scale: f32
             line(&[(3.0, 10.0), (17.0, 10.0)]);
         }
         Icon::Inspector | Icon::Browser => {
-            painter.rect_stroke(
-                Rect::from_min_max(p(1.0, 3.0), p(19.0, 17.0)),
-                2.0,
-                stroke,
-                egui::StrokeKind::Inside,
-            );
-            let divider = if matches!(icon, Icon::Browser) {
-                7.0
+            let split = if matches!(icon, Icon::Browser) {
+                7.
             } else {
-                12.0
+                13.
             };
-            line(&[(divider, 3.0), (divider, 17.0)]);
+            for (x, end) in [(1., split - 1.), (split + 1., 19.)] {
+                painter.rect_filled(Rect::from_min_max(p(x, 3.), p(end, 17.)), 0., color);
+            }
         }
         Icon::Media => {
             painter.rect_stroke(
@@ -793,6 +790,7 @@ fn paint_glyph(ui: &egui::Ui, rect: Rect, icon: Icon, color: Color32, scale: f32
             painter.circle_stroke(p(6.0, 10.0), 5.0, stroke);
             painter.circle_stroke(p(14.0, 10.0), 5.0, stroke);
         }
+        #[cfg(feature = "development")]
         Icon::Settings => {
             // Eight teeth share the same outline weight as the toolbar glyphs.
             let points = (0..32)

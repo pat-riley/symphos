@@ -84,7 +84,7 @@ impl Default for Settings {
 impl Settings {
     pub(crate) fn pan_controls(&mut self, ui: &mut Ui, prefix: &str) {
         ui.push_id((prefix, "pan-enabled"), |ui| {
-            ui.checkbox(&mut self.pan, "Enable auto-pan").help_text("Move the framing smoothly around the saved center, independently of auto-orbit and wobble. This moves the view only; particle forces, audio and object positions stay unchanged.");
+            crate::modules::toggle_row(ui,&mut self.pan,"Enable auto-pan").help_text("Move the framing smoothly around the saved center, independently of auto-orbit and wobble. This moves the view only; particle forces, audio and object positions stay unchanged.");
         });
         ui.add_enabled_ui(self.pan, |ui| {
             for (name, value, field, default) in [("Horizontal ±", &mut self.pan_horizontal, "pan_horizontal", 0.1), ("Vertical ±", &mut self.pan_vertical, "pan_vertical", 0.05)] {
@@ -176,7 +176,7 @@ impl Settings {
     }
     pub(crate) fn wobble_controls_keyed(&mut self, ui: &mut Ui, prefix: &str) {
         ui.push_id((prefix, "wobble-enabled"), |ui| {
-            ui.checkbox(&mut self.wobble, "Enable wobble")
+            crate::modules::toggle_row(ui,&mut self.wobble,"Enable wobble")
                 .help_text("Add a smooth figure-eight camera drift. Runs independently with auto-orbit off, or combines with an enabled orbit. Wobble moves the view only; audio and geometry are untouched.");
         });
         ui.add_enabled_ui(self.wobble, |ui| {

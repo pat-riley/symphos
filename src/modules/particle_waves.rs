@@ -180,10 +180,10 @@ impl ParticleWaves {
                 });
                 let layer = &mut s.layers[self.selected_layer];
                 let prefix = format!("layers.{}.", self.selected_layer);
-                ui.checkbox(&mut layer.enabled, "Visible")
+                crate::modules::toggle_row(ui, &mut layer.enabled, "Visible")
                     .help_text("Hide this layer while keeping its transform and style for later.");
                 layer.numeric_controls(ui, "Transform", &prefix);
-                ui.checkbox(&mut layer.custom,"Override shared appearance and motion").help_text("Use this layer's palette, size, density, opacity and motion multipliers. Uncheck to use the shared settings; your overrides are retained.");
+                crate::modules::toggle_row(ui,&mut layer.custom,"Override shared appearance and motion").help_text("Use this layer's palette, size, density, opacity and motion multipliers. Uncheck to use the shared settings; your overrides are retained.");
                 if layer.custom {
                     layer.numeric_controls(ui, "Override", &prefix);
                     palette_control(
@@ -216,7 +216,7 @@ impl ParticleWaves {
         });
         settings_panel(ui, "Signal Response", |ui| {
             settings_group(ui, "Frequency range", |ui| {
-                ui.checkbox(&mut s.frequency.logarithmic,"Logarithmic frequency").help_text("Give bass and treble comparable space. Uncheck for uniform spacing in Hz. Retained history is reprocessed from its measured FFT magnitudes.");
+                crate::modules::toggle_row(ui,&mut s.frequency.logarithmic,"Logarithmic frequency").help_text("Give bass and treble comparable space. Uncheck for uniform spacing in Hz. Retained history is reprocessed from its measured FFT magnitudes.");
                 ui.add(crate::parameter::Parameter::new(&mut s.frequency.min_hz,10.0..=2000.0,20.0).key("frequency.min_hz").logarithmic(true).text("Low Hz")).help_text("Lowest frequency represented by the ribbon. Frequencies outside this range do not drive particle scattering.");
                 ui.add(crate::parameter::Parameter::new(&mut s.frequency.max_hz,2000.0..=24000.0,20000.0).key("frequency.max_hz").logarithmic(true).text("High Hz")).help_text("Highest visible frequency, bounded by the source Nyquist limit. Does not change captured audio.");
             });
@@ -248,7 +248,7 @@ impl ParticleWaves {
         });
         if self.sculptural {
             settings_panel(ui, "Feedback", |ui| {
-                ui.checkbox(&mut s.bloom.feedback_enabled, "Image feedback").help_text("Accumulate and transform previous rendered light. Disable for clean spectrum strands. Feedback is cleared when the viewport is resized or this component is reset.");
+                crate::modules::toggle_row(ui,&mut s.bloom.feedback_enabled,"Image feedback").help_text("Accumulate and transform previous rendered light. Disable for clean spectrum strands. Feedback is cleared when the viewport is resized or this component is reset.");
                 s.bloom.numeric_controls(ui, "Feedback", "bloom.");
             });
         }
@@ -268,16 +268,16 @@ impl ParticleWaves {
                 s.numeric_controls(ui, "Light", "");
             });
             settings_group(ui, "Depth of field", |ui| {
-                ui.checkbox(&mut s.depth_of_field,"Depth of field").help_text("Keep particles near the focus distance crisp and spread nearer or farther particles into soft bokeh discs. Disable for equal sharpness throughout the scene.");
+                crate::modules::toggle_row(ui,&mut s.depth_of_field,"Depth of field").help_text("Keep particles near the focus distance crisp and spread nearer or farther particles into soft bokeh discs. Disable for equal sharpness throughout the scene.");
                 s.numeric_controls(ui, "Focus", "");
             });
         });
         settings_panel(ui, "Camera", |ui| {
             if super::visual_inspector(ui).is_none() {
-                ui.checkbox(&mut s.auto_orbit,"Auto-rotate").help_text("Orbit continuously around the layers at the chosen speed. Manual rotation stops auto-rotate; panning and zoom retain it.");
+                crate::modules::toggle_row(ui,&mut s.auto_orbit,"Auto-rotate").help_text("Orbit continuously around the layers at the chosen speed. Manual rotation stops auto-rotate; panning and zoom retain it.");
             }
-            ui.checkbox(&mut s.orthographic,"Orthographic").help_text("Remove perspective size changes while retaining 3D rotation. Depth of field can still show the focus plane.");
-            ui.checkbox(&mut s.guides,"XYZ reference grid").help_text("Show the world-space ground grid and colored X/Y/Z axes. It follows the same camera as the particles and is hidden by default.");
+            crate::modules::toggle_row(ui,&mut s.orthographic,"Orthographic").help_text("Remove perspective size changes while retaining 3D rotation. Depth of field can still show the focus plane.");
+            crate::modules::toggle_row(ui,&mut s.guides,"XYZ reference grid").help_text("Show the world-space ground grid and colored X/Y/Z axes. It follows the same camera as the particles and is hidden by default.");
             ui.horizontal(|ui| {
                 if super::visual_inspector(ui).is_none() && ui.button("Front").help_text("Look directly across X and Y, centered on the layers. Stops auto-rotate.").clicked() {s.yaw=0.0;s.elevation=0.0;s.roll=0.0;s.auto_orbit=false;}
                 if super::visual_inspector(ui).is_none() && ui.button("Top").help_text("Look down at the XZ plane. Stops auto-rotate.").clicked() {s.yaw=0.0;s.elevation = -std::f32::consts::FRAC_PI_2;s.roll=0.0;s.auto_orbit=false;}

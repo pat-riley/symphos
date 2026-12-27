@@ -785,9 +785,9 @@ impl Milkdrop {
                     Arc::make_mut(p).favorite = favorite;
                 }
             }
-            ui.checkbox(&mut self.settings.autoplay,"Auto play").help_text("Advance through this component’s presets. Turn off to lock the current preset. Does not switch Symphos scenes.");
-            ui.checkbox(&mut self.settings.shuffle, "Shuffle");
-            ui.checkbox(&mut self.settings.favorites_only, "Favorites only");
+            crate::modules::toggle_row(ui,&mut self.settings.autoplay,"Auto play").help_text("Advance through this component’s presets. Turn off to lock the current preset. Does not switch Symphos scenes.");
+            crate::modules::toggle_row(ui, &mut self.settings.shuffle, "Shuffle");
+            crate::modules::toggle_row(ui, &mut self.settings.favorites_only, "Favorites only");
             self.settings.controls(ui, "Presets");
             settings_group_with_default(ui, "Preset assets & editing", false, |ui| {
                 let remaining_bytes = self.remaining_library_bytes();
@@ -1081,6 +1081,7 @@ mod tests {
                         "milkdrop-scene",
                         &mut panes,
                         true,
+                        false,
                     );
                     let bounds =
                         Rect::from_min_size(egui::pos2(1040.0, 0.0), egui::vec2(360.0, 640.0));

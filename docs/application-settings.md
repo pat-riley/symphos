@@ -1,8 +1,7 @@
 # Application Settings
 
-Open Settings with the gear in the main navigation, from the application menu,
-or **Cmd+,** on macOS / **Ctrl+,** on
-Linux. The Preferences submenu opens a specific settings category directly.
+Open Settings from the application menu, or press **Cmd+,** on macOS or
+**Ctrl+,** on Linux. The Preferences submenu opens a specific settings category directly.
 Drag the Settings title bar to move the window; its position is constrained to
 the app viewport. Close with the X, Escape, or a click outside. Settings blocks
 workspace interactions while open, but capture and visualization continue.

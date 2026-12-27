@@ -704,7 +704,7 @@ impl Waterfall {
             });
             super::settings_group(ui, "Auto-orbit", |ui| {
                 let mut enabled = self.auto_orbit;
-                if ui.push_id("auto-orbit-enabled", |ui| ui.checkbox(&mut enabled, "Enable auto-rotation").help_text("Rotate around the waterfall's center. Wobble and auto-pan have independent switches. Manual navigation stops all camera motion at the visible view.")).inner.changed() {
+                if ui.push_id("auto-orbit-enabled", |ui| crate::modules::toggle_row(ui,&mut enabled, "Enable auto-rotation").help_text("Rotate around the waterfall's center. Wobble and auto-pan have independent switches. Manual navigation stops all camera motion at the visible view.")).inner.changed() {
                     if !enabled && !self.motion.wobble && !self.motion.pan {
                         self.stop_camera_motion();
                     } else {
@@ -714,7 +714,7 @@ impl Waterfall {
                 ui.add_enabled_ui(self.auto_orbit, |ui| {
                 self.motion.orbit_controls(ui);
                 ui.add(crate::parameter::Parameter::new(&mut self.orbit_speed, 0.0..=90.0, 10.0).key("orbit_speed").bounds(0.0..=360.0).text("Speed °/s")).help_text("Degrees per second for rotation, or the fastest speed at the middle of a sweep. Wobble has its own enable switch and rate. Changing speed does not reset the motion phase.");
-                ui.checkbox(&mut self.orbit_reverse, "Reverse direction").help_text("Orbit in the opposite direction at the same speed.");
+                crate::modules::toggle_row(ui,&mut self.orbit_reverse,"Reverse direction").help_text("Orbit in the opposite direction at the same speed.");
                 if ui.button("Restart motion").help_text("Return to the saved starting angle and restart the orbit and wobble phases. Keeps all motion settings, zoom, pan and audio history.").clicked() { self.motion_runtime = Default::default(); }
             });
             });
@@ -790,10 +790,10 @@ impl Waterfall {
                 ui.add_space(4.0);
                 match self.mode {
                     RenderMode::Surface => {
-                        ui.checkbox(&mut self.smooth_surface,"Smooth surface").help_text("Interpolate captured spectra in time and round the terrain between frequency bands. Does not change audio analysis.");
-                        ui.checkbox(&mut self.grid, "Surface mesh").help_text("Draw subtle grid lines over the terrain. Also hidden when Show guides is off.");
-                        ui.checkbox(&mut self.surface_walls, "Base walls").help_text("Close the terrain's perimeter down to the fixed floor. Turn off for a floating sheet.");
-                        ui.checkbox(&mut self.surface_floor, "Base floor").help_text("Fill the bottom of the terrain with a flat surface at zero height. Independent of Base walls and the reference Floor grid; visible from underneath or through an open perimeter.");
+                        crate::modules::toggle_row(ui,&mut self.smooth_surface,"Smooth surface").help_text("Interpolate captured spectra in time and round the terrain between frequency bands. Does not change audio analysis.");
+
+                        crate::modules::toggle_row(ui,&mut self.surface_walls,"Base walls").help_text("Close the terrain's perimeter down to the fixed floor. Turn off for a floating sheet.");
+                        crate::modules::toggle_row(ui,&mut self.surface_floor,"Base floor").help_text("Fill the bottom of the terrain with a flat surface at zero height. Independent of Base walls and the reference Floor grid; visible from underneath or through an open perimeter.");
                     }
                     RenderMode::Lines => {
                         ui.push_id("x-line-width", |ui| {
@@ -901,8 +901,8 @@ impl Waterfall {
                                 ui.selectable_value(&mut self.image_mapping, ImageMapping::FrequencyLevel, "Frequency × level");
                             }).response.help_text("Frequency × time lays the whole image across the terrain: left to right is low to high frequency, top to bottom is newest to oldest audio. Frequency × level uses signal height for the image's vertical position, so peaks reveal different parts of the image.");
                     });
-                    ui.checkbox(&mut self.image_flip_x, "Flip horizontal").help_text("Mirror the image across the frequency axis without changing the audio or geometry.");
-                    ui.checkbox(&mut self.image_flip_y, "Flip vertical").help_text("Mirror the image along time, or signal height when using Frequency × level.");
+                    crate::modules::toggle_row(ui,&mut self.image_flip_x,"Flip horizontal").help_text("Mirror the image across the frequency axis without changing the audio or geometry.");
+                    crate::modules::toggle_row(ui,&mut self.image_flip_y,"Flip vertical").help_text("Mirror the image along time, or signal height when using Frequency × level.");
                 } else {
                     self.palette.controls(ui);
                     self.palette.contrast_controls(ui, &mut self.contrast);
@@ -910,16 +910,24 @@ impl Waterfall {
                 self.history.data.settings.level_controls(ui);
             });
             super::settings_group(ui, "Viewport guides", |ui| {
-                ui.checkbox(&mut self.guides, "Show guides").help_text("Master switch: hide floor and surface grids, all axes and labels, navigation hints, and the viewport gizmo. Your individual guide settings are remembered.");
-                ui.add_enabled_ui(self.guides, |ui| {
-                    ui.checkbox(&mut self.floor_grid, "Floor grid").help_text("Reference grid beneath the waterfall.");
+                crate::modules::toggle_row(ui,&mut self.guides,"Show guides").help_text("Master switch: hide floor and surface grids, all axes and labels, navigation hints, and the viewport gizmo. Your individual guide settings are remembered.");
+                if !self.guides {
+                    ui.weak("All grids, axes, labels and the gizmo are hidden.");
+                    return;
+                }
+                ui.weak("Controls all grids, labels and navigation guides.");
+                ui.scope(|ui| {
+                    if self.mode == RenderMode::Surface {
+                        crate::modules::toggle_row(ui,&mut self.grid, "Surface mesh");
+                    }
+                    crate::modules::toggle_row(ui,&mut self.floor_grid,"Floor grid").help_text("Reference grid beneath the waterfall.");
                     self.guide_detail.grid_controls(ui, self.floor_grid, self.axes);
-                    ui.checkbox(&mut self.axes, "Axes & labels").help_text("Frequency, time, and level reference axes. Choose which labels to show below.");
+                    crate::modules::toggle_row(ui,&mut self.axes,"Axes & labels").help_text("Frequency, time, and level reference axes. Choose which labels to show below.");
                     self.guide_detail.label_controls(ui, self.axes);
                     ui.add_enabled_ui(self.axes && self.guide_detail.grid.x_labels, |ui| {
                         self.history.data.settings.label_options(ui);
                     });
-                    ui.checkbox(&mut self.show_gizmo, "Navigation gizmo").help_text("Show the small clickable axis navigator in the viewport. The sidebar camera controls remain available when hidden.");
+                    crate::modules::toggle_row(ui,&mut self.show_gizmo,"Navigation gizmo").help_text("Show the small clickable axis navigator in the viewport. The sidebar camera controls remain available when hidden.");
                 });
             });
         });
@@ -1396,8 +1404,8 @@ fn render_style_picker(ui: &mut egui::Ui, mode: &mut RenderMode) {
                             ),
                         );
                         let icon_rect = Rect::from_center_size(
-                            response.rect.left_center() + Vec2::new(13.0, 0.0),
-                            Vec2::splat(20.0),
+                            response.rect.left_center() + Vec2::new(10.0, 0.0),
+                            Vec2::splat(13.0),
                         );
                         icons::paint(
                             ui,
@@ -1414,8 +1422,8 @@ fn render_style_picker(ui: &mut egui::Ui, mode: &mut RenderMode) {
         })
         .inner;
     let icon_rect = Rect::from_center_size(
-        combo.response.rect.left_center() + Vec2::new(13.0, 0.0),
-        Vec2::splat(20.0),
+        combo.response.rect.left_center() + Vec2::new(10.0, 0.0),
+        Vec2::splat(13.0),
     );
     icons::paint(ui, icon_rect, mode.icon(), ui.visuals().text_color());
     combo.response.help_text(mode.description());

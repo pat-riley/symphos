@@ -463,7 +463,7 @@ impl Flux {
                 "Sparkle",
                 "Individual brightness variation, intensified by highs."
             );
-            ui.checkbox(&mut s.show_cores, "Show attraction points");
+            crate::modules::toggle_row(ui, &mut s.show_cores, "Show attraction points");
             p!(
                 ui,
                 core_size,
@@ -521,7 +521,7 @@ impl Flux {
                             .text(name),
                     );
                 }
-                ui.checkbox(&mut s.show_grid, "XYZ reference grid");
+                crate::modules::toggle_row(ui, &mut s.show_grid, "XYZ reference grid");
             });
 
             p!(
@@ -560,7 +560,7 @@ impl Flux {
                 "Zero is orthographic; higher values emphasize near/far size differences."
             );
             if super::visual_inspector(ui).is_none() {
-                ui.checkbox(&mut s.auto_orbit, "Auto orbit").help_text(
+                crate::modules::toggle_row(ui,&mut s.auto_orbit,"Auto orbit").help_text(
                 "Rotate the view slowly. Manual dragging stops auto orbit at the current angle.",
             );
                 p!(

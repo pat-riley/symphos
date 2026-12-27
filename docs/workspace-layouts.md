@@ -269,7 +269,7 @@ reveal that instrument’s presets. Use the arrows to step through
 compatible looks. A dot beside the name marks edits. The Save icon captures just
 that instrument. Each save gets a fresh, editable name and optional song note.
 
-Open **Scenes** in the bottom bar. Each column holds variations of one instrument.
+Open **Session** in the bottom bar. Each column holds variations of one instrument.
 Drag the header to change its order in Scenes and Mixer. Select a pane and open
 **Macros** to see that instrument’s controls. Click a **Master** row and press
 Cmd/Ctrl+D to insert and launch a copy directly below it. The two rows keep

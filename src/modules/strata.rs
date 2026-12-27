@@ -698,8 +698,8 @@ impl Strata {
                 "Glow",
                 "Soft halos around particles and the strongest surface highlights."
             );
-            ui.checkbox(&mut s.show_layers, "Show membranes");
-            ui.checkbox(&mut s.show_frame, "Show volume frame");
+            crate::modules::toggle_row(ui, &mut s.show_layers, "Show membranes");
+            crate::modules::toggle_row(ui, &mut s.show_frame, "Show volume frame");
         });
         settings_panel(ui, "Camera", |ui| {
             super::settings_group(ui, "Framing", |ui| {
@@ -714,7 +714,7 @@ impl Strata {
                             .text(name),
                     );
                 }
-                ui.checkbox(&mut s.show_grid, "XYZ reference grid");
+                crate::modules::toggle_row(ui, &mut s.show_grid, "XYZ reference grid");
             });
 
             ui.add(
@@ -744,7 +744,7 @@ impl Strata {
                 "Magnification; scrolling over the scene also adjusts zoom."
             );
             if super::visual_inspector(ui).is_none() {
-                ui.checkbox(&mut s.auto_orbit, "Auto orbit").help_text(
+                crate::modules::toggle_row(ui, &mut s.auto_orbit, "Auto orbit").help_text(
                     "Slowly orbit the sculpture. Dragging stops auto orbit at the current angle.",
                 );
                 p!(

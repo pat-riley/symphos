@@ -17,6 +17,12 @@ impl SymphosApp {
         };
         // Resolve routing first. Blanking the last layer must not switch to a fallback pane.
         let single = source.filter(|&i| stack.is_empty() && !self.track_blank(i));
+        // Decide isolation before removing blank tracks. A soloed blank slot
+        // must black out Master, never reveal the rest of the mix.
+        let solo = |&i: &usize| self.panes[i].layer.is_some_and(|layer| layer.solo);
+        if stack.iter().any(solo) {
+            stack.retain(solo);
+        }
         stack.retain(|&i| !self.track_blank(i));
         (stack, single)
     }
@@ -102,7 +108,7 @@ impl SymphosApp {
         if self.studio.master_view
             || self.studio.master_pane.is_some()
             || self.studio.inspecting_mix
-            || self.studio.mixer
+            || self.studio.session.mixer_visible()
             || self
                 .studio
                 .pane_views
@@ -168,20 +174,15 @@ impl SymphosApp {
                 || (self.studio.master_pane.is_some() && self.tiles.is_some())
                 || master_in_pane);
         let clips = editor_visible
-            && self.studio.scenes
+            && self.studio.session.scenes_visible()
             && !self.scene_library.open
             && self.panel_fullscreen.is_none()
             && self.scene_library.view == crate::scenes::library::GridView::Live;
-        let master_visible = large || (editor_visible && self.studio.mixer);
-        self.output.settings(
-            ctx,
-            &self.panes,
-            &ids,
-            self.selected_pane,
-            self.recording.active(),
-        );
-        // Routing settings can open or reconfigure the audience window here.
-        // Use its new target immediately for all previews.
+        let master_visible =
+            large || (editor_visible && self.studio.session.mixer_previews_visible());
+        if std::mem::take(&mut self.output.settings_open) {
+            self.show_output_properties(ctx, OutputPanel::Display);
+        }
         let fps = fps.max(self.output.target_fps());
         self.output.previewing = master_visible && self.output.follow;
         self.output.preview_fps = fps;
@@ -197,7 +198,9 @@ impl SymphosApp {
             ctx,
             &ids,
             frame,
-            editor_visible && self.recording.open,
+            editor_visible
+                && self.output_properties_visible(ctx)
+                && self.studio.output_panel == Some(OutputPanel::Export),
             live,
             fps,
         );
@@ -322,86 +325,6 @@ impl SymphosApp {
             );
         }
         self.render_clips(ctx, frame, clips, live);
-    }
-
-    pub(super) fn export_dock(&mut self, ui: &mut egui::Ui, dock: Rect, frame: &AnalysisFrame) {
-        let show_gaps = self.appearance.show_panel_gaps;
-        let rect = dock.shrink(workspace_ui::dock_inset(show_gaps));
-        if rect.width() < 32. || rect.height() < 32. {
-            return;
-        }
-        ui.painter().rect_filled(
-            rect,
-            if show_gaps { 7.0 } else { 0.0 },
-            self.theme.navigation,
-        );
-        let rect = rect.shrink(10.);
-        let mut child = ui.new_child(egui::UiBuilder::new().id_salt("export-dock").max_rect(rect));
-        child.set_clip_rect(rect.intersect(ui.clip_rect()));
-        let ids = self.open_panes();
-        let wide = rect.width() >= 535.;
-        let mut options = rect;
-        if wide {
-            let width = (rect.width() * 0.32).clamp(310., 380.);
-            options.min.x = rect.right() - width;
-            let mut monitor = rect;
-            monitor.max.x = options.left() - 14.;
-            if rect.height() >= 144. {
-                let mut timeline = monitor;
-                // On wide docks keep the preview at full height and give the
-                // filmstrip its own column. Stack the lanes on smaller screens.
-                if monitor.width() >= 780. && monitor.width() >= monitor.height() * 2.6 {
-                    monitor.max.x =
-                        monitor.left() + (monitor.height() * 16. / 9.).min(monitor.width() * 0.51);
-                    timeline.min.x = monitor.right() + 14.;
-                } else {
-                    timeline.min.y = timeline.bottom() - (rect.height() * 0.36).clamp(74., 134.);
-                    monitor.max.y = timeline.top() - 6.;
-                }
-                self.recording.timeline(&child, timeline, &self.theme);
-            }
-            self.recording.paint_monitor(&mut child, monitor);
-        }
-        let mut controls = child.new_child(
-            egui::UiBuilder::new()
-                .id_salt("export-options")
-                .max_rect(options),
-        );
-        controls.set_clip_rect(options.intersect(child.clip_rect()));
-        workspace_ui::inspector_controls_style(&mut controls, &self.theme);
-        controls.spacing_mut().item_spacing = Vec2::new(8., 3.);
-        let peak =
-            matches!(self.status, AudioStatus::Streaming).then(|| frame.peak[0].max(frame.peak[1]));
-        self.recording.header(
-            &mut controls,
-            !ids.is_empty(),
-            frame.sample_rate,
-            peak,
-            &self.theme,
-        );
-        if !wide && controls.available_height() >= 124. {
-            let height = (controls.available_height() * 0.34).clamp(68., 100.);
-            let (timeline, _) = controls.allocate_exact_size(
-                Vec2::new(controls.available_width(), height),
-                Sense::hover(),
-            );
-            self.recording.timeline(&controls, timeline, &self.theme);
-        }
-        egui::ScrollArea::vertical()
-            .id_salt((
-                "export-scroll",
-                self.recording.busy(),
-                self.recording.has_notice(),
-            ))
-            .auto_shrink([false, false])
-            .show(&mut controls, |ui| {
-                self.recording.controls(ui, &self.panes, &ids, &self.theme);
-                if !wide {
-                    let (rect, _) = ui
-                        .allocate_exact_size(Vec2::new(ui.available_width(), 110.), Sense::hover());
-                    self.recording.paint_monitor(ui, rect);
-                }
-            });
     }
 
     /// Older scenes may have only a few explicitly composed layers. Retain their

@@ -196,7 +196,7 @@ impl SymphosApp {
         }
         let scene_changed = self.scenes.active_scene != snapshot.scenes.active_scene;
         if self.scenes != *snapshot.scenes {
-            if self.studio.scenes
+            if self.studio.session.scenes_visible()
                 && (self.scene_library.row_focus.is_some()
                     || self.scene_library.reveal_row.is_some())
             {

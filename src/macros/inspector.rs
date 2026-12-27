@@ -16,11 +16,12 @@ impl SceneMacros {
         theme: &AppTheme,
         panes: &mut [ModulePane],
         shared: &signals::ui::Shared,
+        project: bool,
     ) -> InspectAction {
         let Some(pane) = panes.first() else {
             return InspectAction::None;
         };
-        let slots = self.slots_for_mut(&pane.target_context());
+        let slots = self.edit_slots_mut(project, &pane.target_context());
         let Some(slot) = slots.get(index) else {
             return InspectAction::None;
         };
@@ -31,7 +32,15 @@ impl SceneMacros {
             Icon::AudioMappings,
             &title,
             "Macro inspector",
-            &format!("{} · Macro {}", pane.display_name(), index + 1),
+            &format!(
+                "{} · Macro {}",
+                if project {
+                    "Project".into()
+                } else {
+                    pane.display_name()
+                },
+                index + 1
+            ),
             "Close the macro inspector",
         )
         .clicked()
@@ -42,13 +51,10 @@ impl SceneMacros {
             let panel = shared.lock().unwrap_or_else(|e| e.into_inner());
             (panel.bank.clone(), panel.snapshot.clone())
         };
-        let target = pane.target_context();
-        let mut components = pane.target_settings(&target).map(|settings| {
-            let mut c =
-                scene::Component::new(0, target, settings, pane.display_name().into_owned());
+        let mut components = scene::components(panes, slots);
+        for c in &mut components {
             c.update_effective(slots, Some(&snapshot));
-            c
-        });
+        }
         let position = slot
             .routes()
             .find_map(|(t, p, r)| {
@@ -61,6 +67,10 @@ impl SceneMacros {
             .unwrap_or(0.);
         let mut action = InspectAction::None;
         let slot = &mut slots[index];
+        let source = slot
+            .signal
+            .and_then(|id| bank.channels.iter().find(|d| d.id == id));
+        let color = slot.display_color(source, slot.channel_tint(ui, theme.accent));
         workspace_ui::inspector_scroll(ui, ("macro-inspector", index), |ui| {
             inspector_section(ui, "Destinations", |ui| {
                 if slot.full() {
@@ -81,10 +91,6 @@ impl SceneMacros {
                 if slot.parameter.is_none() {
                     ui.weak("Choose a parameter or drop its label on the macro.");
                 }
-                let source = slot
-                    .signal
-                    .and_then(|id| bank.channels.iter().find(|d| d.id == id));
-                let color = source.map_or(theme.accent, signals::ui::channel_color);
                 let mut remove = None;
                 let mut edit = None;
                 for (i, (target, p, travel)) in slot.routes().enumerate() {
@@ -307,7 +313,7 @@ impl SceneMacros {
                 property_row(ui, "Color mode", |ui| {
                     let mut automatic = slot.color.is_none();
                     if ui.checkbox(&mut automatic, "Auto").changed() {
-                        let [r, g, b, _] = theme.accent.to_array();
+                        let [r, g, b, _] = color.to_array();
                         slot.color = (!automatic).then_some([r, g, b]);
                     }
                 });
@@ -322,7 +328,7 @@ impl SceneMacros {
                 }
             });
         });
-        if let Some(c) = components {
+        for c in components {
             c.commit(panes);
         }
         action

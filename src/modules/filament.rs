@@ -670,11 +670,11 @@ impl Filament {
         settings_panel(ui, "Appearance", |ui| {
             settings_group(ui, "Threads", |ui| {
                 if s.form == Form::Silk {
-                    ui.checkbox(&mut s.beads,"Glass beads").help_text("Small polished beads travel along the accent threads. Their size follows the corresponding frequency band.");
+                    crate::modules::toggle_row(ui,&mut s.beads,"Glass beads").help_text("Small polished beads travel along the accent threads. Their size follows the corresponding frequency band.");
                 }
-                ui.checkbox(&mut s.fine_strands, "Fine strands")
+                crate::modules::toggle_row(ui,&mut s.fine_strands,"Fine strands")
                     .help_text("Draw threads and their highlights at 45% width for a finer ink-like finish. Preserves your thread width setting.");
-                ui.checkbox(&mut s.dense_weave, "Dense weave")
+                crate::modules::toggle_row(ui,&mut s.dense_weave,"Dense weave")
                     .help_text("Double the number of contours without changing the sculpture's shape. Uses more rendering detail; combine with Fine strands for a tightly woven finish.");
                 p!(
                     ui,

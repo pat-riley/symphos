@@ -30,7 +30,7 @@ impl Recent {
         project_title(&self.path)
     }
 }
-fn project_title(path: &Path) -> String {
+pub(super) fn project_title(path: &Path) -> String {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     name.strip_suffix(".symphos.json")
         .or_else(|| name.strip_suffix(".json"))
@@ -61,6 +61,10 @@ enum Tab {
     Templates,
 }
 
+struct LibraryListing {
+    frame: u64,
+    rows: Vec<(String, PathBuf)>,
+}
 #[derive(Default)]
 pub(super) struct Browser {
     pub open: bool,
@@ -69,6 +73,7 @@ pub(super) struct Browser {
     index: Index,
     migrate: bool,
     recent_menu: Vec<crate::project_menu::RecentProject>,
+    library: Option<LibraryListing>,
     last_refresh: Option<Instant>,
     tab: Tab,
     query: String,
@@ -181,6 +186,7 @@ impl Browser {
         }
     }
     pub(super) fn remember(&mut self, dir: &Path, path: &Path, project: &Project) {
+        self.library = None;
         let path = identity(path);
         self.index.hidden.retain(|hidden| hidden != &path);
         let index = self
@@ -269,6 +275,7 @@ impl Browser {
             .collect();
     }
     pub(super) fn clear_recent(&mut self, dir: &Path) {
+        self.library = None;
         self.index.entries.clear();
         self.available.clear();
         self.textures.clear();
@@ -276,6 +283,7 @@ impl Browser {
         self.persist(dir);
     }
     fn forget(&mut self, dir: &Path, path: &Path) {
+        self.library = None;
         self.index.entries.retain(|entry| entry.path != path);
         self.index.hidden.retain(|hidden| hidden != path);
         self.index.hidden.insert(0, path.to_owned());
@@ -293,12 +301,10 @@ impl Browser {
         }
         self.open = false;
     }
-    fn discover(&mut self, dir: &Path) {
-        // Only scan the app's default Projects directory, one level deep. All
-        // other locations are added through successful Open and Save actions.
-        let mut discovered = Vec::new();
+    fn library_paths(dir: &Path, limit: usize) -> Vec<PathBuf> {
+        let mut paths = Vec::new();
         if let Ok(entries) = std::fs::read_dir(dir.join("Projects")) {
-            for entry in entries.filter_map(Result::ok).take(256) {
+            for entry in entries.filter_map(Result::ok).take(limit) {
                 let path = entry.path();
                 let Ok(kind) = entry.file_type() else {
                     continue;
@@ -317,24 +323,69 @@ impl Browser {
                     continue;
                 }
                 let path = identity(&path);
-                if self.index.hidden.contains(&path)
-                    || self.index.entries.iter().any(|entry| entry.path == path)
-                    || discovered.iter().any(|entry: &Recent| entry.path == path)
-                {
-                    continue;
-                }
-                let opened = std::fs::metadata(&path)
-                    .and_then(|m| m.modified())
-                    .map(time_seconds)
-                    .unwrap_or(0);
-                discovered.push(Recent {
-                    path,
-                    opened,
-                    scene_count: None,
-                    scene_name: None,
-                    preview: None,
-                });
+                paths.push(path);
             }
+        }
+        paths
+    }
+    pub(super) fn project_rows(
+        &mut self,
+        dir: &Path,
+        frame: u64,
+        refresh: bool,
+    ) -> &[(String, PathBuf)] {
+        if refresh
+            || self
+                .library
+                .as_ref()
+                .is_none_or(|list| list.frame + 1 < frame)
+        {
+            self.library = Some(LibraryListing {
+                frame,
+                rows: self.library_projects(dir),
+            });
+        }
+        let listing = self.library.as_mut().unwrap();
+        listing.frame = frame;
+        &listing.rows
+    }
+    fn library_projects(&self, dir: &Path) -> Vec<(String, PathBuf)> {
+        let mut paths = Self::library_paths(dir, usize::MAX);
+        paths.extend(
+            self.index
+                .entries
+                .iter()
+                .filter(|e| e.path.is_file())
+                .map(|e| e.path.clone()),
+        );
+        paths.sort();
+        paths.dedup();
+        let mut projects: Vec<_> = paths.into_iter().map(|p| (project_title(&p), p)).collect();
+        projects.sort_by_cached_key(|(name, _)| name.to_lowercase());
+        projects
+    }
+    fn discover(&mut self, dir: &Path) {
+        // Only scan the app's default Projects directory, one level deep. All
+        // other locations are added through successful Open and Save actions.
+        let mut discovered = Vec::new();
+        for path in Self::library_paths(dir, 256) {
+            if self.index.hidden.contains(&path)
+                || self.index.entries.iter().any(|entry| entry.path == path)
+                || discovered.iter().any(|entry: &Recent| entry.path == path)
+            {
+                continue;
+            }
+            let opened = std::fs::metadata(&path)
+                .and_then(|m| m.modified())
+                .map(time_seconds)
+                .unwrap_or(0);
+            discovered.push(Recent {
+                path,
+                opened,
+                scene_count: None,
+                scene_name: None,
+                preview: None,
+            });
         }
         discovered.sort_by_key(|entry| std::cmp::Reverse(entry.opened));
         self.index.entries.extend(
@@ -1027,7 +1078,12 @@ mod tests {
         let mut browser = Browser::load(&dir.0, true);
         assert!(browser.index.entries.is_empty());
         assert!(path.is_file());
+        assert_eq!(
+            browser.library_projects(&dir.0),
+            vec![("Show".into(), canonical.clone())]
+        );
         browser.remember(&dir.0, &path, &project);
+        assert_eq!(browser.library_projects(&dir.0).len(), 1);
         let mut browser = Browser::load(&dir.0, true);
         assert_eq!(browser.index.entries[0].scene_count, Some(1));
         assert_eq!(browser.index.entries[0].path, canonical);

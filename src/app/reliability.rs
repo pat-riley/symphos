@@ -344,8 +344,11 @@ impl Reliability {
             }
             app.signal_ui.lock().unwrap().show_signals = matches!(phase.dock, Dock::Signals);
             app.scene_macros.open = matches!(phase.dock, Dock::Macros);
-            app.studio.mixer = matches!(phase.dock, Dock::Mixer);
-            app.recording.open = matches!(phase.dock, Dock::Export);
+            app.studio.session.open = matches!(phase.dock, Dock::Mixer);
+            app.studio.session.scenes = false;
+            app.studio.session.mixer_previews = true;
+            app.sidebar_open = matches!(phase.dock, Dock::Export);
+            app.studio.output_panel = app.sidebar_open.then_some(OutputPanel::Export);
             app.dock_height = if id.is_multiple_of(2) { 220. } else { 350. };
             let editor_size = match id / 100 {
                 1 => [960., 680.],

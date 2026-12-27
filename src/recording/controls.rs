@@ -1,5 +1,8 @@
 use super::*;
-use crate::{modules::ModulePane, theme::AppTheme};
+use crate::{
+    modules::{ModulePane, property_row, settings_group, settings_group_with_default},
+    theme::AppTheme,
+};
 use egui::{Color32, Rect, RichText, Ui};
 
 const SIZES: &[(&str, [u32; 2])] = &[
@@ -71,17 +74,28 @@ impl Recorder {
         true
     }
 
-    pub(crate) fn tab_badge(&self, theme: &AppTheme) -> Option<(String, Color32)> {
+    pub(crate) fn completion_badge(&self, theme: &AppTheme) -> Option<(String, Color32)> {
         if self.busy() {
-            return self.badge();
+            return None;
         }
         if self.notice.is_some() && self.file.is_none() {
             return Some(("Failed".into(), theme.error));
         }
         if self.file.is_some() && self.saved_at.is_some_and(|t| t.elapsed().as_secs() < 6) {
-            return Some(("Saved".into(), theme.accent_alt));
+            return Some((
+                "Saved".into(),
+                if self.saved_warning {
+                    theme.warning
+                } else {
+                    theme.accent_alt
+                },
+            ));
         }
         None
+    }
+
+    pub(crate) fn armed(&self) -> bool {
+        self.session.as_ref().is_some_and(|s| s.armed)
     }
 
     pub(crate) fn badge(&self) -> Option<(String, Color32)> {
@@ -95,53 +109,46 @@ impl Recorder {
         })
     }
 
-    pub(crate) fn timeline(&mut self, ui: &Ui, rect: Rect, theme: &AppTheme) {
+    pub(crate) fn format_label(&self) -> String {
+        format!(
+            "{} × {} · {} FPS · MP4",
+            self.size[0], self.size[1], self.fps
+        )
+    }
+
+    fn timeline(&mut self, ui: &Ui, rect: Rect, theme: &AppTheme) {
         let recording = self.active();
         self.timeline.paint(ui, rect, theme, recording);
     }
 
-    pub(crate) fn header(
-        &mut self,
-        ui: &mut Ui,
-        available: bool,
-        rate: u32,
-        peak: Option<f32>,
-        theme: &AppTheme,
-    ) {
+    fn header(&mut self, ui: &mut Ui, peak: Option<f32>, theme: &AppTheme) {
         ui.horizontal(|ui| {
-            // Keep the transport pinned even when the browser leaves very little space.
             let width = ui.available_width();
             let label = if let Some((status, color)) = self.badge() {
                 RichText::new(status).color(color).monospace().strong()
-            } else if self.file.is_some() {
-                RichText::new(format!("Saved · {}", clock(self.timeline.elapsed)))
-                    .color(theme.accent_alt)
-                    .strong()
             } else {
-                RichText::new("Export").strong()
+                RichText::new("Preview").strong()
             };
             if width > 158. {
                 ui.add(egui::Label::new(label).truncate());
             }
-            if ui.available_width() > 180. {
+            if ui.available_width() > 78. {
                 let (color, signal) = match peak {
                     Some(v) if v > 0.0001 => {
                         (theme.accent_alt, format!("{:.1} dB", 20. * v.log10()))
                     }
                     _ => (theme.warning, "No signal".to_string()),
                 };
-                ui.colored_label(color, signal).on_hover_text(
-                    "Input peak before processing. Check Settings → Audio if silent.",
-                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.colored_label(color, signal)
+                })
+                .inner
+                .on_hover_text("Input peak before processing. Check Settings → Audio if silent.");
             }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                self.transport(ui, available, rate);
-            });
         });
-        ui.separator();
     }
 
-    pub(crate) fn paint_monitor(&mut self, ui: &mut Ui, rect: Rect) {
+    fn paint_monitor(&mut self, ui: &mut Ui, rect: Rect) {
         ui.painter().rect_filled(rect, 3., Color32::BLACK);
         if let Some((image, size)) = self.preview() {
             crate::output::paint(ui, image, crate::output::fit(rect, size));
@@ -157,7 +164,20 @@ impl Recorder {
         panes: &[ModulePane],
         ids: &[usize],
         theme: &AppTheme,
+        peak: Option<f32>,
     ) {
+        let width = ui.available_width();
+        self.header(ui, peak, theme);
+        let (preview, _) = ui.allocate_exact_size(
+            egui::vec2(width, (width * 9. / 16.).clamp(96., 224.)),
+            egui::Sense::hover(),
+        );
+        self.paint_monitor(ui, preview);
+        if self.busy() {
+            let (timeline, _) =
+                ui.allocate_exact_size(egui::vec2(width, 94.), egui::Sense::hover());
+            self.timeline(ui, timeline, theme);
+        }
         let source = source_label(panes, self.source_index(panes, ids));
         if let Some(session) = &self.session {
             ui.add(egui::Label::new(RichText::new(source).strong()).truncate());
@@ -180,10 +200,6 @@ impl Recorder {
                     path_label(ui, folder);
                 }
             }
-            ui.weak(format!(
-                "{} × {} · {} FPS · MP4",
-                self.size[0], self.size[1], self.fps
-            ));
             ui.separator();
             if elapsed > 1. && audio == 0 {
                 ui.colored_label(
@@ -235,6 +251,24 @@ impl Recorder {
         if let Some(notice) = &self.notice {
             let mut dismiss = false;
             if let Some(path) = &self.file {
+                crate::modules::inspector_rule(ui);
+                ui.horizontal(|ui| {
+                    ui.colored_label(
+                        theme.accent_alt,
+                        format!("Saved · {}", clock(self.timeline.elapsed)),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.visuals_mut().button_frame = false;
+                        dismiss = crate::icons::sized_button(
+                            ui,
+                            crate::icons::Icon::Close,
+                            false,
+                            18.,
+                            "Dismiss saved take",
+                        )
+                        .clicked();
+                    });
+                });
                 ui.add(
                     egui::Label::new(
                         RichText::new(path.file_name().unwrap_or_default().to_string_lossy())
@@ -243,9 +277,6 @@ impl Recorder {
                     .truncate(),
                 )
                 .on_hover_text(path.display().to_string());
-                if let Some(folder) = path.parent() {
-                    path_label(ui, folder);
-                }
                 ui.horizontal_wrapped(|ui| {
                     #[cfg(target_os = "macos")]
                     if ui.button("Show in Finder").clicked()
@@ -259,9 +290,23 @@ impl Recorder {
                     if ui.button("Copy path").clicked() {
                         ui.ctx().copy_text(path.display().to_string());
                     }
-                    dismiss = ui.small_button("Dismiss").clicked();
                 });
-                ui.small(notice);
+                if self.saved_warning {
+                    ui.colored_label(theme.warning, notice);
+                }
+                egui::CollapsingHeader::new("Take details").show_unindented(ui, |ui| {
+                    if let Some(folder) = path.parent() {
+                        path_label(ui, folder);
+                    }
+                    if !self.saved_warning {
+                        ui.weak(notice);
+                    }
+                    let (timeline, _) = ui.allocate_exact_size(
+                        egui::vec2(ui.available_width(), 94.),
+                        egui::Sense::hover(),
+                    );
+                    self.timeline.paint(ui, timeline, theme, false);
+                });
             } else {
                 ui.colored_label(theme.error, notice);
                 dismiss = ui.small_button("Dismiss").clicked();
@@ -271,14 +316,13 @@ impl Recorder {
                 self.file = None;
                 self.timeline = Default::default();
             }
-            ui.separator();
         }
         if ids.is_empty() {
             ui.weak("Add a visualizer to start recording.");
         }
         self.options(ui, theme, panes, ids, source);
         #[cfg(target_os = "macos")]
-        self.location(ui, theme);
+        settings_group(ui, "Destination", |ui| self.location(ui, theme));
         if !cfg!(target_os = "macos") {
             ui.weak("Live encoding currently requires macOS.");
         }
@@ -294,13 +338,12 @@ impl Recorder {
             }
             path_label(ui, &self.destination.folder);
         });
-        ui.horizontal(|ui| {
-            ui.label("File name");
+        property_row(ui, "File name", |ui| {
             let edit = ui
                 .add(
                     egui::TextEdit::singleline(&mut self.destination.name)
                         .desired_width((ui.available_width() - 42.).max(45.))
-                        .hint_text("Symphos + date and time"),
+                        .hint_text("Automatic"),
                 )
                 .on_hover_text(
                     "Leave blank for an automatic timestamp. Existing names get a number.",
@@ -328,15 +371,10 @@ impl Recorder {
         ids: &[usize],
         source: String,
     ) {
-        let width = (ui.available_width() - 88.).clamp(95., 282.);
-        egui::Grid::new("recording-options")
-            .min_col_width(66.)
-            .num_columns(2)
-            .spacing([12.0, 2.0])
-            .show(ui, |ui| {
-                ui.label("Source");
+        settings_group(ui, "Video", |ui| {
+            property_row(ui, "Source", |ui| {
                 crate::dropdown::ComboBox::from_id_salt("recording-source")
-                    .width(width)
+                    .width(ui.available_width())
                     .selected_text(source)
                     .show_ui(ui, |ui| {
                         ui.selectable_value(&mut self.source, None, "Master")
@@ -348,57 +386,70 @@ impl Recorder {
                                 .on_hover_text("Record this pane before Mixer effects. Audio stays on the selected stereo input.");
                         }
                     });
-                ui.end_row();
-                ui.label("Output size");
+            });
+            property_row(ui, "Output size", |ui| {
                 crate::dropdown::ComboBox::from_id_salt("recording-size")
-                    .width(width)
+                    .width(ui.available_width())
                     .height(360.)
-                    .selected_text(size_label(preset(self.size), self.size))
+                    .selected_text(preset(self.size))
                     .show_ui(ui, |ui| {
                         for &(name, size) in SIZES {
                             ui.selectable_value(&mut self.size, size, size_label(name, size));
                         }
                     });
-                ui.end_row();
-                ui.label("Pixels");
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 5.;
-                    ui.spacing_mut().interact_size.x = ((width - 68.) / 2.).clamp(38., 74.);
-                    pixels(ui, &mut self.size[0], "Width");
-                    ui.weak("×");
-                    pixels(ui, &mut self.size[1], "Height");
-                    if ui
-                        .small_button("Swap")
-                        .on_hover_text("Swap width and height")
-                        .clicked()
-                    {
-                        self.size.swap(0, 1);
-                    }
-                });
-                ui.end_row();
-                ui.label("Frame rate");
+            });
+            property_row(ui, "Pixels", |ui| {
+                ui.spacing_mut().item_spacing.x = 3.;
+                ui.spacing_mut().button_padding.x = 2.;
+                ui.spacing_mut().interact_size.x = ((ui.available_width() - 38.) / 2.).max(37.);
+                pixels(ui, &mut self.size[0], "Width");
+                ui.weak("×");
+                pixels(ui, &mut self.size[1], "Height");
+                if ui
+                    .add_sized([20., 20.], egui::Button::new("↔"))
+                    .on_hover_text("Swap width and height")
+                    .clicked()
+                {
+                    self.size.swap(0, 1);
+                }
+            });
+            property_row(ui, "Frame rate", |ui| {
                 crate::dropdown::ComboBox::from_id_salt("recording-rate")
-                    .width(width)
+                    .width(ui.available_width())
                     .selected_text(format!("{} FPS", self.fps))
                     .show_ui(ui, |ui| {
                         for fps in [30, 60, 120] {
                             ui.selectable_value(&mut self.fps, fps, format!("{fps} FPS"));
                         }
                     });
-                ui.end_row();
-                ui.label("Video codec");
+            });
+        });
+        if !self.valid_canvas() {
+            ui.colored_label(
+                theme.warning,
+                "Use even sides of 64–4096 px and at most 4096 × 2160 pixels total.",
+            );
+        }
+        if self.fps == 120 {
+            ui.colored_label(
+                theme.warning,
+                "QuickTime may offer slow motion at 120 FPS. Choose 60 FPS for normal playback.",
+            );
+        }
+        settings_group_with_default(ui, "Encoding", false, |ui| {
+            property_row(ui, "Video codec", |ui| {
                 crate::dropdown::ComboBox::from_id_salt("recording-codec")
-                    .width(width)
+                    .width(ui.available_width())
                     .selected_text(self.encoding.codec.label())
                     .show_ui(ui, |ui| {
                         for codec in Codec::ALL {
                             ui.selectable_value(&mut self.encoding.codec, codec, codec.label());
                         }
                     });
-                ui.end_row();
-                ui.label("Quality");
+            });
+            property_row(ui, "Quality", |ui| {
                 crate::dropdown::ComboBox::from_id_salt("recording-quality")
-                    .width(width)
+                    .width(ui.available_width())
                     .selected_text(self.encoding.quality.label())
                     .show_ui(ui, |ui| {
                         for quality in Quality::ALL {
@@ -422,9 +473,9 @@ impl Recorder {
                             "Custom bitrate",
                         );
                     });
-                ui.end_row();
-                if let Quality::Custom(rate) = &mut self.encoding.quality {
-                    ui.label("Video target");
+            });
+            if let Quality::Custom(rate) = &mut self.encoding.quality {
+                property_row(ui, "Video target", |ui| {
                     let mut mbps = f64::from(*rate) / 10.;
                     if ui
                         .add(
@@ -439,34 +490,22 @@ impl Recorder {
                     {
                         *rate = (mbps * 10.).round() as u16;
                     }
-                    ui.end_row();
-                }
-            });
-        let bitrate = self.encoding.video_bitrate(self.size, self.fps);
-        let estimate = (bitrate + 256_000) as f64 * 60. / 8e6;
-        ui.weak(format!("{:.1} Mbps video · Stereo AAC · ~{estimate:.0} MB/min", bitrate as f64 / 1e6))
+                });
+            }
+            let bitrate = self.encoding.video_bitrate(self.size, self.fps);
+            let estimate = (bitrate + 256_000) as f64 * 60. / 8e6;
+            ui.weak(format!("{:.1} Mbps · AAC · ~{estimate:.0} MB/min", bitrate as f64 / 1e6))
             .on_hover_text("Estimated from the video target and 256 kbps stereo audio. Actual size varies with motion and detail.");
-        if cfg!(target_os = "macos") {
-            ui.checkbox(&mut self.native_effects, "Full-resolution shaders")
+            if cfg!(target_os = "macos") {
+                ui.checkbox(&mut self.native_effects, "Full-resolution shaders")
                 .on_hover_text("Render supported shaders at the movie dimensions. Turn off to use each visualizer’s quality limit if frames are missed.");
-        }
-        if !self.valid_canvas() {
-            ui.colored_label(
-                theme.warning,
-                "Use even sides of 64–4096 px and at most 4096 × 2160 pixels total.",
-            );
-        }
-        if self.fps == 120 {
-            ui.colored_label(
-                theme.warning,
-                "QuickTime may offer slow motion at 120 FPS. Choose 60 FPS for normal playback.",
-            );
-        }
+            }
+        });
         if !self.native_effects {
             ui.weak("Shader quality limits may soften fine details.");
         }
         if matches!(self.encoding.quality, Quality::Custom(_))
-            && bitrate
+            && self.encoding.video_bitrate(self.size, self.fps)
                 < (Encoding {
                     quality: Quality::Compact,
                     ..self.encoding

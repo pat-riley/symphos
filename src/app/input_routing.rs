@@ -45,6 +45,7 @@ impl SymphosApp {
             self.settings_window.category = settings::Category::Audio;
         }
         if std::mem::take(&mut panel.inspect_requested) {
+            self.studio.output_panel = None;
             self.inspecting_signal = true;
             self.inspecting_macro = None;
             self.sidebar_open = true;
@@ -66,9 +67,8 @@ impl SymphosApp {
         }
         panel.selected = Some(id);
         panel.selected_insert = None;
-        self.studio.scenes = false;
-        self.studio.mixer = false;
-        self.recording.open = false;
+        self.studio.session.open = false;
+        self.studio.output_panel = None;
         panel.show_signals = true;
         self.scene_macros.open = false;
         self.inspecting_signal = true;

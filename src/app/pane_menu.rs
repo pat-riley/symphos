@@ -109,7 +109,7 @@ fn pane_title_with_type(ui: &mut egui::Ui, name: &str, visualizer: Option<&str>)
 impl SymphosApp {
     pub(super) fn begin_channel_rename(&mut self, index: usize) {
         let pane = &self.panes[index];
-        if self.studio.scenes
+        if self.studio.session.open
             && self.panel_fullscreen.is_none()
             && self
                 .scenes
@@ -141,40 +141,40 @@ impl SymphosApp {
             self.studio.rename_channel = None;
             return;
         };
-        if self.studio.mixer && self.panel_fullscreen.is_none() {
-            return; // The mixer strip owns its inline editor.
-        }
         let kind = self.panes[index].visualizer_name();
         let mut save = false;
         let mut cancel = false;
-        let modal = egui::Modal::new(egui::Id::new("rename-visualizer-channel")).show(ctx, |ui| {
-            ui.set_width(320.);
-            ui.heading("Rename channel");
-            ui.label(&*kind);
-            let field = ui.add(
-                egui::TextEdit::singleline(draft)
-                    .hint_text(kind.as_ref())
-                    .char_limit(80)
-                    .desired_width(f32::INFINITY),
-            );
-            if std::mem::take(focus) {
-                field.request_focus();
-            }
-            #[cfg(test)]
-            ui.data_mut(|d| d.insert_temp(egui::Id::new("test-channel-name-input"), field.rect));
-            let valid = draft.trim().is_empty() || workspace::valid_name(draft.trim());
-            let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
-            cancel |= ui.input(|i| i.key_pressed(egui::Key::Escape));
-            ui.horizontal(|ui| {
-                save = valid
-                    && (ui.add_enabled(valid, egui::Button::new("Rename")).clicked() || enter);
-                if ui.button("Use default name").clicked() {
-                    draft.clear();
-                    save = true;
+        let modal = crate::workspace_ui::modal(ctx, egui::Id::new("rename-visualizer-channel"))
+            .show(ctx, |ui| {
+                ui.set_width(320.);
+                ui.heading("Rename channel");
+                ui.label(&*kind);
+                let field = ui.add(
+                    egui::TextEdit::singleline(draft)
+                        .hint_text(kind.as_ref())
+                        .char_limit(80)
+                        .desired_width(f32::INFINITY),
+                );
+                if std::mem::take(focus) {
+                    field.request_focus();
                 }
-                cancel |= ui.button("Cancel").clicked();
+                #[cfg(test)]
+                ui.data_mut(|d| {
+                    d.insert_temp(egui::Id::new("test-channel-name-input"), field.rect)
+                });
+                let valid = draft.trim().is_empty() || workspace::valid_name(draft.trim());
+                let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
+                cancel |= ui.input(|i| i.key_pressed(egui::Key::Escape));
+                ui.horizontal(|ui| {
+                    save = valid
+                        && (ui.add_enabled(valid, egui::Button::new("Rename")).clicked() || enter);
+                    if ui.button("Use default name").clicked() {
+                        draft.clear();
+                        save = true;
+                    }
+                    cancel |= ui.button("Cancel").clicked();
+                });
             });
-        });
         if save && !cancel {
             let name = draft.clone();
             self.studio.rename_channel = None;
@@ -372,9 +372,9 @@ impl SymphosApp {
             item(
                 ui,
                 if visible {
-                    "Hide in Master"
+                    "Mute in Master"
                 } else {
-                    "Show in Master"
+                    "Unmute in Master"
                 },
                 true,
                 Action::Layer,
@@ -540,7 +540,8 @@ impl SymphosApp {
         replacement.restore(&state);
         self.panes[id] = replacement;
         if edge != Edge::Center
-            && (self.studio.mixer || self.panes.iter().any(|pane| pane.layer.is_some()))
+            && (self.studio.session.mixer_visible()
+                || self.panes.iter().any(|pane| pane.layer.is_some()))
         {
             self.ensure_mix_layers();
             self.panes[id].layer.as_mut().unwrap().visible = true;

@@ -35,7 +35,10 @@ pub enum SignalControl {
 pub enum Control {
     Effect(crate::layers::EffectKind),
     Level,
-    Visible,
+    // Preserve the original wire name for saved toggle assignments.
+    #[serde(rename = "Visible", alias = "Mute")]
+    Mute,
+    Solo,
     Scale,
     X,
     Y,
@@ -105,7 +108,10 @@ impl Target {
         match self {
             Self::Tempo => false,
             Self::Signal(_, c) => matches!(c, SignalControl::Mute | SignalControl::Solo),
-            Self::Mix(_, c) => matches!(c, Control::Visible | Control::Bypass | Control::Effect(_)),
+            Self::Mix(_, c) => matches!(
+                c,
+                Control::Mute | Control::Solo | Control::Bypass | Control::Effect(_)
+            ),
             _ => true,
         }
     }
@@ -140,6 +146,7 @@ pub enum Learn {
     Remote(Target),
     Parameter(ParameterContext, ParameterSpec),
     Macro(ParameterContext, usize),
+    ProjectMacro(usize),
 }
 impl Learn {
     pub fn label(&self) -> String {
@@ -153,6 +160,7 @@ impl Learn {
             }
             Self::Remote(t) => t.label(),
             Self::Parameter(_, p) => p.label.clone(),
+            Self::ProjectMacro(i) => format!("Project macro {}", i + 1),
             Self::Macro(_, i) => format!("Macro {}", i + 1),
         }
     }

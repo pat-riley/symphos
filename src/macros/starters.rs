@@ -5,14 +5,7 @@ use crate::modules::ModulePane;
 use scene::SceneMacros;
 use signals::guided::Kind;
 
-const LEGACY_ROLES: [(&str, [u8; 3]); 6] = [
-    ("Drive", [255, 161, 61]),
-    ("Motion", [58, 212, 202]),
-    ("Shape", [188, 148, 255]),
-    ("Spread", [100, 187, 250]),
-    ("Light", [255, 216, 88]),
-    ("Detail", [243, 136, 178]),
-];
+const LEGACY_ROLES: [&str; 6] = ["Drive", "Motion", "Shape", "Spread", "Light", "Detail"];
 
 fn names(kind: ModuleKind) -> &'static [&'static str] {
     use ModuleKind::*;
@@ -259,7 +252,7 @@ fn names(kind: ModuleKind) -> &'static [&'static str] {
 pub(super) fn rename_legacy(slot: &mut Slot, kind: ModuleKind) {
     if let Some(i) = slot.starter.map(usize::from)
         && let Some(name) = names(kind).get(i)
-        && slot.name.as_deref() == Some(LEGACY_ROLES[i].0)
+        && slot.name.as_deref() == Some(LEGACY_ROLES[i])
     {
         slot.name = Some((*name).into());
     }
@@ -729,7 +722,6 @@ impl SceneMacros {
                 continue;
             }
             let name = names(pane.kind)[role];
-            let color = LEGACY_ROLES[role].1;
             let Some(slot) = slots
                 .iter()
                 .position(|s| s.starter == Some(role as u8) && !s.full())
@@ -769,7 +761,6 @@ impl SceneMacros {
             }
             if slot.parameter.is_none() {
                 slot.name = Some(name.into());
-                slot.color = Some(color);
                 slot.depth = 0.2;
             }
             slot.add_destination(&payload, travel);
@@ -807,6 +798,7 @@ mod tests {
             );
             let mut seen = std::collections::HashSet::new();
             for slot in &bank.slots[..count] {
+                assert_eq!(slot.color, None);
                 let mut c = scene::Component::new(
                     0,
                     panes[0].target_context(),

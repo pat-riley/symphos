@@ -279,9 +279,9 @@ impl Spectrogram {
                 self.history.data.settings.level_controls(ui);
             });
             super::settings_group(ui, "Guides", |ui| {
-                ui.checkbox(&mut self.grid, "Grid")
+                crate::modules::toggle_row(ui, &mut self.grid, "Grid")
                     .help_text("Overlay time and frequency reference divisions.");
-                ui.checkbox(&mut self.labels, "Axis labels").help_text(
+                crate::modules::toggle_row(ui,&mut self.labels,"Axis labels").help_text(
                 "Show frequency and time labels. Note names are available under Appearance → Musical labels.",
             );
                 if ui

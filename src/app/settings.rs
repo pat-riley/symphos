@@ -582,13 +582,16 @@ impl SymphosApp {
                 }
                 section(ui, "Controller mappings");
                 self.mapping_settings(ui);
-                let slots = self
-                    .scene_macros
-                    .slots_for(&self.panes[self.selected_pane].target_context());
-                ui.label(format!(
-                    "Macro controllers · {}",
-                    self.panes[self.selected_pane].display_name()
-                ));
+                let pane = &self.panes[self.selected_pane];
+                let (slots, label) = if self.studio.instrument_macros {
+                    (
+                        self.scene_macros.slots_for(&pane.target_context()),
+                        pane.display_name(),
+                    )
+                } else {
+                    (&*self.scene_macros.project, "Project".into())
+                };
+                ui.label(format!("Macro controllers · {label}"));
                 ui.weak("Right-click a parameter or assigned macro and choose Learn MIDI controller, then move a hardware control.");
                 if self.scene_macros.midi.is_empty() && slots.iter().all(|s| s.controller.is_none())
                 {

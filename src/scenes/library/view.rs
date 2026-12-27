@@ -923,11 +923,27 @@ fn empty_state(ui: &mut egui::Ui, preset: bool, search: bool) {
         ui.label(if search {
             "Try another name or clear your search."
         } else if preset {
-            "Choose Save scene in the Scenes tab to capture a scene and all its mappings."
+            "Choose Save scene in Session to capture a scene and all its mappings."
         } else {
             "Create a scene to get started."
         });
     });
+}
+
+/// The same coordinates drive the scrolling clips, fixed track headers and Session strips.
+#[derive(Clone, Copy)]
+pub(crate) struct TrackColumns {
+    pub tracks: egui::Rangef,
+    pub master: egui::Rangef,
+    pub first: f32,
+    pub width: f32,
+    pub pitch: f32,
+}
+impl TrackColumns {
+    pub fn column(self, index: usize) -> egui::Rangef {
+        let x = self.first + index as f32 * self.pitch;
+        egui::Rangef::new(x, x + self.width)
+    }
 }
 
 pub(crate) struct TrackHeader {
@@ -1011,7 +1027,8 @@ impl Library {
         book: &Launcher,
         headers: &[TrackHeader],
         master: Color32,
-    ) -> Option<super::super::Action> {
+        show_rows: bool,
+    ) -> (Option<super::super::Action>, Option<TrackColumns>) {
         use super::super::{
             Action, RowCommand,
             launcher::{COLS, ROWS, cell, row},
@@ -1032,7 +1049,7 @@ impl Library {
             bounds.max - Vec2::new(master_width + gap, 0.),
         );
         if area.width() < 32. || area.height() < 8. {
-            return None;
+            return (None, None);
         }
         let columns = headers.len();
         let track_area = Rect::from_min_max(bounds.min, area.max);
@@ -1047,8 +1064,17 @@ impl Library {
         let height = if mapping || self.view == GridView::Text {
             24.
         } else {
-            let n = (area.height() / 98.).round().clamp(1., 5.);
-            ((area.height() + gap) / n - gap).floor().clamp(64., 128.)
+            // Keep two preview rows usable above the Session strips even on short displays.
+            let min_height = 56.;
+            let min_rows = if area.height() >= 2. * min_height + gap {
+                2.
+            } else {
+                1.
+            };
+            let n = (area.height() / 98.).round().clamp(min_rows, 5.);
+            ((area.height() + gap) / n - gap)
+                .floor()
+                .clamp(min_height, 128.)
         };
         let pitch = height + gap;
         let rows = book
@@ -1064,13 +1090,17 @@ impl Library {
             .ctx()
             .pointer_interact_pos()
             .filter(|p| master_rect.contains(*p));
-        let reveal_row = self.reveal_row.take().filter(|&r| r < rows);
+        let reveal_row = if show_rows {
+            self.reveal_row.take().filter(|&r| r < rows)
+        } else {
+            None
+        };
         let (mut edit_slot, mut edit_track, mut edit_row) = (None, None, None);
         if let Some(edit) = &self.name_edit {
             match &edit.target {
-                NameTarget::Clip(id) => edit_slot = book.slot_of(*id),
+                NameTarget::Clip(id) if show_rows => edit_slot = book.slot_of(*id),
                 NameTarget::Track(id) => edit_track = book.column(id),
-                NameTarget::Row(r) if *r < rows => edit_row = Some(*r),
+                NameTarget::Row(r) if show_rows && *r < rows => edit_row = Some(*r),
                 _ => (),
             }
             if edit_slot.is_none() && edit_track.is_none() && edit_row.is_none() {
@@ -1089,171 +1119,200 @@ impl Library {
         let grid_id = if mapping { "midi-grid" } else { "track-grid" };
         let mut board = ui.new_child(egui::UiBuilder::new().max_rect(area).id_salt(grid_id));
         board.set_clip_rect(area.intersect(ui.clip_rect()));
-        let scroll = egui::ScrollArea::both()
+        // The shared horizontal scroll stays live when folded. Save the vertical
+        // offset before egui clamps it to zero on the first frame without rows.
+        let folded_y = board.id().with("folded-y");
+        let mut scroll_area = egui::ScrollArea::both()
+            .vscroll(show_rows)
+            .min_scrolled_height(0.)
             .auto_shrink([false, false])
-            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
-            .show_viewport(&mut board, |ui, viewport| {
-                let origin = ui.next_widget_position();
-                if let Some(p) = drag_position
-                    && matches!(
-                        egui::DragAndDrop::payload::<crate::workspace_ui::DragPayload>(ui.ctx())
-                            .as_deref(),
-                        Some(crate::workspace_ui::DragPayload::Mixer(Some(_)))
-                    )
-                {
-                    // Keep distant destinations reachable while dragging a header.
-                    let speed =
-                        (24. - (p.x - area.left())).max(0.) - (24. - (area.right() - p.x)).max(0.);
-                    if speed != 0. {
-                        let dt = ui.input(|i| i.stable_dt.min(0.05));
-                        ui.scroll_with_delta_animation(
-                            Vec2::X * speed * 28. * dt,
-                            egui::style::ScrollAnimation::none(),
-                        );
-                        ui.ctx().request_repaint();
-                    }
-                }
-                if let Some(p) = row_pointer
-                    && egui::DragAndDrop::has_payload_of_type::<MasterDrag>(ui.ctx())
-                    && ui.input(|i| i.pointer.primary_down())
-                {
-                    let edge = 24_f32.min(area.height() / 3.);
-                    let speed = (edge - (p.y - area.top())).max(0.)
-                        - (edge - (area.bottom() - p.y)).max(0.);
-                    if speed != 0. {
-                        let dt = ui.input(|i| i.stable_dt.min(0.05));
-                        ui.scroll_with_delta_animation(
-                            Vec2::Y * speed * 24. * dt,
-                            egui::style::ScrollAnimation::none(),
-                        );
-                        ui.ctx().request_repaint();
-                    }
-                }
-                let full_width =
-                    (track_width + if columns < COLS { width } else { 0. }).max(area.width());
-                ui.set_min_size(Vec2::new(full_width, rows as f32 * pitch - gap + footer));
-                if let Some(r) = reveal_row {
-                    let center =
-                        origin + Vec2::new(viewport.center().x, r as f32 * pitch + height * 0.5);
-                    ui.scroll_to_rect_animation(
-                        Rect::from_center_size(center, Vec2::new(1., height)),
-                        None,
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded);
+        if show_rows && let Some(y) = ui.data_mut(|d| d.remove_temp::<f32>(folded_y)) {
+            scroll_area = scroll_area.vertical_scroll_offset(y);
+        }
+        let scroll = scroll_area.show_viewport(&mut board, |ui, viewport| {
+            let origin = ui.next_widget_position();
+            if let Some(p) = drag_position
+                && matches!(
+                    egui::DragAndDrop::payload::<crate::workspace_ui::DragPayload>(ui.ctx())
+                        .as_deref(),
+                    Some(crate::workspace_ui::DragPayload::Mixer(Some(_)))
+                )
+            {
+                // Keep distant destinations reachable while dragging a header.
+                let speed =
+                    (24. - (p.x - area.left())).max(0.) - (24. - (area.right() - p.x)).max(0.);
+                if speed != 0. {
+                    let dt = ui.input(|i| i.stable_dt.min(0.05));
+                    ui.scroll_with_delta_animation(
+                        Vec2::X * speed * 28. * dt,
                         egui::style::ScrollAnimation::none(),
                     );
+                    ui.ctx().request_repaint();
                 }
-                // An inspector rename can target a clip outside the current viewport.
-                if self.name_edit.as_ref().is_some_and(|edit| edit.focus) {
-                    let x = edit_track
-                        .or(edit_slot.map(col))
-                        .map_or(viewport.center().x, |c| {
-                            c as f32 * (width + gap) + width / 2.
-                        });
-                    let y = edit_row
-                        .or(edit_slot.map(row))
-                        .map_or(viewport.center().y, |r| r as f32 * pitch + height / 2.);
-                    ui.scroll_to_rect_animation(
-                        Rect::from_center_size(origin + Vec2::new(x, y), Vec2::new(width, height)),
-                        None,
+            }
+            if let Some(p) = row_pointer
+                && egui::DragAndDrop::has_payload_of_type::<MasterDrag>(ui.ctx())
+                && ui.input(|i| i.pointer.primary_down())
+            {
+                let edge = 24_f32.min(area.height() / 3.);
+                let speed =
+                    (edge - (p.y - area.top())).max(0.) - (edge - (area.bottom() - p.y)).max(0.);
+                if speed != 0. {
+                    let dt = ui.input(|i| i.stable_dt.min(0.05));
+                    ui.scroll_with_delta_animation(
+                        Vec2::Y * speed * 24. * dt,
                         egui::style::ScrollAnimation::none(),
                     );
+                    ui.ctx().request_repaint();
                 }
-                let drop_area = (columns < COLS).then(|| {
-                    Rect::from_min_max(
-                        egui::pos2(origin.x + track_width, ui.clip_rect().top()),
-                        egui::pos2(origin.x + full_width, ui.clip_rect().bottom()),
-                    )
+            }
+            let full_width =
+                (track_width + if columns < COLS { width } else { 0. }).max(area.width());
+            ui.set_min_width(full_width);
+            if !show_rows {
+                // Retain horizontal scrolling for the headers and strips, with no live slots.
+                ui.data_mut(|d| {
+                    d.get_temp_mut_or_insert_with(folded_y, || viewport.min.y);
                 });
-                if let Some(rect) = drop_area {
-                    ui.painter().rect_filled(rect, 0., panel_fill);
-                }
-                let bottom = origin.y + rows as f32 * pitch;
-                if bottom < area.bottom() {
-                    let tail = Rect::from_min_max(
-                        egui::pos2(origin.x, bottom),
-                        egui::pos2(origin.x + full_width, area.bottom()),
-                    );
-                    ui.painter().rect_filled(tail, 0., ui.visuals().panel_fill);
-                    for end in 1..=columns {
-                        ui.painter().vline(
-                            origin.x + end as f32 * (width + gap) - gap / 2.,
-                            tail.y_range(),
-                            Stroke::new(gap, divider),
-                        );
-                    }
-                    if columns < COLS {
-                        let rect = Rect::from_min_max(
-                            egui::pos2(origin.x + track_width, bottom),
-                            tail.max,
-                        );
-                        let response =
-                            ui.interact(rect, ui.id().with("append-below"), Sense::hover());
-                        if let Some(a) =
-                            clip_drop(ui, &response, rect, columns, book, self.dragged_kind)
-                        {
-                            action = Some(a);
-                        }
-                    }
-                }
-                let first = (viewport.min.y / pitch).floor().max(0.) as usize;
-                let last = ((viewport.max.y / pitch).ceil() as usize).min(rows);
-                for r in 0..rows {
-                    let y = origin.y + r as f32 * pitch;
-                    for (c, track) in headers.iter().enumerate() {
-                        let index = cell(c, r);
-                        let rect = Rect::from_min_size(
-                            egui::pos2(origin.x + c as f32 * (width + gap), y),
-                            Vec2::new(width, height),
-                        );
-                        if edit_slot != Some(index)
-                            && self.reveal != Some(index)
-                            && !ui.is_rect_visible(rect)
-                        {
-                            continue;
-                        }
-                        if let Some(a) = self.clip_cell(ui, book, index, rect, track) {
-                            action = Some(a);
-                        }
-                    }
-                    if columns < COLS && (first..last).contains(&r) {
-                        let rect = Rect::from_min_size(
-                            egui::pos2(origin.x + track_width, y),
-                            Vec2::new(full_width - track_width, pitch),
-                        );
-                        let response =
-                            ui.interact(rect, ui.id().with(("add-track", r)), Sense::click());
-                        if response.secondary_clicked() {
-                            response.request_focus();
-                        }
-                        crate::dropdown::context_popup(ui, egui::Popup::context_menu(&response))
-                            .show(|ui| self.view_menu(ui));
-                        #[cfg(test)]
-                        ui.data_mut(|d| d.insert_temp(egui::Id::new(("add-track", r)), rect));
-                        if let Some(a) = clip_drop(
-                            ui,
-                            &response,
-                            rect,
-                            cell(columns, r),
-                            book,
-                            self.dragged_kind,
-                        ) {
-                            action = Some(a);
-                        }
-                    }
-                }
-                if let Some(hint) = drop_area.map(|rect| rect.intersect(ui.clip_rect()))
-                    && hint.width() > 100.
-                    && !egui::DragAndDrop::has_any_payload(ui.ctx())
-                {
-                    ui.painter().text(
-                        hint.center(),
-                        egui::Align2::CENTER_CENTER,
-                        "Drop visualizer here",
-                        FontId::proportional(11.),
-                        ui.visuals().weak_text_color(),
+                if let Some(c) = edit_track {
+                    ui.scroll_to_rect(
+                        Rect::from_min_size(
+                            origin + Vec2::X * c as f32 * (width + gap),
+                            Vec2::new(width, 1.),
+                        ),
+                        None,
                     );
                 }
+                return;
+            }
+            ui.set_min_height(rows as f32 * pitch - gap + footer);
+            if let Some(r) = reveal_row {
+                let center =
+                    origin + Vec2::new(viewport.center().x, r as f32 * pitch + height * 0.5);
+                ui.scroll_to_rect_animation(
+                    Rect::from_center_size(center, Vec2::new(1., height)),
+                    None,
+                    egui::style::ScrollAnimation::none(),
+                );
+            }
+            // An inspector rename can target a clip outside the current viewport.
+            if self.name_edit.as_ref().is_some_and(|edit| edit.focus) {
+                let x = edit_track
+                    .or(edit_slot.map(col))
+                    .map_or(viewport.center().x, |c| {
+                        c as f32 * (width + gap) + width / 2.
+                    });
+                let y = edit_row
+                    .or(edit_slot.map(row))
+                    .map_or(viewport.center().y, |r| r as f32 * pitch + height / 2.);
+                ui.scroll_to_rect_animation(
+                    Rect::from_center_size(origin + Vec2::new(x, y), Vec2::new(width, height)),
+                    None,
+                    egui::style::ScrollAnimation::none(),
+                );
+            }
+            let drop_area = (columns < COLS).then(|| {
+                Rect::from_min_max(
+                    egui::pos2(origin.x + track_width, ui.clip_rect().top()),
+                    egui::pos2(origin.x + full_width, ui.clip_rect().bottom()),
+                )
             });
+            if let Some(rect) = drop_area {
+                ui.painter().rect_filled(rect, 0., panel_fill);
+            }
+            let bottom = origin.y + rows as f32 * pitch;
+            if bottom < area.bottom() {
+                let tail = Rect::from_min_max(
+                    egui::pos2(origin.x, bottom),
+                    egui::pos2(origin.x + full_width, area.bottom()),
+                );
+                ui.painter().rect_filled(tail, 0., ui.visuals().panel_fill);
+                for end in 1..=columns {
+                    ui.painter().vline(
+                        origin.x + end as f32 * (width + gap) - gap / 2.,
+                        tail.y_range(),
+                        Stroke::new(gap, divider),
+                    );
+                }
+                if columns < COLS {
+                    let rect =
+                        Rect::from_min_max(egui::pos2(origin.x + track_width, bottom), tail.max);
+                    let response = ui.interact(rect, ui.id().with("append-below"), Sense::hover());
+                    if let Some(a) =
+                        clip_drop(ui, &response, rect, columns, book, self.dragged_kind)
+                    {
+                        action = Some(a);
+                    }
+                }
+            }
+            let first = (viewport.min.y / pitch).floor().max(0.) as usize;
+            let last = ((viewport.max.y / pitch).ceil() as usize).min(rows);
+            for r in 0..rows {
+                let y = origin.y + r as f32 * pitch;
+                for (c, track) in headers.iter().enumerate() {
+                    let index = cell(c, r);
+                    let rect = Rect::from_min_size(
+                        egui::pos2(origin.x + c as f32 * (width + gap), y),
+                        Vec2::new(width, height),
+                    );
+                    if edit_slot != Some(index)
+                        && self.reveal != Some(index)
+                        && !ui.is_rect_visible(rect)
+                    {
+                        continue;
+                    }
+                    if let Some(a) = self.clip_cell(ui, book, index, rect, track) {
+                        action = Some(a);
+                    }
+                }
+                if columns < COLS && (first..last).contains(&r) {
+                    let rect = Rect::from_min_size(
+                        egui::pos2(origin.x + track_width, y),
+                        Vec2::new(full_width - track_width, pitch),
+                    );
+                    let response =
+                        ui.interact(rect, ui.id().with(("add-track", r)), Sense::click());
+                    if response.secondary_clicked() {
+                        response.request_focus();
+                    }
+                    crate::dropdown::context_popup(ui, egui::Popup::context_menu(&response))
+                        .show(|ui| self.view_menu(ui));
+                    #[cfg(test)]
+                    ui.data_mut(|d| d.insert_temp(egui::Id::new(("add-track", r)), rect));
+                    if let Some(a) = clip_drop(
+                        ui,
+                        &response,
+                        rect,
+                        cell(columns, r),
+                        book,
+                        self.dragged_kind,
+                    ) {
+                        action = Some(a);
+                    }
+                }
+            }
+            if let Some(hint) = drop_area.map(|rect| rect.intersect(ui.clip_rect()))
+                && hint.width() > 100.
+                && !egui::DragAndDrop::has_any_payload(ui.ctx())
+            {
+                ui.painter().text(
+                    hint.center(),
+                    egui::Align2::CENTER_CENTER,
+                    "Drop visualizer here",
+                    FontId::proportional(11.),
+                    ui.visuals().weak_text_color(),
+                );
+            }
+        });
         let offset = scroll.state.offset;
+        let layout = TrackColumns {
+            tracks: area.x_range(),
+            master: master_rect.x_range(),
+            first: bounds.left() - offset.x,
+            width,
+            pitch: width + gap,
+        };
         let mut titles = ui.new_child(
             egui::UiBuilder::new()
                 .id_salt("track-headers")
@@ -1276,10 +1335,8 @@ impl Library {
             }
         }
         for (c, h) in headers.iter().enumerate() {
-            let rect = Rect::from_min_size(
-                bounds.min + Vec2::new(c as f32 * (width + gap) - offset.x, 0.),
-                Vec2::new(width, header),
-            );
+            let rect =
+                Rect::from_x_y_ranges(layout.column(c), bounds.top()..=bounds.top() + header);
             if edit_track != Some(c) && !titles.is_rect_visible(rect) {
                 continue;
             }
@@ -1391,7 +1448,9 @@ impl Library {
             });
             if let Some(index) = h.pane {
                 response.dnd_set_drag_payload(crate::workspace_ui::DragPayload::Mixer(Some(index)));
-                if response.clicked() {
+                if response.double_clicked() {
+                    action = Some(Action::EditTrackName(index));
+                } else if response.clicked() {
                     action = Some(Action::SelectTrack(index));
                 }
             }
@@ -1467,6 +1526,9 @@ impl Library {
             response.on_hover_text("Drag Master onto the canvas to monitor the mix.");
             #[cfg(test)]
             ui.data_mut(|d| d.insert_temp(egui::Id::new("scene-master-header"), head));
+        }
+        if !show_rows {
+            return (action, Some(layout));
         }
         let mut rail = ui.new_child(
             egui::UiBuilder::new()
@@ -1778,7 +1840,7 @@ impl Library {
                 action = Some(Action::EditRow(drag.0, RowCommand::Drop { boundary, copy }));
             }
         }
-        action
+        (action, Some(layout))
     }
     fn clip_cell(
         &mut self,
@@ -2299,7 +2361,9 @@ mod grid_tests {
                         ..Default::default()
                     },
                     |ui| {
-                        action = library.launch_grid(ui, &book, &headers, Color32::GRAY);
+                        action = library
+                            .launch_grid(ui, &book, &headers, Color32::GRAY, true)
+                            .0;
                     },
                 );
                 output.textures_delta.clear();

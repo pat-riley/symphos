@@ -135,6 +135,8 @@ pub struct Layer {
     pub fx: Effects,
     pub order: usize,
     pub visible: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub solo: bool,
     pub opacity: f32,
     pub blend: Blend,
     pub scale: f32,
@@ -149,6 +151,7 @@ impl Default for Layer {
             fx: Default::default(),
             order: 0,
             visible: true,
+            solo: false,
             opacity: 1.,
             blend: Blend::Screen,
             scale: 1.,

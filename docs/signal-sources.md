@@ -17,6 +17,55 @@ connect one or more visualizers. Each visualizer can also select its source in
 its **Driven by** menu. The permanent system-audio strip offers direct routing
 without creating another channel.
 
+### Split a live mix
+
+In **Signals**, open **+ Add channels → Split mix** on the permanent input.
+Choose a part or **All 7 parts**. Right-clicking another audio strip and
+choosing **Split mix** uses that strip's audio output instead. Each new
+channel can have independent filters, mappings and destinations.
+
+- For a snare waveform, choose **Snare** and use **Route audio to…** to pick
+  a waveform or spectrum pane. The pane receives the estimated stereo audio.
+- To pulse a parameter, select **Snare** as the macro's modulation source.
+  The default **Percussive Attacks** detector produces an envelope and hit
+  events. Changing the detector leaves the waveform alone.
+- To keep the whole waveform while tracking snare hits, select the channel
+  and set **To visualizers → Full input**. This bypasses extraction and
+  the channel's audio inserts for visuals. The detector still analyzes the
+  filtered snare estimate. You can also leave a pane on its existing input
+  and map just the control value.
+- **Audio only** in the detector menu bypasses detection and retains settings.
+  Choose a detector to resume modulation.
+
+Kick, Snare and Hi-hats start with attack detection. Bass, Vocals, Guitar
+and Lead start with Loudness. These are overlapping estimates. Short-time
+stereo masks use onset energy, persistence, spectral contrast, center
+position and harmonic peaks. A centered guitar can appear in Vocals and
+Lead. For dependable isolation, send individual tracks directly. Extraction
+adds 1,024 samples (21.3 ms at 48 kHz) before analysis refresh, envelope
+and display delays. The recording soundtrack stays on the main capture.
+
+### Ableton Live on the same Mac
+
+1. In Audio MIDI Setup, create an [Aggregate Device](https://support.apple.com/en-us/102171)
+   with [BlackHole 16ch](https://github.com/ExistentialAudio/BlackHole) first
+   and your monitor output second. Match the sample rates and enable drift
+   correction on devices without a shared hardware clock.
+2. Select the aggregate as Live's output device. Enable the desired stereo
+   pairs in Output Config. Set Main to the physical speakers (usually 17/18
+   in this order). Check the actual channel order in Audio MIDI Setup.
+3. Keep the original tracks going to Main. For each separate feed, create
+   an audio track in Live, set **Audio From** to the original track,
+   **Post Mixer**, **Monitor** to **In**, and **Audio To → Ext. Out** to
+   a unique BlackHole pair. For example, use 1/2 for vocals and 3/4 for
+   snare. Avoid routing the loopback inputs back into those outputs.
+   See [Live routing and I/O](https://www.ableton.com/en/live-manual/12/routing-and-i-o/).
+4. In Symphos, choose **Signals → + Add channels → Interface / DAW inputs**
+   and pick **BlackHole 16ch · 1–4** for those two pairs. Check the meters,
+   rename each strip and route it to a pane or macro. Leave **Full input**
+   on for isolated tracks. For just one input use the capture dropdown on
+   a new audio source.
+
 ### Audio response presets
 
 - **Loudness** follows stereo energy and responds to short rises in music.
@@ -283,7 +332,7 @@ visualizers and modulation targets by stable ID. Version 1 projects open as one
 initial scene, and version 2 projects keep their scene book. Use Save As to
 keep a copy that an older app can open.
 
-The **Scenes** tab recalls signals and visuals together. Each
+Full project scenes recall signals and visuals together. Each
 scene stores its own logical input aliases, signal definitions/IDs/order, component
 instance IDs, pane layout, mappings, inline gradient stops, camera/geometry,
 manual macro values, and analysis configuration. A project stores every scene,
@@ -418,7 +467,7 @@ navbar inspector toggle both retract it.
 
 Each channel remembers its selected tab for the current app session.
 
-The bottom toolbar switches between **Signals**, **Macros**, **Mixer**, and **Export**. Info View sits on the left. Clicking the FPS readout
+The bottom toolbar switches between **Session**, **Signals**, and **Macros**. Recording and display controls are in the top bar. Info View sits on the left. Clicking the FPS readout
 opens the local 30/60/90/120 target selector, shared with Settings. The labeled
 System audio meters on the right show the master capture before Signals inserts
 or channel gain (Audio input/Demo audio is labeled accordingly when selected).

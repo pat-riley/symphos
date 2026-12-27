@@ -9,11 +9,148 @@ struct Import {
     result: std::sync::mpsc::Receiver<Result<crate::modules::ImageAsset, String>>,
 }
 
+/// Local workspace choices survive switching docks without entering a scene snapshot.
+pub(super) struct SessionDock {
+    pub open: bool,
+    pub scenes: bool,
+    pub mixer: bool,
+    pub inputs: bool,
+    pub mixer_previews: bool,
+}
+
+impl Default for SessionDock {
+    fn default() -> Self {
+        Self {
+            open: false,
+            scenes: true,
+            mixer: true,
+            inputs: true,
+            mixer_previews: false,
+        }
+    }
+}
+
+impl SessionDock {
+    const MIN_TRAVEL: f32 = 80.;
+    const MAX_TRAVEL: f32 = 200.;
+    const FOLDED_HEADER: f32 = 42.;
+
+    pub fn scenes_visible(&self) -> bool {
+        self.open && self.scenes
+    }
+    pub fn mixer_visible(&self) -> bool {
+        self.open && self.mixer
+    }
+    pub fn mixer_previews_visible(&self) -> bool {
+        self.mixer_visible() && self.mixer_previews
+    }
+
+    // Each input row uses 22 points plus spacing. A compact mixer has three
+    // such rows; vertical faders get their own travel above the value row.
+    pub fn compact_height(&self) -> f32 {
+        let inputs = if self.inputs { 24. } else { 0. };
+        let mixer = if self.mixer { 74. } else { 0. };
+        let previews = if self.mixer_previews_visible() {
+            52.
+        } else {
+            0.
+        };
+        inputs + mixer + previews
+    }
+
+    pub fn vertical_faders(&self, height: f32) -> bool {
+        self.mixer && height >= self.compact_height() + Self::MIN_TRAVEL
+    }
+
+    fn strip_height(&self, content_height: f32) -> f32 {
+        let compact = self.compact_height();
+        // Leave room for the header, eight text rows and the Add row footer
+        // (or several thumbnail rows) before expanding the faders.
+        let grid = 30. + 8. * 26. + 26.;
+        let available = content_height - grid - 2.;
+        if self.vertical_faders(available) {
+            available.min(compact + Self::MAX_TRAVEL)
+        } else {
+            compact
+        }
+    }
+
+    // Folding the grid preserves the size of the other sections.
+    pub fn collapsed_height(&self, gaps: bool, expanded_height: f32) -> f32 {
+        let inset = if gaps {
+            2. * (workspace_ui::dock_inset(true) + 1.)
+        } else {
+            0.
+        };
+        (Self::FOLDED_HEADER + self.strip_height(expanded_height - inset)).max(74.) + inset
+    }
+
+    fn section_rail(&mut self, ui: &mut egui::Ui, rail: Rect, theme: &AppTheme) {
+        let step = (rail.height() / 3.).min(24.);
+        for (index, (label, icon, shown)) in [
+            ("Scenes", Icon::GridView, &mut self.scenes),
+            ("Inputs", Icon::Waveform, &mut self.inputs),
+            ("Mixer", Icon::Mixer, &mut self.mixer),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let center = rail.center_bottom() - Vec2::Y * (2.5 - index as f32) * step;
+            let rect = Rect::from_center_size(center, Vec2::splat(step.min(22.)));
+            let mut response = ui.interact(
+                rect,
+                ui.id().with(("session-section", label)),
+                Sense::click(),
+            );
+            if response.clicked() {
+                *shown = !*shown;
+                response.mark_changed();
+                ui.ctx().request_repaint();
+            }
+            response.widget_info(|| {
+                egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, *shown, label)
+            });
+            let hover = response.hovered() || response.has_focus();
+            if hover || *shown {
+                let tint = if *shown {
+                    theme.accent
+                } else {
+                    theme.foreground
+                };
+                ui.painter().circle_filled(
+                    center,
+                    10.,
+                    tint.gamma_multiply(if hover { 0.23 } else { 0.12 }),
+                );
+            }
+            icons::browser_icon(
+                ui,
+                rect,
+                icon,
+                if *shown {
+                    theme.accent
+                } else if hover {
+                    theme.foreground
+                } else {
+                    theme.muted
+                },
+            );
+            #[cfg(test)]
+            ui.data_mut(|d| d.insert_temp(egui::Id::new(("session-section", label)), rect));
+            response
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .help_text(format!("{} {label}", if *shown { "Hide" } else { "Show" }));
+        }
+    }
+}
+
 pub(super) struct Studio {
     pub remote: super::remote::Remote,
     pub transport: super::transport::Transport,
     import: Option<Import>,
     pub inspecting_mix: bool,
+    pub instrument_macros: bool,
+    pub output_panel: Option<OutputPanel>,
     pub inspecting_scene: bool,
     pub solo_clip: Option<usize>,
     pub clips: super::scene_clips::LiveClips,
@@ -24,8 +161,7 @@ pub(super) struct Studio {
     pub master_preview: Option<crate::output::Window>,
     pub pane_previews: std::collections::BTreeMap<usize, crate::output::Window>,
     pub master_fraction: f32,
-    pub scenes: bool,
-    pub mixer: bool,
+    pub session: SessionDock,
     pub fx_target: Option<usize>,
     pub learn: Option<(Option<usize>, u64)>,
     pub serial: Option<u64>,
@@ -38,6 +174,8 @@ impl Default for Studio {
             transport: Default::default(),
             import: None,
             inspecting_mix: false,
+            instrument_macros: false,
+            output_panel: None,
             inspecting_scene: false,
             solo_clip: None,
             clips: Default::default(),
@@ -48,8 +186,7 @@ impl Default for Studio {
             master_preview: None,
             pane_previews: Default::default(),
             master_fraction: 0.5,
-            scenes: false,
-            mixer: false,
+            session: Default::default(),
             fx_target: None,
             learn: None,
             serial: None,
@@ -295,13 +432,52 @@ impl SymphosApp {
         self.studio.gradient = draft;
     }
 
-    pub(super) fn scenes_dock(&mut self, ui: &mut egui::Ui, rect: Rect) {
+    pub(super) fn session_dock(&mut self, ui: &mut egui::Ui, rect: Rect) {
         let gaps = self.appearance.show_panel_gaps;
         let panel = rect.shrink2(Vec2::new(0., workspace_ui::dock_inset(gaps)));
+        if panel.width() < 120. || panel.height() < 42. {
+            return;
+        }
         ui.painter()
             .rect_filled(panel, if gaps { 7. } else { 0. }, self.theme.navigation);
-        let content = panel.shrink(if gaps { 1. } else { 0. });
-        if content.width() < 120. || content.height() < 42. {
+        let mut content = panel.shrink(if gaps { 1. } else { 0. });
+        let rail = Rect::from_min_max(content.right_top() - Vec2::X * 28., content.max);
+        content.max.x = rail.left();
+        ui.painter().vline(
+            rail.left(),
+            rail.y_range(),
+            Stroke::new(1., pane_border_color(&self.theme, false)),
+        );
+        self.studio.session.section_rail(ui, rail, &self.theme);
+        self.scenes_dock(ui, content);
+        if gaps {
+            paint_pane_frame(ui, panel, &self.theme, false);
+        }
+    }
+
+    fn scenes_dock(&mut self, ui: &mut egui::Ui, mut content: Rect) {
+        let mixer = self.studio.session.mixer;
+        let scenes = self.studio.session.scenes;
+        let height = if scenes {
+            self.studio.session.strip_height(content.height())
+        } else {
+            content.height() - SessionDock::FOLDED_HEADER
+        };
+        let min_grid = if scenes { 62. } else { 40. };
+        let strips = Rect::from_min_max(
+            Pos2::new(
+                content.left(),
+                (content.bottom() - height).max(content.top() + min_grid + 2.),
+            ),
+            content.max,
+        );
+        if strips.is_positive() {
+            content.max.y = strips.top() - 2.;
+        }
+        if mixer {
+            self.ensure_mix_layers();
+        }
+        if content.width() < 120. || content.height() < 38. {
             return;
         }
         let mut body = ui.new_child(
@@ -334,7 +510,7 @@ impl SymphosApp {
         let original_view = self.scene_library.view;
         let selection = &self.scene_library.clips.ids;
         let count = selection.len();
-        let target = selection.last().copied();
+        let target = selection.last().copied().filter(|_| scenes);
         let menu_rect = Rect::from_min_size(
             content.right_top() - Vec2::new(26., 0.),
             Vec2::new(26., 28.),
@@ -356,7 +532,11 @@ impl SymphosApp {
             },
         );
         crate::dropdown::context_popup(&menu, egui::Popup::menu(&menu_response)).show(|ui| {
-            self.scene_library.view_menu(ui);
+            if scenes {
+                self.scene_library.view_menu(ui);
+            }
+            ui.checkbox(&mut self.studio.session.mixer_previews, "Mixer previews")
+                .on_hover_text("Show live preview monitors above the mixer controls");
             ui.separator();
             if let Some(target) = target {
                 if ui.button("Duplicate selected").clicked() {
@@ -447,10 +627,14 @@ impl SymphosApp {
         self.scene_library.queued_row = self.studio.transport.queued_row();
         self.scene_library.queued = self.studio.transport.queued(grid);
         let selected = self.scene_library.clips.ids.clone();
-        if let Some(a) =
-            self.scene_library
-                .launch_grid(&mut body, grid, &headers, self.mixer_color(None))
-        {
+        let (grid_action, columns) = self.scene_library.launch_grid(
+            &mut body,
+            grid,
+            &headers,
+            self.mixer_color(None),
+            scenes,
+        );
+        if let Some(a) = grid_action {
             action = Some(a);
         } else if selected != self.scene_library.clips.ids
             && !self.scene_library.clips.ids.is_empty()
@@ -474,8 +658,10 @@ impl SymphosApp {
             }
             menu_response.on_hover_text("Scene actions and clip view");
         }
-        if gaps {
-            paint_pane_frame(ui, panel, &self.theme, false);
+        if strips.is_positive()
+            && let Some(columns) = columns
+        {
+            self.session_strips(ui, strips, columns, &headers);
         }
         if original_view != self.scene_library.view
             && let Ok(bytes) = serde_json::to_vec(&self.scene_library.view)

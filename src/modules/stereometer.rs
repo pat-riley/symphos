@@ -150,13 +150,12 @@ impl Stereometer {
                 .help_text("Amount of recent full-rate stereo audio retained in the dot cloud. This does not change analysis rate or capture history.");
             });
             super::settings_group(ui, "Guides", |ui| {
-                ui.checkbox(&mut self.guides, "Projection guides")
-                    .help_text(
-                        "Show the full-scale boundary, center axes, and half-scale reference.",
-                    );
-                ui.checkbox(&mut self.labels, "Axis labels")
+                crate::modules::toggle_row(ui, &mut self.guides, "Projection guides").help_text(
+                    "Show the full-scale boundary, center axes, and half-scale reference.",
+                );
+                crate::modules::toggle_row(ui, &mut self.labels, "Axis labels")
                     .help_text("Label Mid/Side or Left/Right polarity and the correlation scale.");
-                ui.checkbox(&mut self.show_balance, "Balance indicator")
+                crate::modules::toggle_row(ui,&mut self.show_balance,"Balance indicator")
                     .help_text("Show the RMS balance of the visible window from Left through center to Right.");
             });
         });
@@ -212,7 +211,7 @@ impl Stereometer {
 
         settings_panel(ui, "Correlation", |ui| {
             super::settings_group(ui, "Meter", |ui| {
-                ui.checkbox(&mut self.show_correlation, "Correlation meter")
+                crate::modules::toggle_row(ui,&mut self.show_correlation,"Correlation meter")
                     .help_text("Show phase correlation from −1 (opposite polarity) through 0 to +1 (mono-compatible).");
                 ui.add_enabled_ui(self.show_correlation, |ui| {
                     properties_combo(

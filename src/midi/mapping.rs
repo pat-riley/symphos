@@ -171,36 +171,41 @@ impl Controller {
         snapshot: &Snapshot,
         banks: &crate::macros::scene::SceneMacros,
         panes: &mut [ModulePane],
-        selected: usize,
+        selected: Option<usize>,
     ) {
         if !self.initialized || self.serial >= snapshot.serial {
             return;
         }
-        let active = panes[selected].target_context();
+        let active = selected.map(|i| panes[i].target_context());
         let mut writes = Vec::new();
-        for owner in panes
+        for slot in panes
             .iter()
             .map(ModulePane::target_context)
-            .filter(|t| *t != active)
-        {
-            for slot in banks.slots_for(&owner) {
-                let Some(binding) = slot
-                    .controller
+            .filter(|t| Some(t) != active.as_ref())
+            .flat_map(|owner| banks.slots_for(&owner))
+            .chain(
+                active
                     .as_ref()
-                    .filter(|b| snapshot.available(b) && snapshot.changed_since(b, self.serial))
-                else {
-                    continue;
-                };
-                let pos = normalized(snapshot, binding);
-                if snapshot.pickup
-                    && binding.message == Message::ControlChange
-                    && !self.accepts_macro(panes, slot, pos)
-                {
-                    continue;
-                }
-                for (t, p, range) in slot.routes() {
-                    writes.push((t, p.field.clone(), range.value(p, pos)));
-                }
+                    .into_iter()
+                    .flat_map(|_| banks.project.iter()),
+            )
+        {
+            let Some(binding) = slot
+                .controller
+                .as_ref()
+                .filter(|b| snapshot.available(b) && snapshot.changed_since(b, self.serial))
+            else {
+                continue;
+            };
+            let pos = normalized(snapshot, binding);
+            if snapshot.pickup
+                && binding.message == Message::ControlChange
+                && !self.accepts_macro(panes, slot, pos)
+            {
+                continue;
+            }
+            for (t, p, range) in slot.routes() {
+                writes.push((t, p.field.clone(), range.value(p, pos)));
             }
         }
         if writes.is_empty() {
@@ -578,7 +583,7 @@ mod tests {
         let old = panes[0].copy_settings();
         let other = panes[1].copy_settings();
         engine.bytes(7, &[0xb0, 1, 120]);
-        controller.other_banks(&engine.snapshot, &bank, &mut panes, 1);
+        controller.other_banks(&engine.snapshot, &bank, &mut panes, Some(1));
         assert!(panes[0].copy_settings() != old);
         assert!(panes[1].copy_settings() == other);
     }

@@ -1264,15 +1264,18 @@ impl Palette {
                             palette_library(ui, self, &theme, &mut library, true, &query, None);
                         });
                     });
+                let field = picker.response.rect;
+                let strip = Rect::from_min_max(
+                    field.left_bottom() + Vec2::new(3., -3.),
+                    field.right_bottom() - Vec2::new(3., 1.),
+                );
+                paint_gradient(ui, strip, self.gradient(&theme));
                 if picker.inner.is_some() {
                     ui.data_mut(|d| d.insert_temp(query_key, query));
                 } else {
                     ui.data_mut(|d| d.remove::<String>(query_key));
                 }
             });
-            let (preview, _) =
-                ui.allocate_exact_size(Vec2::new(ui.available_width(), 14.0), Sense::hover());
-            paint_gradient(ui, preview, self.gradient(&theme));
         }
         let id = ui.id().with("gradient-editor");
         let mut editor = ui

@@ -38,8 +38,8 @@ impl Settings {
     pub fn controls(&mut self, ui: &mut egui::Ui, enabled: bool, x: &str, y: &str) {
         ui.add_enabled_ui(enabled, |ui| {
             ui.vertical(|ui| {
-                ui.checkbox(&mut self.vertical, "Vertical lines");
-                ui.checkbox(&mut self.horizontal, "Horizontal lines");
+                crate::modules::toggle_row(ui,&mut self.vertical,"Vertical lines");
+                crate::modules::toggle_row(ui,&mut self.horizontal,"Horizontal lines");
             });
             ui.add(Parameter::new(&mut self.x_divisions, 2..=24, 8).key("grid_detail.x_divisions").text(x))
                 .help_text("Major divisions across the displayed range. Changes only the grid; audio processing and trace detail are unchanged.");
@@ -51,8 +51,8 @@ impl Settings {
             ui.add(Parameter::new(&mut self.line_width, 0.3..=2.0, 0.7).key("grid_detail.line_width").text("Grid width px"));
         });
         ui.vertical(|ui| {
-            ui.checkbox(&mut self.x_labels, "Horizontal labels");
-            ui.checkbox(&mut self.y_labels, "Vertical labels");
+            crate::modules::toggle_row(ui, &mut self.x_labels, "Horizontal labels");
+            crate::modules::toggle_row(ui, &mut self.y_labels, "Vertical labels");
         });
     }
     pub fn paint(&self, painter: &Painter, plot: Rect, theme: &AppTheme) {

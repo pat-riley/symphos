@@ -422,8 +422,10 @@ pub fn sidebar_header(
                     .inner
                 })
                 .inner;
-            ui.add_space(2.0);
-            ui.label(RichText::new(metadata).size(11.0).weak());
+            if !metadata.is_empty() {
+                ui.add_space(2.0);
+                ui.label(RichText::new(metadata).size(11.0).weak());
+            }
             close
         })
         .inner
@@ -463,6 +465,7 @@ pub enum BrowserTab {
     User,
     Collection(u8),
     Project,
+    Projects,
     Media,
     Colors,
 }
@@ -838,7 +841,7 @@ impl Manager {
         if let Some(i) = self.delete_collection {
             let mut delete = false;
             let mut cancel = false;
-            let dialog = egui::Modal::new(egui::Id::new("delete-collection")).show(ctx, |ui| {
+            let dialog = crate::workspace_ui::modal(ctx,egui::Id::new("delete-collection")).show(ctx, |ui| {
                 ui.set_width(320.);
                 ui.heading(format!("Delete “{}”?", library::name(storage, i)));
                 ui.label("This removes the collection and its tags. Your presets, media and other collections stay intact.");
@@ -859,46 +862,53 @@ impl Manager {
         }
         if self.presets_open {
             let width = (ctx.content_rect().width() - 72.0).clamp(360.0, 760.0);
-            let response = egui::Modal::new(egui::Id::new("visual-preset-catalog-dialog"))
-                .area(
-                    egui::Modal::default_area(egui::Id::new("visual-preset-catalog-dialog"))
-                        .default_height((ctx.content_rect().height() - 48.).clamp(310., 714.))
-                        .fade_in(false),
-                )
-                .frame(
-                    egui::Frame::popup(&ctx.style_of(ctx.theme()))
-                        .corner_radius(3.0)
-                        .inner_margin(10.0),
-                )
-                .show(ctx, |ui| {
-                    ui.set_width(width);
-                    let base = ui.visuals().window_fill;
-                    let text = ui.visuals().text_color();
-                    let accent = ui.visuals().selection.bg_fill;
-                    let selected_ink = ui.visuals().selection.stroke;
-                    crate::dropdown::popup_style(ui.style_mut(), base, text, accent);
-                    ui.visuals_mut().override_text_color = None;
-                    ui.visuals_mut().selection.bg_fill = accent;
-                    ui.visuals_mut().selection.stroke = selected_ink;
-                    ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
-                    ui.style_mut().override_font_id = Some(FontId::proportional(12.0));
-                    ui.horizontal(|ui| {
-                        ui.strong(if self.scope == Some(Scope::Component) {
-                            "Instrument presets"
-                        } else {
-                            "Layouts & full views"
-                        });
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if icons::sized_button(ui, Icon::Close, false, 24.0, "Close browser")
+            let response =
+                crate::workspace_ui::modal(ctx, egui::Id::new("visual-preset-catalog-dialog"))
+                    .area(
+                        egui::Modal::default_area(egui::Id::new("visual-preset-catalog-dialog"))
+                            .default_height((ctx.content_rect().height() - 48.).clamp(310., 714.))
+                            .fade_in(false),
+                    )
+                    .frame(
+                        egui::Frame::popup(&ctx.style_of(ctx.theme()))
+                            .corner_radius(3.0)
+                            .inner_margin(10.0),
+                    )
+                    .show(ctx, |ui| {
+                        ui.set_width(width);
+                        let base = ui.visuals().window_fill;
+                        let text = ui.visuals().text_color();
+                        let accent = ui.visuals().selection.bg_fill;
+                        let selected_ink = ui.visuals().selection.stroke;
+                        crate::dropdown::popup_style(ui.style_mut(), base, text, accent);
+                        ui.visuals_mut().override_text_color = None;
+                        ui.visuals_mut().selection.bg_fill = accent;
+                        ui.visuals_mut().selection.stroke = selected_ink;
+                        ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+                        ui.style_mut().override_font_id = Some(FontId::proportional(12.0));
+                        ui.horizontal(|ui| {
+                            ui.strong(if self.scope == Some(Scope::Component) {
+                                "Instrument presets"
+                            } else {
+                                "Layouts & full views"
+                            });
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if icons::sized_button(
+                                    ui,
+                                    Icon::Close,
+                                    false,
+                                    24.0,
+                                    "Close browser",
+                                )
                                 .clicked()
-                            {
-                                self.presets_open = false;
-                            }
+                                {
+                                    self.presets_open = false;
+                                }
+                            });
                         });
+                        ui.separator();
+                        actions.extend(self.preset_catalog(ui, storage, selected_kind));
                     });
-                    ui.separator();
-                    actions.extend(self.preset_catalog(ui, storage, selected_kind));
-                });
             if response.should_close() {
                 self.presets_open = false;
             }
@@ -906,8 +916,8 @@ impl Manager {
 
         let mut finish = false;
         if let Some(save) = &mut self.save {
-            let response =
-                egui::Modal::new(egui::Id::new("save-workspace-preset")).show(ctx, |ui| {
+            let response = crate::workspace_ui::modal(ctx, egui::Id::new("save-workspace-preset"))
+                .show(ctx, |ui| {
                     ui.set_width(360.0);
                     ui.heading(match save.scope {
                         Scope::Component => format!("Save {} preset", selected_kind.label()),
@@ -975,48 +985,51 @@ impl Manager {
         }
         finish = false;
         if let Some((id, name, note)) = &mut self.rename {
-            let response =
-                egui::Modal::new(egui::Id::new("manage-workspace-preset")).show(ctx, |ui| {
-                    ui.set_width(320.0);
-                    ui.heading("Manage preset");
-                    ui.add(egui::TextEdit::singleline(name).desired_width(f32::INFINITY));
-                    crate::scenes::note_field(ui, note);
-                    let same_scope = storage
-                        .presets
-                        .iter()
-                        .find(|p| p.id == *id)
-                        .map(|p| p.content.label());
-                    let duplicate = storage.presets.iter().any(|p| {
-                        p.id != *id
-                            && p.name.eq_ignore_ascii_case(name.trim())
-                            && Some(p.content.label()) == same_scope
-                    });
-                    ui.horizontal(|ui| {
-                        if ui
-                            .add_enabled(
-                                workspace::valid_name(name.trim())
-                                    && !duplicate
-                                    && crate::scenes::valid_note(note),
-                                egui::Button::new("Save changes"),
-                            )
-                            .clicked()
-                        {
-                            actions.push(Action::Rename(
-                                id.clone(),
-                                name.trim().into(),
-                                note.trim().into(),
-                            ));
-                            finish = true;
-                        }
-                        if ui.button("Delete…").clicked() {
-                            self.delete = Some(id.clone());
-                            finish = true;
-                        }
-                        if ui.button("Cancel").clicked() {
-                            finish = true;
-                        }
-                    });
+            let response = crate::workspace_ui::modal(
+                ctx,
+                egui::Id::new("manage-workspace-preset"),
+            )
+            .show(ctx, |ui| {
+                ui.set_width(320.0);
+                ui.heading("Manage preset");
+                ui.add(egui::TextEdit::singleline(name).desired_width(f32::INFINITY));
+                crate::scenes::note_field(ui, note);
+                let same_scope = storage
+                    .presets
+                    .iter()
+                    .find(|p| p.id == *id)
+                    .map(|p| p.content.label());
+                let duplicate = storage.presets.iter().any(|p| {
+                    p.id != *id
+                        && p.name.eq_ignore_ascii_case(name.trim())
+                        && Some(p.content.label()) == same_scope
                 });
+                ui.horizontal(|ui| {
+                    if ui
+                        .add_enabled(
+                            workspace::valid_name(name.trim())
+                                && !duplicate
+                                && crate::scenes::valid_note(note),
+                            egui::Button::new("Save changes"),
+                        )
+                        .clicked()
+                    {
+                        actions.push(Action::Rename(
+                            id.clone(),
+                            name.trim().into(),
+                            note.trim().into(),
+                        ));
+                        finish = true;
+                    }
+                    if ui.button("Delete…").clicked() {
+                        self.delete = Some(id.clone());
+                        finish = true;
+                    }
+                    if ui.button("Cancel").clicked() {
+                        finish = true;
+                    }
+                });
+            });
             if response.should_close() {
                 finish = true;
             }
@@ -1026,20 +1039,23 @@ impl Manager {
         }
         finish = false;
         if let Some(id) = &self.delete {
-            let response =
-                egui::Modal::new(egui::Id::new("delete-workspace-preset")).show(ctx, |ui| {
-                    ui.heading("Delete preset?");
-                    ui.label("The current workspace will stay as it is.");
-                    ui.horizontal(|ui| {
-                        if ui.button("Delete preset").clicked() {
-                            actions.push(Action::Delete(id.clone()));
-                            finish = true;
-                        }
-                        if ui.button("Cancel").clicked() {
-                            finish = true;
-                        }
-                    });
+            let response = crate::workspace_ui::modal(
+                ctx,
+                egui::Id::new("delete-workspace-preset"),
+            )
+            .show(ctx, |ui| {
+                ui.heading("Delete preset?");
+                ui.label("The current workspace will stay as it is.");
+                ui.horizontal(|ui| {
+                    if ui.button("Delete preset").clicked() {
+                        actions.push(Action::Delete(id.clone()));
+                        finish = true;
+                    }
+                    if ui.button("Cancel").clicked() {
+                        finish = true;
+                    }
                 });
+            });
             if response.should_close() {
                 finish = true;
             }
@@ -1298,6 +1314,18 @@ pub fn drop_hint(ui: &egui::Ui, rect: Rect, message: &str, accent: Color32) {
     let backing = Rect::from_center_size(rect.center(), size);
     painter.rect_filled(backing, 4.0, Color32::from_black_alpha(225));
     painter.galley(backing.min + Vec2::new(8.0, 5.0), label, Color32::WHITE);
+}
+
+pub(crate) fn modal(ctx: &egui::Context, id: egui::Id) -> egui::Modal {
+    let mut frame = egui::Frame::popup(&ctx.style_of(ctx.theme()))
+        .inner_margin(20)
+        .corner_radius(8.);
+    if ctx.style_of(ctx.theme()).visuals.dark_mode {
+        frame = frame
+            .fill(Color32::from_gray(32))
+            .stroke(Stroke::new(1., Color32::from_gray(73)));
+    }
+    egui::Modal::new(id).frame(frame)
 }
 
 #[cfg(test)]

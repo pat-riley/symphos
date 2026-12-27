@@ -551,7 +551,9 @@ impl Voice {
                 {
                     self.fired = true;
                     self.hold = r.hold_ms / 1000.0;
-                    self.cooldown = (r.hold_ms / 1000.0).max(0.08);
+                    // The Retrigger control allows fast subdivisions down to 20 ms.
+                    self.cooldown =
+                        (r.hold_ms / 1000.0).max(if r.adaptive_response { 0.02 } else { 0.08 });
                     self.stage(Stage::Attack);
                 }
                 self.hold > 0.0

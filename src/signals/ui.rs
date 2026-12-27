@@ -1,3 +1,4 @@
+use super::stems::Part;
 use super::*;
 use crate::help::HoverHelp;
 use crate::{
@@ -465,7 +466,7 @@ impl Panel {
                                 definition,
                                 slot,
                                 self.can_paste(),
-                                self.bank.channels.len() < MAX_SIGNALS,
+                                MAX_SIGNALS.saturating_sub(self.bank.channels.len()),
                                 self.deleted.is_some() || self.deleted_audio.is_some(),
                                 true,
                             ) {
@@ -514,7 +515,7 @@ impl Panel {
                             None,
                             empty_boundary,
                             self.can_paste(),
-                            self.bank.channels.len() < MAX_SIGNALS,
+                            MAX_SIGNALS.saturating_sub(self.bank.channels.len()),
                             self.deleted.is_some() || self.deleted_audio.is_some(),
                             true,
                         ) {
@@ -544,7 +545,7 @@ impl Panel {
             slots.len() as f32 * outputs::STRIP_WIDTH > mixer_output.inner_rect.width()
                 || mixer_output.content_size.x <= mixer_output.inner_rect.width()
         );
-        let (selected, settings) = master::strip(
+        let (selected, settings, add) = master::strip(
             ui,
             master_rect,
             frame,
@@ -552,7 +553,9 @@ impl Panel {
             theme.accent,
             panes,
             ids,
+            MAX_SIGNALS.saturating_sub(self.bank.channels.len()),
         );
+        action = add.or(action);
         if selected {
             self.act(StripAction::Select(MASTER_ID));
         }
@@ -572,7 +575,7 @@ impl Panel {
                     None,
                     0,
                     self.can_paste(),
-                    self.bank.channels.len() < MAX_SIGNALS,
+                    MAX_SIGNALS.saturating_sub(self.bank.channels.len()),
                     self.deleted.is_some() || self.deleted_audio.is_some(),
                     true,
                 ) {
@@ -759,6 +762,32 @@ impl Panel {
         }
     }
 
+    // Build the whole group before publishing a new bank to the worker.
+    fn add_inputs<T>(
+        &mut self,
+        boundary: usize,
+        inputs: impl IntoIterator<Item = T>,
+        mut add: impl FnMut(&mut Bank, T) -> Option<u64>,
+    ) {
+        let mut bank = self.bank.clone();
+        let mut first = None;
+        for (offset, input) in inputs.into_iter().enumerate() {
+            let Some(id) = add(&mut bank, input) else {
+                return;
+            };
+            first.get_or_insert(id);
+            bank.insert_channel(id, (boundary + offset).min(bank.slots.len()));
+        }
+        if first.is_some() {
+            bank.sync_audio_channels();
+            self.bank = bank;
+            self.selected = first;
+            self.selected_insert = None;
+            self.inspect_requested = true;
+            self.reveal_selected = true;
+        }
+    }
+
     fn act(&mut self, action: StripAction) {
         match action {
             StripAction::InspectEffect(id, insert) => {
@@ -937,6 +966,44 @@ impl Panel {
                 if let Some(b) = self.bank.audio_inputs.iter_mut().find(|b| b.id == id) {
                     b.color = Some(color);
                 }
+            }
+            StripAction::SplitMix(part, source, boundary) => {
+                let parts = part
+                    .as_ref()
+                    .map_or(Part::ALL.as_slice(), std::slice::from_ref);
+                self.add_inputs(boundary, parts.iter().copied(), |bank, part| {
+                    bank.add_part(part, source)
+                });
+            }
+            StripAction::AddPairs(device, count, boundary) => {
+                let pairs = (0..count.min(device.channels / 2))
+                    .map(|i| crate::audio::HardwareInput {
+                        device: device.uid.clone(),
+                        left: i * 2,
+                        right: i * 2 + 1,
+                    })
+                    .filter(|p| {
+                        !self
+                            .bank
+                            .audio_inputs
+                            .iter()
+                            .any(|b| b.hardware.as_ref() == Some(p))
+                    })
+                    .collect::<Vec<_>>();
+                self.add_inputs(boundary, pairs, |bank, input| {
+                    let id = bank.add_source(Input::System)?;
+                    let d = bank.channels.last_mut()?;
+                    d.set_signal_kind(crate::signals::guided::Kind::Loudness);
+                    let name: String = device
+                        .name
+                        .chars()
+                        .filter(|c| !c.is_control())
+                        .take(64)
+                        .collect();
+                    d.name = format!("{}/{} · {}", input.left + 1, input.right + 1, name);
+                    bank.audio_inputs.iter_mut().find(|b| b.id == id)?.hardware = Some(input);
+                    Some(id)
+                });
             }
             StripAction::AddGuided(kind, boundary) => {
                 if let Some(id) = self.bank.add_source(Input::System) {
@@ -1492,6 +1559,8 @@ enum StripAction {
     Color(u64, [u8; 3]),
     AddAt(Method, usize),
     AddAudioAt(usize),
+    SplitMix(Option<Part>, audio::Connection, usize),
+    AddPairs(crate::audio::HardwareDevice, u32, usize),
     AddGuided(crate::signals::guided::Kind, usize),
     InspectEffect(u64, u64),
     AddEffect(u64, usize, crate::signals::inserts::Effect),
@@ -1589,15 +1658,70 @@ const CHANNEL_SWATCHES: [[[u8; 3]; 14]; 5] = [
     ],
 ];
 
+fn source_menus(
+    ui: &mut egui::Ui,
+    d: Option<&Definition>,
+    boundary: usize,
+    space: usize,
+) -> Option<StripAction> {
+    let mut action = None;
+    let upstream = d.filter(|d| d.input == Input::System);
+    ui.menu_button("Split mix", |ui| {
+        let source = upstream.map_or(audio::Connection::Main, |d| audio::Connection::Input(d.id));
+        ui.weak(format!(
+            "Estimates from {}",
+            upstream.map_or_else(|| audio::default_source_label(ui.ctx()), |d| d.name.clone())
+        ));
+        if ui
+            .add_enabled(space >= Part::ALL.len(), egui::Button::new("All 7 parts"))
+            .clicked()
+        {
+            action = Some(StripAction::SplitMix(None, source, boundary));
+            ui.close();
+        }
+        crate::dropdown::menu_separator(ui);
+        for p in Part::ALL {
+            if ui.button(p.label()).help_text(p.hint()).clicked() {
+                action = Some(StripAction::SplitMix(Some(p), source, boundary));
+                ui.close();
+            }
+        }
+    });
+    ui.menu_button("Interface / DAW inputs", |ui| {
+        let devices = audio::devices(ui.ctx());
+        if devices.iter().all(|d| d.channels < 2) {
+            ui.weak("No stereo inputs detected");
+        } else {
+            ui.weak("Add stereo pairs from one device");
+        }
+        for device in devices.into_iter().filter(|d| d.channels >= 2) {
+            let max = (device.channels / 2).min(8);
+            for count in 1..=max {
+                if count != max && ![2, 4].contains(&count) {
+                    continue;
+                }
+                let label = format!("{} · 1–{}", device.name, count * 2);
+                let button = ui.add_enabled(count as usize <= space, egui::Button::new(label));
+                if button.help_text("Send Live tracks to these outputs on a loopback device. Existing stereo pairs are skipped.").clicked() {
+                    action = Some(StripAction::AddPairs(device.clone(), count, boundary));
+                    ui.close();
+                }
+            }
+        }
+    });
+    action
+}
+
 fn channel_menu(
     ui: &mut egui::Ui,
     d: Option<&Definition>,
     slot: usize,
     can_paste: bool,
-    can_create: bool,
+    space: usize,
     can_undo: bool,
     show_add: bool,
 ) -> Option<StripAction> {
+    let can_create = space > 0;
     ui.set_min_width(190.0);
     let mut action = None;
     if let Some(d) = d {
@@ -1646,6 +1770,9 @@ fn channel_menu(
             if ui.button("New audio source").clicked() {
                 action = Some(StripAction::AddAudioAt(boundary));
                 ui.close();
+            }
+            if let Some(new) = source_menus(ui, d, boundary, space) {
+                action = Some(new);
             }
             if ui.button("New LFO").clicked() {
                 action = Some(StripAction::AddAt(Method::Lfo, boundary));
@@ -2336,6 +2463,16 @@ fn source_choices(ui: &mut egui::Ui, bank: &mut Bank, selected: &mut Option<u64>
                 ui.close();
             }
         }
+        ui.menu_button("New part response", |ui| {
+            for p in Part::ALL {
+                if ui.button(p.label()).help_text(p.hint()).clicked()
+                    && let Some(id) = bank.add_part(p, audio::Connection::Main)
+                {
+                    *selected = Some(id);
+                    ui.close();
+                }
+            }
+        });
         ui.menu_button("New audio response", |ui| {
             for kind in super::guided::Kind::ALL
                 .into_iter()
@@ -2977,6 +3114,33 @@ mod tests {
             assert_eq!(panel.bank, original);
         }
     }
+    #[test]
+    fn split_mix_and_daw_pairs_create_ordered_routable_signals() {
+        let mut panel = Panel::default();
+        let device = crate::audio::HardwareDevice {
+            uid: "loopback".into(),
+            name: "BlackHole 16ch".into(),
+            channels: 16,
+        };
+        for _ in 0..2 {
+            panel.act(StripAction::AddPairs(device.clone(), 8, 0));
+        }
+        assert_eq!(panel.bank.channels.len(), 8);
+        for (i, b) in panel.bank.audio_inputs.iter().enumerate() {
+            let hw = b.hardware.as_ref().unwrap();
+            assert_eq!((hw.left, hw.right), (2 * i as u32, 2 * i as u32 + 1));
+            assert_eq!(hw.device, device.uid);
+        }
+        let input = audio::Connection::Input(panel.bank.channels[0].id);
+        panel.act(StripAction::SplitMix(None, input, 1));
+        for (d, p) in panel.bank.channels[1..8].iter().zip(Part::ALL) {
+            assert_eq!(d.part, Some(p));
+            assert_eq!(d.audio_input, input);
+            assert_eq!(d.signal_kind(), p.detector());
+        }
+        assert!(panel.bank.valid());
+    }
+
     #[test]
     fn vacant_project_slots_collapse_and_blank_workspace_can_create_a_channel() {
         fn render(

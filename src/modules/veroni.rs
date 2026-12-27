@@ -464,7 +464,7 @@ impl Veroni {
         });
         settings_panel(ui, "Appearance", |ui| {
             s.palette.controls(ui);
-            ui.checkbox(&mut s.show_cells, "Cell outlines");
+            crate::modules::toggle_row(ui, &mut s.show_cells, "Cell outlines");
             param!(
                 ui,
                 edge_width,
@@ -493,7 +493,7 @@ impl Veroni {
                 "Cell tint",
                 "Subtle translucent color inside each cell."
             );
-            ui.checkbox(&mut s.show_points, "Moving points");
+            crate::modules::toggle_row(ui, &mut s.show_points, "Moving points");
             param!(
                 ui,
                 wake,
@@ -522,7 +522,7 @@ impl Veroni {
                 "Glow",
                 "Soft layered halos around points and cell edges."
             );
-            ui.checkbox(&mut s.show_links, "Point connections");
+            crate::modules::toggle_row(ui, &mut s.show_links, "Point connections");
             param!(
                 ui,
                 link_opacity,

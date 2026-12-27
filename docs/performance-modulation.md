@@ -1,9 +1,17 @@
 # Assignable performance macros
 
-Select a pane to see its instrument’s twelve macro slots. Two panes using
-the same visualizer have independent knobs. A knob can move up to 32
-parameters of that instrument. Audio and LFO modulation on other panes
-continues while you edit the selected instrument.
+**Macros** opens on **Project**. Its twelve knobs can each move up to 32 numeric
+parameters across visualizers. Select a different pane to reach its controls
+while keeping the same knob armed. Each strip names the first target.
+Click its header to see every destination, adjust ranges or add another one.
+
+An automatic color follows the connected signal. A manual knob follows its
+first visualizer’s track color. Choose a custom color in the macro inspector
+to override both. Project mappings stay in place when you launch clips.
+
+Select **Instrument** to see the current visualizer’s twelve local slots,
+including its starter controls. Two copies of a visualizer have independent
+instrument knobs. Both banks keep working as you switch between them.
 
 ## Playing the starter macros
 
@@ -30,7 +38,7 @@ space. Editing a starter’s destinations or range turns it into a custom knob.
 New instruments leave those custom knobs alone.
 
 Right-click an assigned knob and choose **Learn MIDI controller…**. Move an
-absolute control on an enabled input. Macro MIDI follows the selected pane.
+absolute control on an enabled input. MIDI controls keep driving their assigned knobs as you switch banks.
 Direct parameter mappings stay attached to their original pane. A learned
 macro binding travels with its knob when
 reordered and drives all its destinations, including reversed ranges. Audio
@@ -70,11 +78,11 @@ contributions add.
 
 ## Showing and hiding
 
-Use **Cmd-B** on Mac or **Ctrl-B** on Linux/Windows, or the **Macros** button in the
+Use **Cmd-Shift-M** on Mac or **Ctrl-Shift-M** on Linux/Windows, or the **Macros** button in the
 bottom toolbar. Cmd-K/Ctrl-K continues to open keyboard shortcuts. Shortcuts do
 not fire while editing text or using a modal/menu.
 
-Macro visibility and assignments are saved with projects and full-view presets.
+Save the project to keep both banks. Full-view presets carry the instrument banks.
 Device selection and GUI skin preferences remain local. No audio samples,
 particle state, detector histories, or instantaneous modulation values are saved.
 
@@ -104,8 +112,7 @@ Parameters such as particle count and pattern seed retain their normal effects.
 Existing named artistic source assignments are converted to parameter slots on
 load, preserving their source and effective depth. Strata's automatic per-layer
 frequency bank remains available as a scientific extraction path. Existing
-component presets still carry their component settings; use a full-view preset or
-project to save the assignable macro banks.
+component presets still carry their component settings.
 
 ## Source → response → macro
 

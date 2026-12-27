@@ -105,7 +105,7 @@ pub fn show(ctx: &egui::Context, open: &mut bool, details: &str) {
     if !*open {
         return;
     }
-    let modal = egui::Modal::new(egui::Id::new("issue-log")).show(ctx, |ui| {
+    let modal = crate::workspace_ui::modal(ctx,egui::Id::new("issue-log")).show(ctx, |ui| {
         ui.set_width(540.0_f32.min(ctx.content_rect().width() - 48.0));
         ui.heading("Issue log");
         ui.label("Rejected parameter values keep the last valid setting. Nothing is sent to GitHub automatically.");

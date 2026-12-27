@@ -129,6 +129,41 @@ impl SymphosApp {
         );
         controls.set_clip_rect(body.intersect(ui.clip_rect()));
         let tab = self.manager.browser_tab;
+        if tab == Projects {
+            let mut refresh = false;
+            egui::Frame::new()
+                .inner_margin(5)
+                .show(&mut controls, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.button("Open…").clicked() {
+                            self.project_action(ui.ctx(), crate::project_menu::Action::Open);
+                        }
+                        refresh = ui.button("Refresh").clicked();
+                        #[cfg(target_os = "macos")]
+                        if ui
+                            .button("Show Library")
+                            .on_hover_text(self.storage.dir.display().to_string())
+                            .clicked()
+                            && let Err(e) = std::process::Command::new("/usr/bin/open")
+                                .arg(&self.storage.dir)
+                                .spawn()
+                        {
+                            self.storage.notice = Some(e.to_string());
+                        }
+                    });
+                });
+            workspace_ui::sidebar_rule(&mut controls, body);
+            let files = self.project_browser.project_rows(
+                &self.storage.dir,
+                controls.ctx().cumulative_frame_nr(),
+                refresh,
+            );
+            let open = self.manager.projects(&mut controls, &self.theme, files);
+            if let Some(path) = open {
+                self.request_project_replacement(ui.ctx(), crate::project::Replacement::Open(path));
+            }
+            return;
+        }
         if tab == Presets {
             egui::Frame::new()
                 .inner_margin(5)

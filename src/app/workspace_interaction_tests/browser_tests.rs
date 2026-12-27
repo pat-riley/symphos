@@ -289,7 +289,7 @@ fn scene_clip_browser_drag_instrument_and_preset_to_exact_slot() {
     app.panes.truncate(1);
     app.manager.reveal_instrument(ModuleKind::Spectrum);
     app.scenes = crate::scenes::Book::new(app.capture_scene());
-    app.toggle_scenes();
+    app.toggle_session();
     settle_drawers(&mut app, &ctx, now);
 
     let drag = |app: &mut SymphosApp, label: &str, dest: egui::Id| {
@@ -390,4 +390,53 @@ fn scene_clip_browser_drag_instrument_and_preset_to_exact_slot() {
     assert_eq!(app.track_pane(1), Some(1));
     assert!(app.panes[0].copy_settings() == *settings);
     assert!(app.scenes.valid());
+}
+
+#[test]
+fn projects_sidebar_opens_saved_cross_track_mappings_and_protects_unsaved_changes() {
+    let mut app = app();
+    let dir = std::env::temp_dir().join(format!("symphos-projects-sidebar-{}", std::process::id()));
+    app.storage = Storage::new(dir.clone());
+    let ctx = egui::Context::default();
+    let now = Instant::now();
+    app.new_project_from(&ctx, crate::project::Template::Analyzer);
+    for i in 0..2 {
+        app.scene_macros.add_starters(&app.panes, i);
+        let target = app.panes[i].target_context();
+        let spec = app.scene_macros.slots_for(&target)[0]
+            .parameter
+            .clone()
+            .unwrap();
+        app.scene_macros.project[0].add_destination(
+            &crate::macros::ParameterDrag {
+                context: target,
+                spec,
+            },
+            Default::default(),
+        );
+    }
+    app.ensure_launcher();
+    app.scene_action(crate::scenes::Action::Row(0));
+    assert_eq!(app.scene_macros.project[0].routes().count(), 2);
+    let path = dir.join("Projects/Set/Set.symphos.json");
+    app.save_project(&ctx, &path);
+    app.finish_save(&ctx);
+    app.new_project(&ctx);
+    app.manager.library_open = false;
+    app.manager.toggle_library(&ctx);
+    settle_drawers(&mut app, &ctx, now);
+    for k in [Key::End, Key::ArrowUp, Key::ArrowRight] {
+        workspace_frame(&mut app, &ctx, now, key(k));
+    }
+    assert_eq!(app.manager.browser_tab, BrowserTab::Projects);
+    app.scenes.current_mut().unwrap().name = "Work in progress".into();
+    workspace_frame(&mut app, &ctx, now, key(Key::Enter));
+    assert!(
+        matches!(&app.project_dialog.pending,Some(crate::project::Replacement::Open(p)) if p==&path.canonicalize().unwrap())
+    );
+    assert_eq!(app.scenes.current().unwrap().name, "Work in progress");
+    app.finish_project_replacement(&ctx);
+    assert_eq!(app.scene_macros.project[0].routes().count(), 2);
+    assert!(!app.project_changed(&ctx));
+    let _ = std::fs::remove_dir_all(dir);
 }

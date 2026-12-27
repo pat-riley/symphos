@@ -134,7 +134,7 @@ pub(crate) fn mapped_slot(
         .iter()
         .enumerate()
         .find(|(_, slot)| slot.contains(target, field))?;
-    let fallback = ui.visuals().hyperlink_color;
+    let fallback = slot.channel_tint(ui, ui.visuals().hyperlink_color);
     let shared = slot
         .signal
         .and_then(|_| ui.data(|d| d.get_temp::<Shared>(Id::new(CONTEXT_KEY))));

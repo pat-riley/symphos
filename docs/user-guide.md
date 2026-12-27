@@ -29,8 +29,10 @@
   unsaved edits. Saved projects keep one previous valid revision; use File →
   Recover Previous Save to open that revision as an unsaved recovery copy.
 - Select a pane and open the [Browser](library.md). The Save icon saves that
-  instrument. **Scenes** in the bottom bar opens a performance grid with
+  instrument. **Session** in the bottom bar opens a performance grid with
   one-click launches and drag reordering. **File → Save Project** keeps the entire scene collection.
+- The grid, waveform and fader icons beside Master toggle **Scenes**, **Inputs** and **Mixer** independently. Hiding the grid gives space back to the canvas. Drag the Session divider up to expand the horizontal opacity sliders into vertical faders. **Master → ••• → Mixer previews** turns on live monitors separately.
+- **M** mutes a track in Master. **S** isolates one or more tracks. The eye in a header shows or hides its pane. Mute and Solo leave the pane and audio input running.
 - The launcher starts with eight rows and grows as you fill the last row. Use **+ Add row** below Master to leave space between clips. Each column belongs to one visualizer pane. New clips use the track color and a row name such as **Scene 2**. Named presets keep their names. Drop a Browser visualizer or preset into the space to the right of the tracks to add a new pane. Two copies have independent macros and separate mixer channels.
 - Drag a track header left or right and release at the thin insertion line. **Scenes** and **Mixer** share the same order, including the layer order in the Master mix. Clips stay in their rows and the pane layout stays in place.
 - Select a clip, track header or Master row and press Cmd/Ctrl+R or F2 to edit its name inline. Enter or a click outside saves the name. Escape cancels.
@@ -142,7 +144,7 @@
 The top-left clock starts at 120 BPM in 4/4. **Now** is the default and launches immediately. Pick **1 bar** to cue clips for the next downbeat. An amber clock marks queued slots. **Cancel cue** or Escape clears the queue. Pausing the internal clock holds pending cues while the visualizers keep running. Click the bar, beat and sixteenth counter to return to bar one and clear the queue. Tap quarter notes or drag the BPM value to set tempo.
 
 - **Sync** lets you select an enabled MIDI Clock input on macOS. Enable the source in Settings → MIDI, or send MIDI Clock from your DAW to **Symphos Input**. Start resets to beat one, Stop holds position, and Continue resumes. If clock pulses disappear, quantized launches wait. The source and global timing are session controls.
-- In **Scenes**, use the arrow keys to select a destination clip without launching it. Open Properties with Cmd/Ctrl+P. **Launch → Timing** overrides the global grid for that clip. **Master** always cues every track at the same global boundary, including blanks. A later manual launch replaces only that track’s cue.
+- In **Session → Scenes**, use the arrow keys to select a destination clip without launching it. Open Properties with Cmd/Ctrl+P. **Launch → Timing** overrides the global grid for that clip. **Master** always cues every track at the same global boundary, including blanks. A later manual launch replaces only that track’s cue.
 - Under **Transition**, choose **Cut**, **Crossfade** from the last rendered frame, or **Animate** between settings of the same instrument. Animate moves the camera and continuous controls together by default. Choose Camera or Parameters for just one group. Set easing and duration in seconds or beats. Beat durations use the tempo at launch. Menus, toggles and discrete values switch at launch. MilkDrop and external instruments support cut and crossfade.
 - Select a Master row or several clips to assign one incoming transition to all selected clips. A mixed selection keeps each clip’s transition until you choose a mode. Clip timing and transitions are saved in the project.
 
@@ -407,8 +409,9 @@ history and leaving global settings and other panes alone.
   consume only the existing full-rate sample snapshot and do not alter capture
   or shared FFT analysis.
 
-The bottom bar toggles **Signals**, **Macros**, and **Info View**. Signals and
-Macros occupy one dock at a time, leaving the visualizations visible above.
+The bottom bar switches between **Signals**, **Session** and **Macros**.
+Use **Project** in Macros to control several tracks together or **Instrument**
+to edit the selected visualizer’s starter knobs. Click **Info View** for help.
 **Settings → Analysis & Meters** contains FFT size, update rate, window,
 frequency-analysis channel, stereo/single-meter mode, and single-meter channel.
 These meter choices do not change waveform panes or captured history.
@@ -417,13 +420,29 @@ maxima are held independently, clipping latches visibly, and both can be reset
 from Settings → Analysis & Meters or by restarting capture. Mixed levels are measured from the
 summed signal, including phase cancellation. Waveform time
 windows are independent of the FFT capture window. The top-left sidebar icon toggles the Browser and
-the outline icon at the top right toggles the inspector. Audio source selection is in **Settings → Audio**.
+the split icon beside **Output** toggles the inspector. Audio source selection is in **Settings → Audio**.
 
 **Symphos → Settings…** (Cmd+, on macOS; File → Settings… on other desktops) opens
 pane-size balancing, fullscreen (F11), and the FFT inspector with
 the detailed analyzer metrics and experimental tempo estimate. Pane assignments,
 sizes, module settings, and Info View visibility restore automatically at the
 next launch. Capture history and paused frames are not saved.
+
+## Browsing the Symphos library
+
+Open the Browser with Cmd+B or Ctrl+B. Drag the vertical divider to resize
+the list of locations. Double-click the divider to reset it.
+
+**Places → Projects** lists projects in the library’s Projects folder and
+available recent projects saved elsewhere. Search by name, then double-click
+a result or press Enter. Use **Open…** for another folder and **Refresh** after
+copying files into the library. On macOS, **Show Library** opens the shared
+folder in Finder. **User Library** shows imported media, and **Current Project**
+shows the assets used in the open project. Portable saves keep their own media.
+
+In Properties, **Open in Signals** selects the driving audio channel.
+**Auto sensitivity** applies across the selected visualizer’s tabs.
+Use **Fine-tune response…** for manual gain and timing.
 
 ## Linux requirements
 
@@ -544,7 +563,10 @@ individual mono input or stereo pair. Use its routing menu to feed visualizers,
 and choose a response to filter the audio or create a macro modulation signal.
 Click a colored channel header to open its inspector. To keep the final image
 visible alongside sources, drag the Master strip from Mixer to a canvas edge
-or drop it onto an existing pane. Scenes, Signals, Macros, Mixer, and Export share one dock height.
+or drop it onto an existing pane. Session, Signals, and Macros share one dock height.
+Click the red circle by Play/Pause to record and the red square to stop.
+Open **Export settings** beside it for recording options. The monitor icon at
+the far right opens **External display**. Both leave the dock in place.
 Drag its top edge to resize it. Click the active tab to close the dock.
 Reopening any tab restores the last height you set. Clicking a channel
 shows its right inspector; clicking a visual pane returns to component settings.
@@ -553,7 +575,7 @@ visualizer to add it, or drag one into the workspace. Drag the browser’s right
 to resize it; double-click that edge to restore its compact width. The width is
 remembered locally across restarts. FFT size, analysis
 rate and mono/stereo meters live in **Settings → Analysis & Meters**. **File → Save Project** saves signals,
-mappings, layouts and component settings for every scene together. Use the bottom **Scenes** tab to launch individual clips or whole rows. Capture a variation before switching to keep your edits. In the full-screen scene manager, select cards without changing the playing scene,
+mappings, layouts and component settings for every scene together. Use the **Session** tab to launch individual clips or whole rows. Capture a variation before switching to keep your edits. In the full-screen scene manager, select cards without changing the playing scene,
 then use **Load scene** or double-click to recall one and close Library. Switch
 between thumbnail grid and compact list views; the choice is remembered locally.
 Right-click an item or use **More** for rename, duplicate, delete and ordering

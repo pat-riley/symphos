@@ -490,7 +490,7 @@ pub(super) fn bar(
 /// the same route value. Changing it never changes the manual knob value.
 #[cfg(test)]
 fn modulation_depth(ui: &mut egui::Ui, route: &mut Route) -> egui::Response {
-    ui.checkbox(&mut route.enabled, "Mod")
+    crate::modules::toggle_row(ui, &mut route.enabled, "Mod")
         .help_text("Enable or bypass this macro's modulation");
     let mut percent = route.amount * 100.0;
     let response = ui.add_sized(

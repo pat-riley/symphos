@@ -283,15 +283,26 @@ impl SymphosApp {
         self.ensure_mix_layers();
         self.advance_follows();
     }
-    pub(super) fn transport_bar(&mut self, ui: &mut egui::Ui, rect: Rect) {
+    pub(super) fn transport_bar(
+        &mut self,
+        ui: &mut egui::Ui,
+        rect: Rect,
+        center_x: f32,
+        rate: u32,
+    ) {
         use crate::dropdown::ComboBox;
         use crate::midi::remote::{self, Target};
-        let width = rect.width() - 45.;
+        // Reserve the same transport space throughout a take so the stop target
+        // stays under the record button, including during preparation and saving.
+        const PLAY_SIZE: f32 = 19.;
+        let compact = rect.width() < 540.;
+        let export_label = if compact { "Export" } else { "Export settings" };
+        let width = rect.width() - 45. - if compact { 160. } else { 206. };
         let map = self.studio.remote.active;
         let mut toggle = false;
-        if width < 150. {
-            return;
-        }
+        let mut export_clicked = false;
+        let export_open = self.output_properties_visible(ui.ctx())
+            && self.studio.output_panel == Some(OutputPanel::Export);
         let mut bar = workspace_ui::navigation_region(ui, rect, "scene-clock", &self.theme);
         crate::dropdown::transport_style(&mut bar, &self.theme);
         let midi = self.midi_runtime.as_ref().map(|m| m.snapshot.load_full());
@@ -299,56 +310,77 @@ impl SymphosApp {
         let mut source = clock.source;
         let accent = self.theme.accent;
         bar.horizontal_centered(|ui| {
-            if clock_source_menu(ui, &mut source, clock.running, accent, midi.as_deref()) {
-                self.settings_window.category = settings::Category::Midi;
-                self.settings_window.open = true;
-            }
-            if source != clock.source {
-                clock.cancel();
-                clock.source = source;
-                clock.ticks = 0.;
-                clock.epoch = 0;
-                clock.external_bpm = None;
-                clock.running = source.is_none();
-            }
-            let external = clock.source.is_some();
-            if width >= 245. {
-                let tap = ui
-                    .add_enabled(!external, egui::Button::new("Tap"))
-                    .help_text("Tap the quarter-note tempo");
-                if map {
-                    remote::target(ui, tap.rect, Target::Tap);
-                } else if tap.clicked() {
-                    clock.tap(Instant::now());
+            if width >= 150. {
+                if clock_source_menu(ui, &mut source, clock.running, accent, midi.as_deref()) {
+                    self.settings_window.category = settings::Category::Midi;
+                    self.settings_window.open = true;
                 }
-            }
-            if width >= 185. {
-                if map {
-                    let tempo = ui.button(format!("{:.1}", clock.bpm()));
-                    remote::target(ui, tempo.rect, Target::Tempo);
-                } else if external {
-                    let tempo = clock
-                        .external_bpm
-                        .map_or_else(|| "—".into(), |v| format!("{v:.1}"));
-                    ui.label(tempo).help_text("Incoming MIDI tempo in BPM");
-                } else {
-                    ui.add(
-                        egui::DragValue::new(&mut clock.internal_bpm)
-                            .speed(0.1)
-                            .range(20.0..=400.)
-                            .fixed_decimals(1),
-                    )
-                    .help_text("Tempo in BPM · Drag to adjust or click to type");
+                if source != clock.source {
+                    clock.cancel();
+                    clock.source = source;
+                    clock.ticks = 0.;
+                    clock.epoch = 0;
+                    clock.external_bpm = None;
+                    clock.running = source.is_none();
                 }
-            }
-            if width >= 215. {
-                ComboBox::from_id_salt("clock-meter")
-                    .width(39.)
-                    .selected_text(format!("{}/4", clock.meter))
+                let external = clock.source.is_some();
+                if width >= 245. {
+                    let tap = ui
+                        .add_enabled(!external, egui::Button::new("Tap"))
+                        .help_text("Tap the quarter-note tempo");
+                    if map {
+                        remote::target(ui, tap.rect, Target::Tap);
+                    } else if tap.clicked() {
+                        clock.tap(Instant::now());
+                    }
+                }
+                if width >= 185. {
+                    if map {
+                        let tempo = ui.button(format!("{:.1}", clock.bpm()));
+                        remote::target(ui, tempo.rect, Target::Tempo);
+                    } else if external {
+                        let tempo = clock
+                            .external_bpm
+                            .map_or_else(|| "—".into(), |v| format!("{v:.1}"));
+                        ui.label(tempo).help_text("Incoming MIDI tempo in BPM");
+                    } else {
+                        ui.add(
+                            egui::DragValue::new(&mut clock.internal_bpm)
+                                .speed(0.1)
+                                .range(20.0..=400.)
+                                .fixed_decimals(1),
+                        )
+                        .help_text("Tempo in BPM · Drag to adjust or click to type");
+                    }
+                }
+                if width >= 215. {
+                    ComboBox::from_id_salt("clock-meter")
+                        .width(39.)
+                        .selected_text(format!("{}/4", clock.meter))
+                        .show_in_bar(ui, |ui| {
+                            for meter in [2, 3, 4, 5, 6, 7] {
+                                if ui
+                                    .selectable_value(&mut clock.meter, meter, format!("{meter}/4"))
+                                    .changed()
+                                {
+                                    clock.cancel();
+                                }
+                            }
+                        })
+                        .response
+                        .help_text("Beats per bar");
+                }
+                let grid_label = match clock.grid {
+                    Grid::Immediate => "Now",
+                    grid => grid.label(),
+                };
+                ComboBox::from_id_salt("launch-grid")
+                    .width(53.)
+                    .selected_text(grid_label)
                     .show_in_bar(ui, |ui| {
-                        for meter in [2, 3, 4, 5, 6, 7] {
+                        for grid in Grid::ALL {
                             if ui
-                                .selectable_value(&mut clock.meter, meter, format!("{meter}/4"))
+                                .selectable_value(&mut clock.grid, grid, grid.label())
                                 .changed()
                             {
                                 clock.cancel();
@@ -356,28 +388,34 @@ impl SymphosApp {
                         }
                     })
                     .response
-                    .help_text("Beats per bar");
+                    .help_text(
+                        "Launch timing for clips and Master rows · Now launches immediately",
+                    );
             }
-            let grid_label = match clock.grid {
-                Grid::Immediate => "Now",
-                grid => grid.label(),
-            };
-            ComboBox::from_id_salt("launch-grid")
-                .width(53.)
-                .selected_text(grid_label)
-                .show_in_bar(ui, |ui| {
-                    for grid in Grid::ALL {
-                        if ui
-                            .selectable_value(&mut clock.grid, grid, grid.label())
-                            .changed()
-                        {
-                            clock.cancel();
-                        }
-                    }
-                })
-                .response
-                .help_text("Launch timing for clips and Master rows · Now launches immediately");
-            ui.add_space(4.);
+            let external = clock.source.is_some();
+            // Center the three buttons against the window, independent of the
+            // asymmetric sidebars and the changing recording status to the right.
+            let export_width = egui::WidgetText::from(export_label)
+                .into_galley(
+                    ui,
+                    Some(egui::TextWrapMode::Extend),
+                    f32::INFINITY,
+                    egui::TextStyle::Button,
+                )
+                .size()
+                .x
+                + 2. * ui.spacing().button_padding.x;
+            let controls = PLAY_SIZE
+                + workspace_ui::NAV_CONTROL_HEIGHT
+                + 2. * ui.spacing().item_spacing.x
+                + export_width;
+            let show_beat = width >= 315. && (!map || width >= 630.);
+            // Keep room for the longest timer, MIDI controls and the beat counter.
+            let trailing = if compact { 130. } else { 150. }
+                + if show_beat { 60. } else { 0. }
+                + if map { 250. } else { 0. };
+            let start = (center_x - controls * 0.5).min(rect.right() - trailing - controls);
+            ui.add_space((start - ui.next_widget_position().x).max(4.));
             ui.add_enabled_ui(!external || map, |ui| {
                 let run = icons::toolbar_toggle(
                     ui,
@@ -387,16 +425,28 @@ impl SymphosApp {
                         Icon::Play
                     },
                     clock.running,
-                    19.,
+                    PLAY_SIZE,
                     "Pause or resume the internal launch clock",
                 );
+                #[cfg(test)]
+                ui.data_mut(|d| d.insert_temp(egui::Id::new("test-clock-play"), run.rect));
                 if map {
                     remote::target(ui, run.rect, Target::Run);
                 } else if run.clicked() {
                     clock.running = !clock.running;
                 }
             });
-            if width >= 315. && (!map || width >= 630.) {
+            export_clicked = output_properties::recording_controls(
+                ui,
+                &mut self.recording,
+                &self.theme,
+                rate,
+                self.tiles.is_some(),
+                export_open,
+                export_label,
+            );
+            ui.add_space(6.);
+            if show_beat {
                 let beat = clock.ticks as u64 / 24;
                 let meter = u64::from(clock.meter);
                 let (r, response) = ui.allocate_exact_size(
@@ -487,6 +537,9 @@ impl SymphosApp {
                 clock.queue.clear();
             }
         });
+        if export_clicked {
+            self.toggle_output_properties(ui.ctx(), OutputPanel::Export);
+        }
         if toggle {
             self.toggle_midi_map(ui.ctx());
         }

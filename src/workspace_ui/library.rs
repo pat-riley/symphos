@@ -7,12 +7,13 @@ use egui::{Align2, Key, Pos2};
 mod keyboard;
 pub(crate) use keyboard::Cursor;
 
-const SECTIONS: [(BrowserTab, &str); 6] = [
+const SECTIONS: [(BrowserTab, &str); 7] = [
     (Visualizers, "Visualizers"),
     (Presets, "All Presets"),
     (Media, "Media"),
     (Colors, "Gradients"),
     (User, "User Library"),
+    (Projects, "Projects"),
     (Project, "Current Project"),
 ];
 
@@ -171,7 +172,13 @@ impl Manager {
         });
         let mut nav = rect;
         nav.min.y = top.bottom();
-        nav.max.x = nav.min.x + if rect.width() < 355. { 110. } else { 134. };
+        let split = ui.id().with("library-divider");
+        let default = if rect.width() < 355. { 110. } else { 134. };
+        let limit = (rect.width() - 154.).clamp(100., 230.);
+        let preferred = ui
+            .data_mut(|d| d.get_persisted::<f32>(split))
+            .unwrap_or(default);
+        nav.max.x = nav.min.x + preferred.clamp(100., limit);
         let mut left = ui.new_child(egui::UiBuilder::new().max_rect(nav).id_salt("locations"));
         left.set_clip_rect(nav.intersect(ui.clip_rect()));
         egui::ScrollArea::vertical()
@@ -190,7 +197,7 @@ impl Manager {
                         _ => {}
                     }
                     let label = if nav.width() < 120. && tab == Project {
-                        "Project"
+                        "Current"
                     } else {
                         label
                     };
@@ -198,11 +205,99 @@ impl Manager {
                 }
             });
         ui.painter().hline(rect.x_range(), top.bottom(), line);
-        ui.painter().vline(nav.right(), nav.y_range(), line);
+        let handle = ui
+            .interact(
+                Rect::from_center_size(nav.right_center(), Vec2::new(7., nav.height())),
+                split,
+                Sense::click_and_drag(),
+            )
+            .on_hover_cursor(egui::CursorIcon::ResizeHorizontal)
+            .on_hover_text("Drag to resize · Double-click to reset");
+        if handle.double_clicked() {
+            ui.data_mut(|d| d.remove::<f32>(split));
+        } else if handle.dragged() {
+            let width = (nav.width() + handle.drag_delta().x).clamp(100., limit);
+            ui.data_mut(|d| d.insert_persisted(split, width));
+        }
+        ui.painter().vline(
+            nav.right(),
+            nav.y_range(),
+            if handle.hovered() || handle.dragged() {
+                Stroke::new(1., theme.accent)
+            } else {
+                line
+            },
+        );
         (
             Rect::from_min_max(nav.right_top() + Vec2::X, rect.max - Vec2::X * 3.),
             actions,
         )
+    }
+    pub(crate) fn projects(
+        &mut self,
+        ui: &mut egui::Ui,
+        theme: &AppTheme,
+        files: &[(String, std::path::PathBuf)],
+    ) -> Option<std::path::PathBuf> {
+        let mut open = None;
+        let query = self.browser.query.trim().to_lowercase();
+        let cursor = &mut self.browser.cursor;
+        cursor.begin();
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.;
+                let mut any = false;
+                for (name, path) in files
+                    .iter()
+                    .filter(|(name, _)| name.to_lowercase().contains(&query))
+                {
+                    any = true;
+                    let (row, _) = ui
+                        .allocate_exact_size(Vec2::new(ui.available_width(), 26.), Sense::hover());
+                    let response = ui.interact(row, ui.id().with(path), Sense::click());
+                    response.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name)
+                    });
+                    if cursor.register(&response, None, None) {
+                        highlight(
+                            ui,
+                            row,
+                            theme,
+                            ui.memory(|m| m.has_focus(keyboard::results())),
+                        );
+                    } else if response.hovered() {
+                        ui.painter()
+                            .rect_filled(row, 0., theme.foreground.gamma_multiply(0.07));
+                    }
+                    icons::browser_icon(
+                        ui,
+                        Rect::from_center_size(row.left_center() + Vec2::X * 14., Vec2::splat(16.)),
+                        Icon::Save,
+                        theme.muted,
+                    );
+                    text(
+                        ui,
+                        Rect::from_min_max(row.min + Vec2::X * 28., row.max),
+                        name,
+                        theme.foreground,
+                    );
+                    if response.double_clicked() || cursor.enter(&response) {
+                        open = Some(path.clone());
+                    }
+                    response.on_hover_text(format!("Double-click to open\n{}", path.display()));
+                }
+                if !any {
+                    ui.add_space(8.);
+                    ui.weak(if query.is_empty() {
+                        "Saved projects appear here."
+                    } else {
+                        "No matching projects"
+                    });
+                }
+            });
+        cursor.finish(ui.ctx());
+        open
     }
     fn collections(
         &mut self,
@@ -414,7 +509,7 @@ impl Manager {
             Presets => Icon::ListView,
             Media => Icon::Media,
             Colors => Icon::Palette,
-            User => Icon::Folder,
+            User | Projects => Icon::Folder,
             Project => Icon::Save,
             Collection(i) => {
                 ui.painter().rect_filled(
@@ -631,7 +726,7 @@ impl Rows<'_> {
                     }
                     let open = self.manager.browser.expanded.contains(&id) || !query.is_empty();
                     let arrow = (tab == Visualizers && !presets.is_empty()).then_some(open);
-                    let resp = self.row(&id, kind.label(), arrow, false, None);
+                    let resp = self.row(&id, kind.label(), arrow, false, None, Some(kind));
                     self.parent = Some(resp.id);
                     if reveal == Some(kind) {
                         resp.scroll_to_me(Some(Align::Min));
@@ -663,7 +758,7 @@ impl Rows<'_> {
                     heading(self.ui, kind.label(), theme);
                 }
                 for p in presets {
-                    let r = self.row(&p.id, &p.name, None, tab == Visualizers, Some(p));
+                    let r = self.row(&p.id, &p.name, None, tab == Visualizers, Some(p), None);
                     r.dnd_set_drag_payload(DragPayload::Preset(p.id.clone()));
                     if r.double_clicked() || self.manager.browser.cursor.enter(&r) {
                         self.actions.push(Action::NewPresetPane(p.id.clone()));
@@ -688,7 +783,7 @@ impl Rows<'_> {
                 continue;
             }
             let id = format!("embedded:{index}");
-            let r = self.row(&id, image.image.name(), None, false, None);
+            let r = self.row(&id, image.image.name(), None, false, None, None);
             #[cfg(test)]
             self.ui
                 .data_mut(|d| d.insert_temp(egui::Id::new(("test-media-image", index)), r.rect));
@@ -725,7 +820,7 @@ impl Rows<'_> {
                     heading(self.ui, label, self.theme);
                     first = false;
                 }
-                let r = self.row(&id, &file.name, None, false, None);
+                let r = self.row(&id, &file.name, None, false, None, None);
 
                 #[cfg(test)]
                 self.ui.data_mut(|d| {
@@ -749,6 +844,7 @@ impl Rows<'_> {
                     &file.name,
                     None,
                     false,
+                    None,
                     None,
                 )
                 .on_hover_text(format!(
@@ -781,6 +877,7 @@ impl Rows<'_> {
         arrow: Option<bool>,
         nested: bool,
         preset: Option<&Preset>,
+        kind: Option<ModuleKind>,
     ) -> egui::Response {
         self.count += 1;
         let ui = &mut self.ui;
@@ -820,7 +917,14 @@ impl Rows<'_> {
                     Stroke::NONE,
                 ));
             }
-            r.min.x += if nested { 29. } else { 15. };
+            r.min.x += if nested { 45. } else { 14. };
+        }
+        if let Some(kind) = kind {
+            let tile = Rect::from_center_size(r.left_center() + Vec2::X * 8., Vec2::splat(16.));
+            ui.painter()
+                .rect_filled(tile, 2., self.theme.foreground.gamma_multiply(0.07));
+            icons::browser_icon(ui, tile, kind.icon(), self.theme.foreground);
+            r.min.x += 21.;
         }
         let mask = tags(self.storage, id);
         if let Collection(i) = self.manager.browser_tab

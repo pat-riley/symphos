@@ -275,7 +275,7 @@ impl Resonance {
                     ui
                 );
             });
-            ui.checkbox(&mut s.alternate, "Alternate spin")
+            crate::modules::toggle_row(ui, &mut s.alternate, "Alternate spin")
                 .help_text("Neighboring shells rotate in opposite directions.");
         });
         settings_panel(ui, "Frequency Range", |ui| {
@@ -403,15 +403,15 @@ impl Resonance {
                     "Bias the distribution of the selected gradient.",
                     ui
                 );
-                ui.checkbox(&mut s.reverse, "Reverse colors")
+                crate::modules::toggle_row(ui, &mut s.reverse, "Reverse colors")
                     .help_text("Reverse the palette direction.");
                 if !crate::modules::flat_inspector(ui) {
-                    ui.checkbox(&mut s.black_canvas, "Black canvas")
+                    crate::modules::toggle_row(ui, &mut s.black_canvas, "Black canvas")
                         .help_text("Use a black canvas independently of the GUI theme.");
                 }
             });
             settings_group(ui, "Guides", |ui| {
-                ui.checkbox(&mut s.show_gizmo, "Navigation gizmo");
+                crate::modules::toggle_row(ui, &mut s.show_gizmo, "Navigation gizmo");
             });
         });
         settings_panel(ui, "Camera", |ui| {

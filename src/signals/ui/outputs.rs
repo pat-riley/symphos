@@ -2,26 +2,29 @@
 use super::*;
 
 pub(super) const STRIP_WIDTH: f32 = 180.0;
-pub(super) const MIN_STRIP_HEIGHT: f32 = 244.0;
+pub(super) const MIN_STRIP_HEIGHT: f32 = 264.0;
 const COMPACT_FOOTER_HEIGHT: f32 = 68.0;
 pub(super) const FOOTER_HEIGHT: f32 = 104.0;
 /// Keep controls and graph headers visible while using all available dock space.
 /// Short docks retain the same information in a compact horizontal footer.
+pub(super) fn compact(height: f32) -> bool {
+    height < 350.
+}
 pub(super) fn footer_height(height: f32) -> f32 {
-    if height < 300.0 {
+    if compact(height) {
         COMPACT_FOOTER_HEIGHT
     } else {
         FOOTER_HEIGHT
     }
 }
 pub(super) fn pad(rect: Rect) -> f32 {
-    if rect.height() < 300.0 { 6.0 } else { 10.0 }
+    if compact(rect.height()) { 6.0 } else { 10.0 }
 }
 pub(super) fn top_controls(rect: Rect) -> Rect {
     let pad = pad(rect);
     Rect::from_min_size(
         rect.min + egui::vec2(8.0, 28.0 + pad),
-        egui::vec2(rect.width() - 16.0, 76.0),
+        egui::vec2(rect.width() - 16.0, 96.0),
     )
 }
 pub(super) fn graph(rect: Rect, controls_bottom: f32) -> Rect {
@@ -60,7 +63,7 @@ fn header(ui: &egui::Ui, rect: Rect, title: &str, destination: &str, value: &str
         ui.visuals().weak_text_color(),
     );
     let compact =
-        rect.height() < 54.0 && ((value != "—" && value != "Off") || rect.height() < 32.0);
+        rect.height() < 48.0 && ((value != "—" && value != "Off") || rect.height() < 32.0);
     if !compact {
         painter.text(
             rect.min + egui::vec2(5.0, 17.0),
@@ -85,8 +88,12 @@ pub(super) fn audio(
     let db = frame.map_or_else(
         || "No input".into(),
         |frame| {
-            if frame.mix_rms > 1e-7 {
-                format!("{:.0} dB", 20.0 * frame.mix_rms.log10())
+            let rms = frame
+                .features
+                .as_ref()
+                .map_or(frame.mix_rms, |f| f.stereo_rms);
+            if rms > 1e-7 {
+                format!("{:.0} dB", 20.0 * rms.log10())
             } else {
                 "−∞ dB".into()
             }
@@ -118,7 +125,7 @@ pub(super) fn modulation(
     history: Option<&history::History>,
     color: egui::Color32,
 ) {
-    let active = d.has_control_output();
+    let active = d.has_control_output() && (d.input != Input::System || d.detector_enabled());
     let value = if active {
         format!("{:.0}%", sample.value * 100.0)
     } else {
