@@ -1,4 +1,4 @@
-//! The editor, audience viewport and movie all see the same program frame.
+//! Share frames across matching monitors while keeping export routing independent.
 use super::*;
 use crate::layers::{self, Layer};
 use crate::recording::render::Scene;
@@ -19,6 +19,80 @@ impl SymphosApp {
         let single = source.filter(|&i| stack.is_empty() && !self.track_blank(i));
         stack.retain(|&i| !self.track_blank(i));
         (stack, single)
+    }
+
+    pub(super) fn export_sources(&self, ids: &[usize]) -> (Vec<usize>, Option<usize>) {
+        if self.recording.source.is_some() {
+            return self.program_sources(ids, false, self.recording.source_index(&self.panes, ids));
+        }
+        // Match the first opening of Mixer without adding layers to the saved project.
+        if ids.iter().all(|&i| self.panes[i].layer.is_none()) {
+            return (
+                ids.iter()
+                    .copied()
+                    .filter(|&i| !self.track_blank(i))
+                    .collect(),
+                None,
+            );
+        }
+        self.program_sources(ids, true, None)
+    }
+
+    fn render_export(
+        &mut self,
+        ctx: &egui::Context,
+        ids: &[usize],
+        frame: &AnalysisFrame,
+        visible: bool,
+        live: bool,
+        fps: u32,
+    ) {
+        if self.recording.source.is_some()
+            && self.recording.source_index(&self.panes, ids).is_none()
+        {
+            // Never splice a different visualizer or the mix into a take.
+            self.recording.reset_source();
+        }
+        if !visible && !self.recording.active() {
+            self.recording.monitor = None;
+            return;
+        }
+
+        let (stack, single) = self.export_sources(ids);
+        let mut scene = Scene {
+            panes: &mut self.panes,
+            single,
+            master: if self.recording.source.is_none() {
+                self.scene_macros.master
+            } else {
+                Default::default()
+            },
+            layers: &stack,
+            background: self.background,
+        };
+        self.recording
+            .render(ctx, &mut scene, frame, &self.automatic_theme, live);
+        if visible && self.recording.preview().is_none() {
+            let size = self.recording.canvas();
+            let native = self.recording.full_resolution();
+            let monitor = self
+                .recording
+                .monitor
+                .get_or_insert_with(|| Box::new(self.output.new_preview()));
+            monitor.preview_fps = fps;
+            monitor.full_resolution_shaders = native;
+            monitor.preview_size = monitor.take_preview_size(size, false);
+            monitor.render(
+                &mut scene,
+                frame,
+                &self.automatic_theme,
+                live,
+                None,
+                ctx.cumulative_frame_nr(),
+            );
+        } else {
+            self.recording.monitor = None;
+        }
     }
 
     pub(super) fn render_outputs(&mut self, ctx: &egui::Context, frame: &AnalysisFrame) {
@@ -85,7 +159,7 @@ impl SymphosApp {
             .render_fps
             .max(self.recording.target_fps())
             .max(self.output.target_fps());
-        let aspect = self.recording.canvas();
+        let aspect = self.recording.master_aspect();
         let master_in_pane = ids
             .iter()
             .any(|id| self.studio.pane_views.get(id) == Some(&pane_menu::PaneContent::Master));
@@ -109,9 +183,7 @@ impl SymphosApp {
         // Routing settings can open or reconfigure the audience window here.
         // Use its new target immediately for all previews.
         let fps = fps.max(self.output.target_fps());
-        self.output.previewing = (master_visible && self.output.follow)
-            || (editor_visible && self.recording.open)
-            || self.recording.active();
+        self.output.previewing = master_visible && self.output.follow;
         self.output.preview_fps = fps;
         self.output.preview_size = self.output.take_preview_size(aspect, large);
 
@@ -121,6 +193,18 @@ impl SymphosApp {
             self.panes[i].background = self.background;
             self.panes[i].set_scene_macros(&self.scene_macros);
         }
+        self.render_export(
+            ctx,
+            &ids,
+            frame,
+            editor_visible && self.recording.open,
+            live,
+            fps,
+        );
+        let master_movie = self
+            .recording
+            .preview()
+            .filter(|_| self.recording.source.is_none());
         if master_visible && !self.output.follow {
             // The editor Master needs its own mix while an audience source is pinned.
             let (stack, single) = self.program_sources(
@@ -146,7 +230,7 @@ impl SymphosApp {
                 frame,
                 &self.automatic_theme,
                 live,
-                None,
+                master_movie,
                 ui_frame,
             );
         } else {
@@ -161,10 +245,16 @@ impl SymphosApp {
                     .then(|| &self.panes[self.selected_pane]),
             );
             let index = self.output.source_index(&self.panes, &ids);
-            if !self.output.follow && index.is_none() {
-                self.recording.stop();
-            } else {
+            if self.output.follow || index.is_some() {
                 let (stack, single) = self.program_sources(&ids, self.output.follow, index);
+                // A pinned audience and a standalone pane recording have different
+                // finishing stages. Only share an actual Master composition.
+                let shared = master_movie.filter(|_| {
+                    self.output.follow
+                        && single.is_none()
+                        && (!self.output.is_open()
+                            || self.output.canvas() == self.recording.canvas())
+                });
                 let mut scene = Scene {
                     panes: &mut self.panes,
                     single,
@@ -172,18 +262,18 @@ impl SymphosApp {
                     layers: &stack,
                     background: self.background,
                 };
-                self.recording
-                    .render(ctx, &mut scene, frame, &self.automatic_theme, live);
                 self.output.render(
                     &mut scene,
                     frame,
                     &self.automatic_theme,
                     live,
-                    self.recording.preview(),
+                    shared,
                     ui_frame,
                 );
-                self.output
-                    .set_recording_metrics(self.recording.preview_metrics());
+                if shared.is_some() {
+                    self.output
+                        .set_recording_metrics(self.recording.preview_metrics());
+                }
             }
         }
 
@@ -270,12 +360,7 @@ impl SymphosApp {
                 }
                 self.recording.timeline(&child, timeline, &self.theme);
             }
-            self.output.note_preview(
-                monitor,
-                ui.ctx().pixels_per_point(),
-                self.recording.canvas(),
-            );
-            self.output.monitor(&mut child, monitor);
+            self.recording.paint_monitor(&mut child, monitor);
         }
         let mut controls = child.new_child(
             egui::UiBuilder::new()
@@ -284,7 +369,7 @@ impl SymphosApp {
         );
         controls.set_clip_rect(options.intersect(child.clip_rect()));
         workspace_ui::inspector_controls_style(&mut controls, &self.theme);
-        controls.spacing_mut().item_spacing = Vec2::new(8., 4.);
+        controls.spacing_mut().item_spacing = Vec2::new(8., 3.);
         let peak =
             matches!(self.status, AudioStatus::Streaming).then(|| frame.peak[0].max(frame.peak[1]));
         self.recording.header(
@@ -303,21 +388,18 @@ impl SymphosApp {
             self.recording.timeline(&controls, timeline, &self.theme);
         }
         egui::ScrollArea::vertical()
-            .id_salt(("export-scroll", self.recording.busy(), self.recording.has_notice()))
+            .id_salt((
+                "export-scroll",
+                self.recording.busy(),
+                self.recording.has_notice(),
+            ))
             .auto_shrink([false, false])
             .show(&mut controls, |ui| {
-                self.recording.controls(ui, !ids.is_empty(), &self.theme);
-                if self.output.is_open() && !self.recording.active() && self.output.canvas() != self.recording.canvas() {
-                    let [w, h] = self.output.canvas();
-                    ui.weak(format!("Preview uses live output ({w} × {h}). Recording switches both to the movie size."));
-                }
+                self.recording.controls(ui, &self.panes, &ids, &self.theme);
                 if !wide {
-                    let (rect, _) = ui.allocate_exact_size(
-                        Vec2::new(ui.available_width(), 110.),
-                        Sense::hover(),
-                    );
-                    self.output.note_preview(rect, ui.ctx().pixels_per_point(), self.recording.canvas());
-                    self.output.monitor(ui, rect);
+                    let (rect, _) = ui
+                        .allocate_exact_size(Vec2::new(ui.available_width(), 110.), Sense::hover());
+                    self.recording.paint_monitor(ui, rect);
                 }
             });
     }

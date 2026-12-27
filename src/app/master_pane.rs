@@ -38,7 +38,11 @@ impl SymphosApp {
                 .master_preview
                 .as_mut()
                 .unwrap_or(&mut self.output);
-            preview.note_preview(rect, ui.ctx().pixels_per_point(), self.recording.canvas());
+            preview.note_preview(
+                rect,
+                ui.ctx().pixels_per_point(),
+                self.recording.master_aspect(),
+            );
             preview.monitor(ui, rect);
             self.master_header(ui, rect, true);
             self.focus_master_preview(ui, rect);
@@ -156,7 +160,11 @@ impl SymphosApp {
             .master_preview
             .as_mut()
             .unwrap_or(&mut self.output);
-        preview.note_preview(rect, ui.ctx().pixels_per_point(), self.recording.canvas());
+        preview.note_preview(
+            rect,
+            ui.ctx().pixels_per_point(),
+            self.recording.master_aspect(),
+        );
         preview.monitor(ui, rect);
         if self.appearance.show_panel_gaps {
             workspace_ui::rounded_content_corners(ui, rect, 7.0, self.theme.background);

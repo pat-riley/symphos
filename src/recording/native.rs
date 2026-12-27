@@ -83,8 +83,7 @@ impl Encoder {
         rate: u32,
         encoding: super::Encoding,
     ) -> Result<Self, String> {
-        if size.iter().any(|v| !(64..=4096).contains(v) || v % 2 != 0)
-            || size[0] * size[1] > 4096 * 2160
+        if !super::valid_size(size)
             || ![30, 60, 120].contains(&fps)
             || !(8000..=192000).contains(&rate)
         {

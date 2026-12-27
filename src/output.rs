@@ -209,7 +209,7 @@ impl Window {
                     ui.end_row();
                 });
             if !self.follow {
-                ui.weak("Leaving this scene ends pinned output and recording.");
+                ui.weak("Leaving this scene closes the pinned output.");
             }
         });
         if before != (self.follow, self.target.clone()) {
@@ -532,7 +532,7 @@ impl Window {
                 );
         });
         if locked {
-            ui.weak("Recording uses the Export resolution and frame rate.");
+            ui.weak("Output controls are locked during recording.");
         }
         if let Some((size, fps, actual, _)) = self.metrics() {
             let detail = if self.recording_metrics.is_some() {
@@ -593,8 +593,7 @@ impl Window {
                 }
             });
             ui.add_space(6.0);
-            ui.small("Move output to your display. F enters fullscreen. Esc returns to a window. Output and Export share the same source.");
-            if self.open { ui.small("Recording this source uses the recording canvas and frame rate."); }
+            ui.small("Move output to your display. F enters fullscreen. Esc returns to a window. Choose the recording source in Export.");
         });
         self.settings_open = open;
     }

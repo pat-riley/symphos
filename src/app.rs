@@ -422,11 +422,7 @@ impl SymphosApp {
         self.studio.remote = Default::default();
         self.studio.pane_views.clear();
         self.studio.pane_previews.clear();
-        if self.output.follow {
-            self.recording.transition(self.scene_fade());
-        } else {
-            self.recording.stop();
-        }
+        self.recording.transition(self.scene_fade());
         self.output.transition(self.scene_fade());
         self.studio.clips.invalidate = true;
         if let Some(midi) = &self.midi_runtime {
@@ -1959,7 +1955,7 @@ impl SymphosApp {
         });
         #[cfg(test)]
         child.data_mut(|d| d.insert_temp(egui::Id::new(("test-pane-canvas", index)), canvas));
-        let aspect = self.recording.canvas();
+        let aspect = self.recording.master_aspect();
         let pixels_per_point = child.ctx().pixels_per_point();
         if content == pane_menu::PaneContent::Master {
             let preview = self
@@ -3894,13 +3890,19 @@ impl eframe::App for SymphosApp {
                 self.finish_edit();
             }
         }
-        self.performance.master = self.recording.preview_metrics().or_else(|| {
-            self.studio
-                .master_preview
-                .as_ref()
-                .unwrap_or(&self.output)
-                .metrics()
-        });
+        self.performance.master = self
+            .recording
+            .source
+            .is_none()
+            .then(|| self.recording.preview_metrics())
+            .flatten()
+            .or_else(|| {
+                self.studio
+                    .master_preview
+                    .as_ref()
+                    .unwrap_or(&self.output)
+                    .metrics()
+            });
         self.performance.show(
             ui.ctx(),
             self.render_fps

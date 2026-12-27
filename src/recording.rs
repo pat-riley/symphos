@@ -62,6 +62,7 @@ pub(crate) enum Quality {
     #[default]
     High,
     Maximum,
+    Custom(u16), // tenths of a megabit per second
 }
 impl Quality {
     const ALL: [Self; 3] = [Self::Compact, Self::High, Self::Maximum];
@@ -70,6 +71,7 @@ impl Quality {
             Self::Compact => "Compact",
             Self::High => "High",
             Self::Maximum => "Maximum",
+            Self::Custom(_) => "Custom bitrate",
         }
     }
 }
@@ -84,6 +86,7 @@ impl Encoding {
         // compact captures use lower rates; Maximum favors tiny, moving details.
         let pixels = u64::from(size[0]) * u64::from(size[1]) * u64::from(fps);
         let (numerator, denominator, minimum) = match (self.codec, self.quality) {
+            (_, Quality::Custom(rate)) => return u64::from(rate.clamp(10, 1800)) * 100_000,
             (Codec::H264, Quality::Compact) => (1, 10, 4_000_000),
             (Codec::H264, Quality::High) => (1, 5, 8_000_000),
             (Codec::H264, Quality::Maximum) => (1, 3, 12_000_000),
@@ -115,6 +118,29 @@ fn encoding_quality_changes_bitrate_without_exceeding_supported_ceiling() {
         Encoding::default().video_bitrate([1920, 1080], 60),
         24_883_200
     );
+}
+
+#[test]
+fn export_targets_follow_pixels_unless_bitrate_is_custom() {
+    let recorder = Recorder::default();
+    assert!(recorder.source.is_none() && recorder.full_resolution());
+    let encoding = recorder.encoding;
+    assert_eq!(encoding.codec, Codec::Hevc);
+    let hd = encoding.video_bitrate([1920, 1080], 60);
+    assert_eq!(hd, 16_174_080);
+    assert_eq!(encoding.video_bitrate([3840, 2160], 60), 4 * hd);
+    for codec in Codec::ALL {
+        let manual = Encoding {
+            codec,
+            quality: Quality::Custom(127),
+        };
+        assert_eq!(manual.video_bitrate([1234, 678], 30), 12_700_000);
+        assert_eq!(manual.video_bitrate([3840, 2160], 60), 12_700_000);
+    }
+}
+
+fn valid_size(size: [u32; 2]) -> bool {
+    size.iter().all(|n| (64..=4096).contains(n) && n % 2 == 0) && size[0] * size[1] <= 4096 * 2160
 }
 
 struct Saved {
@@ -194,7 +220,9 @@ pub struct Recorder {
     state: Option<egui_wgpu::RenderState>,
     session: Option<Session>,
     notice: Option<String>,
-    preset: usize,
+    // None records Master. A track is identified by its instance, never its tile position.
+    pub(crate) source: Option<String>,
+    pub(crate) monitor: Option<Box<crate::output::Window>>,
     native_effects: bool,
     encoding: Encoding,
     capture_rate: Option<CaptureRate>,
@@ -216,9 +244,13 @@ impl Default for Recorder {
             state: None,
             session: None,
             notice: None,
-            preset: 0,
-            native_effects: false,
-            encoding: Encoding::default(),
+            source: None,
+            monitor: None,
+            native_effects: true,
+            encoding: Encoding {
+                codec: Codec::Hevc,
+                quality: Quality::High,
+            },
             capture_rate: None,
             #[cfg(all(feature = "development", target_os = "macos"))]
             last_capture: None,
@@ -237,7 +269,29 @@ impl Recorder {
         recorder.state = state;
         recorder
     }
-    /// A live recording and an output window share the same rendered frame.
+    pub(crate) fn source_index(
+        &self,
+        panes: &[crate::modules::ModulePane],
+        ids: &[usize],
+    ) -> Option<usize> {
+        let target = self.source.as_deref()?;
+        ids.iter()
+            .copied()
+            .find(|&i| panes[i].instance_id() == target)
+    }
+
+    pub(crate) fn reset_source(&mut self) {
+        if self.source.take().is_some() {
+            self.stop();
+            self.monitor = None;
+        }
+    }
+
+    pub(crate) fn full_resolution(&self) -> bool {
+        self.native_effects
+    }
+
+    /// The encoder texture is also the live recording monitor.
     pub fn preview(&self) -> Option<(egui::TextureId, [u32; 2])> {
         self.session
             .as_ref()
@@ -278,12 +332,29 @@ impl Recorder {
     pub fn canvas(&self) -> [u32; 2] {
         self.size
     }
+    pub(crate) fn master_aspect(&self) -> [u32; 2] {
+        if self.source.is_none() {
+            self.size
+        } else {
+            [1920, 1080]
+        }
+    }
     pub(crate) fn transition_pane(&mut self, id: &str, seconds: f32) {
+        if let Some(preview) = &mut self.monitor {
+            preview.transition_pane(id, seconds);
+        }
         if let Some(s) = self.session.as_mut().filter(|s| s.armed && !s.stopping) {
             s.output.transition_pane(id, seconds);
         }
     }
     pub fn transition(&mut self, seconds: f32) {
+        if self.source.is_some() {
+            self.reset_source();
+            return;
+        }
+        if let Some(preview) = &mut self.monitor {
+            preview.transition(seconds);
+        }
         if let Some(s) = self.session.as_mut().filter(|s| s.armed && !s.stopping) {
             s.output.transition(seconds);
         }
@@ -395,9 +466,11 @@ impl Recorder {
             .thumbnail(target)
     }
     pub(crate) fn has_pane(&self, target: &str) -> bool {
-        self.session
-            .as_ref()
-            .is_some_and(|s| s.armed && !s.stopping && s.output.has_pane(target))
+        self.monitor.as_ref().is_some_and(|m| m.has_pane(target))
+            || self
+                .session
+                .as_ref()
+                .is_some_and(|s| s.armed && !s.stopping && s.output.has_pane(target))
     }
     pub fn preview_pane(
         &mut self,
@@ -407,6 +480,10 @@ impl Recorder {
         interactive: bool,
         fill: bool,
     ) -> bool {
+        if let Some(monitor) = &mut self.monitor {
+            monitor.note_preview(rect, ui.ctx().pixels_per_point(), self.size);
+            return monitor.preview(ui, rect, target, interactive, fill);
+        }
         self.session.as_mut().is_some_and(|s| {
             s.armed && !s.stopping && s.output.preview_pane(ui, rect, target, interactive, fill)
         })
@@ -559,10 +636,7 @@ impl Recorder {
     }
 
     pub fn valid_canvas(&self) -> bool {
-        self.size
-            .iter()
-            .all(|n| (64..=4096).contains(n) && n % 2 == 0)
-            && self.size[0] * self.size[1] <= 4096 * 2160
+        valid_size(self.size)
     }
 
     pub fn transport(&mut self, ui: &mut egui::Ui, available: bool, rate: u32) {
@@ -603,7 +677,11 @@ impl Recorder {
             self.toggle_capture(rate);
         }
     }
-    #[cfg(all(test, target_os = "macos"))]
+    #[cfg(all(test, feature = "development", target_os = "macos"))]
+    pub(crate) fn set_test_size(&mut self, size: [u32; 2]) {
+        self.size = size;
+    }
+    #[cfg(all(test, feature = "development", target_os = "macos"))]
     pub(crate) fn set_test_destination(&mut self, folder: PathBuf, name: String) {
         self.destination = destination::Destination { folder, name };
     }
@@ -649,7 +727,7 @@ impl Recorder {
         self.fps = fps;
         self.encoding = encoding;
         self.native_effects = native_effects;
-        self.preset = controls::SIZES.len();
+        self.source = None;
         self.start(path, rate)
     }
 
@@ -844,10 +922,14 @@ fn encode_performance(
             started.elapsed().as_secs_f64()
         };
         let average = (count as f64 / elapsed.max(0.001)).min(fps as f64);
+        let file_size = path
+            .metadata()
+            .map(|m| format!("{:.1} MB · ", m.len() as f64 / 1e6))
+            .unwrap_or_default();
         Ok(Saved {
             path,
             summary: format!(
-                "{}{count} frames · {average:.1} FPS · {missed} missed · {audio}",
+                "{}{file_size}{count} frames · {average:.1} FPS · {missed} missed · {audio}",
                 ended_reason.map_or(String::new(), |reason| format!("{reason}. ")),
             ),
         })

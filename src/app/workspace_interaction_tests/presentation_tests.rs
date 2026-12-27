@@ -56,6 +56,107 @@ fn mix_survives_portable_save_undo_and_layer_removal() {
 }
 
 #[test]
+fn export_tracks_instances_and_keeps_audience_routing_independent() {
+    let mut app = app();
+    app.output = crate::output::Window::new(None);
+    app.output.follow = false;
+    app.output.select_default(Some(&app.panes[0]));
+    let ids = app.open_panes();
+    assert_eq!(app.export_sources(&ids), (ids.clone(), None));
+    assert!(app.panes.iter().all(|p| p.layer.is_none()));
+    app.panes[1] = ModulePane::new(app.panes[0].kind);
+    app.panes[0].layer = Some(Layer::default());
+    assert_eq!(app.export_sources(&ids), (vec![0], None));
+    app.recording.source = Some(app.panes[1].instance_id().to_owned());
+    assert_eq!(app.export_sources(&ids), (vec![], Some(1)));
+    assert_eq!(app.output.current_source(&app.panes, &ids), Some(0));
+    app.panes.swap(0, 1);
+    assert_eq!(app.export_sources(&ids), (vec![], Some(0)));
+    assert_eq!(app.output.current_source(&app.panes, &ids), Some(1));
+    app.remove_instrument(0);
+    app.render_outputs(
+        &egui::Context::default(),
+        &crate::analysis::test_audio_frame(&[]),
+    );
+    assert!(app.recording.source.is_none());
+    assert!(!app.output.follow);
+    assert_eq!(app.export_sources(&app.open_panes()), (vec![1], None));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "requires Metal and AVFoundation"]
+fn record_single_pane_uhd_and_custom_size() {
+    use crate::recording::render::tests::block_on;
+    use eframe::egui_wgpu::{self, wgpu};
+    use std::time::Duration;
+    let state = block_on(egui_wgpu::RenderState::create(
+        &Default::default(),
+        &wgpu::Instance::default(),
+        None,
+        Default::default(),
+    ))
+    .unwrap();
+    let scope = state.device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut app = app();
+    app.output = crate::output::Window::new(Some(state.clone()));
+    app.recording = crate::recording::Recorder::new(Some(state.clone()));
+    app.ensure_mix_layers();
+    app.panes[1].layer.as_mut().unwrap().visible = false;
+    app.scene_macros.master.level = 0.;
+    let ctx = egui::Context::default();
+    let frame = crate::analysis::test_audio_frame(&[(80., 0.32), (440., 0.18)]);
+    app.status = AudioStatus::Streaming;
+    app.panes[1].ingest_input(&[], &frame);
+    app.recording.open = true;
+    for size in [[3840, 2160], [4096, 2160], [1234, 678]] {
+        let name = format!("symphos-pane-{}-{}", size[0], std::process::id());
+        let path = std::env::temp_dir().join(format!("{name}.mp4"));
+        app.recording
+            .set_test_destination(std::env::temp_dir(), name);
+        app.recording.set_test_size(size);
+        app.recording.source = Some(app.panes[1].instance_id().to_string());
+        let tick = |app: &mut SymphosApp| {
+            app.recording.poll();
+            ctx.run_ui(Default::default(), |ui| {
+                app.render_outputs(ui.ctx(), &frame)
+            })
+            .textures_delta
+            .clear();
+        };
+        tick(&mut app);
+        assert!(app.recording.has_pane(app.panes[1].instance_id()));
+        assert!(!app.recording.has_pane(app.panes[0].instance_id()));
+        app.recording.toggle_capture(48000);
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let mut started = None;
+        while app.recording.busy() {
+            assert!(Instant::now() < deadline);
+            tick(&mut app);
+            if let Some((_, dims)) = app.recording.preview() {
+                assert_eq!(dims, size);
+                assert!(app.recording.has_pane(app.panes[1].instance_id()));
+                assert!(!app.recording.has_pane(app.panes[0].instance_id()));
+                if started.get_or_insert_with(Instant::now).elapsed() > Duration::from_millis(450) {
+                    if size[0] == 1234 {
+                        app.remove_instrument(1);
+                        tick(&mut app);
+                        assert!(!app.recording.active() && app.recording.source.is_none());
+                    } else {
+                        app.recording.stop();
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_millis(4));
+        }
+        assert!(started.is_some());
+        assert!(path.metadata().unwrap().len() > 1000);
+        eprintln!("Pane recording: {}", path.display());
+    }
+    assert!(block_on(scope.pop()).is_none());
+}
+
+#[test]
 fn browser_and_export_coexist_and_leave_other_docks_reachable() {
     let mut app = app();
     let ctx = egui::Context::default();

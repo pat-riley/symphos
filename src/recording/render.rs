@@ -649,9 +649,8 @@ impl Output {
         let mut count = 0;
         for &index in scene.layers {
             let pane = &mut scene.panes[index];
-            let Some(layer) = pane.layer else {
-                continue;
-            };
+            // A project with no Mixer edits exports its implicit default layers.
+            let layer = pane.layer.unwrap_or_default();
             // Keep input state and renderer caches attached to a pane when reordering.
             if let Some(offset) = self.planes[count..]
                 .iter()

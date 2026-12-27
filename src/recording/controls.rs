@@ -1,18 +1,58 @@
 use super::*;
-use crate::theme::AppTheme;
+use crate::{modules::ModulePane, theme::AppTheme};
 use egui::{Color32, Rect, RichText, Ui};
 
-pub(super) const SIZES: [(&str, [u32; 2]); 9] = [
-    ("Landscape · 1080p", [1920, 1080]),
-    ("Portrait · phone", [1080, 1920]),
+const SIZES: &[(&str, [u32; 2])] = &[
+    ("HD", [1280, 720]),
+    ("Full HD", [1920, 1080]),
+    ("QHD", [2560, 1440]),
+    ("4K UHD", [3840, 2160]),
+    ("DCI 2K", [2048, 1080]),
+    ("DCI 4K", [4096, 2160]),
+    ("Ultrawide", [3440, 1440]),
+    ("Portrait HD", [720, 1280]),
+    ("Portrait", [1080, 1920]),
+    ("Portrait QHD", [1440, 2560]),
+    ("Portrait 4K", [2160, 3840]),
+    ("Feed 4:5", [1080, 1350]),
     ("Square", [1080, 1080]),
-    ("Landscape · 4K", [3840, 2160]),
-    ("Landscape · 720p", [1280, 720]),
-    ("Portrait · 720p", [720, 1280]),
-    ("Landscape · 1440p", [2560, 1440]),
-    ("Portrait · 4K", [2160, 3840]),
-    ("Square · 2048", [2048, 2048]),
+    ("Square", [2048, 2048]),
+    ("Square", [2160, 2160]),
 ];
+
+fn size_label(name: &str, [w, h]: [u32; 2]) -> String {
+    format!("{name} · {w} × {h}")
+}
+
+fn preset(size: [u32; 2]) -> &'static str {
+    SIZES
+        .iter()
+        .find(|(_, dims)| *dims == size)
+        .map_or("Custom", |(name, _)| *name)
+}
+
+fn source_label(panes: &[ModulePane], index: Option<usize>) -> String {
+    let Some(i) = index else {
+        return "Master".into();
+    };
+    let number = panes[i].layer.map_or(i, |layer| layer.order) + 1;
+    format!("{number} · {}", panes[i].display_name())
+}
+
+fn pixels(ui: &mut Ui, value: &mut u32, axis: &str) {
+    let response = ui.add(
+        egui::DragValue::new(value)
+            .range(64..=4096)
+            .speed(2.)
+            .update_while_editing(false),
+    );
+    if response.dragged() {
+        *value = value.next_multiple_of(2);
+    }
+    response.on_hover_text(format!(
+        "{axis} in pixels. Click to type an even number or drag to adjust."
+    ));
+}
 
 fn clock(seconds: f64) -> String {
     let t = seconds as u64;
@@ -101,8 +141,26 @@ impl Recorder {
         ui.separator();
     }
 
-    pub(crate) fn controls(&mut self, ui: &mut Ui, available: bool, theme: &AppTheme) {
+    pub(crate) fn paint_monitor(&mut self, ui: &mut Ui, rect: Rect) {
+        ui.painter().rect_filled(rect, 3., Color32::BLACK);
+        if let Some((image, size)) = self.preview() {
+            crate::output::paint(ui, image, crate::output::fit(rect, size));
+        } else if let Some(monitor) = &mut self.monitor {
+            monitor.note_preview(rect, ui.ctx().pixels_per_point(), self.size);
+            monitor.paint_preview(ui, rect);
+        }
+    }
+
+    pub(crate) fn controls(
+        &mut self,
+        ui: &mut Ui,
+        panes: &[ModulePane],
+        ids: &[usize],
+        theme: &AppTheme,
+    ) {
+        let source = source_label(panes, self.source_index(panes, ids));
         if let Some(session) = &self.session {
+            ui.add(egui::Label::new(RichText::new(source).strong()).truncate());
             let count = session.stats.frames.load(Ordering::Relaxed);
             let elapsed = self.timeline.elapsed;
             let fps = (count as f64 / elapsed.max(0.001)).min(self.fps as f64);
@@ -215,15 +273,15 @@ impl Recorder {
             }
             ui.separator();
         }
-        if !available {
+        if ids.is_empty() {
             ui.weak("Add a visualizer to start recording.");
         }
+        self.options(ui, theme, panes, ids, source);
         #[cfg(target_os = "macos")]
         self.location(ui, theme);
         if !cfg!(target_os = "macos") {
             ui.weak("Live encoding currently requires macOS.");
         }
-        self.options(ui, theme);
     }
 
     #[cfg(target_os = "macos")]
@@ -260,48 +318,64 @@ impl Recorder {
                 "Use a short name without a leading dot, slash or colon.",
             );
         }
-        ui.separator();
     }
 
-    fn options(&mut self, ui: &mut Ui, theme: &AppTheme) {
-        let width = (ui.available_width() - 88.).clamp(95., 250.);
-        let custom = ("Custom", self.size);
+    fn options(
+        &mut self,
+        ui: &mut Ui,
+        theme: &AppTheme,
+        panes: &[ModulePane],
+        ids: &[usize],
+        source: String,
+    ) {
+        let width = (ui.available_width() - 88.).clamp(95., 282.);
         egui::Grid::new("recording-options")
             .min_col_width(66.)
             .num_columns(2)
-            .spacing([12.0, 5.0])
+            .spacing([12.0, 2.0])
             .show(ui, |ui| {
-                ui.label("Output size");
-                crate::dropdown::ComboBox::from_id_salt("recording-size")
+                ui.label("Source");
+                crate::dropdown::ComboBox::from_id_salt("recording-source")
                     .width(width)
-                    .selected_text(SIZES.get(self.preset).unwrap_or(&custom).0)
+                    .selected_text(source)
                     .show_ui(ui, |ui| {
-                        for (index, (label, size)) in SIZES.iter().chain([&custom]).enumerate() {
-                            if ui
-                                .selectable_value(&mut self.preset, index, *label)
-                                .clicked()
-                            {
-                                self.size = *size;
-                            }
+                        ui.selectable_value(&mut self.source, None, "Master")
+                            .on_hover_text("All visible Mixer layers and Master effects.");
+                        let mut order = ids.to_vec();
+                        order.sort_by_key(|&i| panes[i].layer.map_or(i, |layer| layer.order));
+                        for i in order {
+                            ui.selectable_value(&mut self.source, Some(panes[i].instance_id().to_owned()), source_label(panes, Some(i)))
+                                .on_hover_text("Record this pane before Mixer effects. Audio stays on the selected stereo input.");
                         }
                     });
                 ui.end_row();
-                if self.preset == SIZES.len() {
-                    ui.label("Dimensions");
-                    ui.horizontal(|ui| {
-                        ui.add(
-                            egui::DragValue::new(&mut self.size[0])
-                                .range(64..=4096)
-                                .prefix("W "),
-                        );
-                        ui.add(
-                            egui::DragValue::new(&mut self.size[1])
-                                .range(64..=4096)
-                                .prefix("H "),
-                        );
+                ui.label("Output size");
+                crate::dropdown::ComboBox::from_id_salt("recording-size")
+                    .width(width)
+                    .height(360.)
+                    .selected_text(size_label(preset(self.size), self.size))
+                    .show_ui(ui, |ui| {
+                        for &(name, size) in SIZES {
+                            ui.selectable_value(&mut self.size, size, size_label(name, size));
+                        }
                     });
-                    ui.end_row();
-                }
+                ui.end_row();
+                ui.label("Pixels");
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 5.;
+                    ui.spacing_mut().interact_size.x = ((width - 68.) / 2.).clamp(38., 74.);
+                    pixels(ui, &mut self.size[0], "Width");
+                    ui.weak("×");
+                    pixels(ui, &mut self.size[1], "Height");
+                    if ui
+                        .small_button("Swap")
+                        .on_hover_text("Swap width and height")
+                        .clicked()
+                    {
+                        self.size.swap(0, 1);
+                    }
+                });
+                ui.end_row();
                 ui.label("Frame rate");
                 crate::dropdown::ComboBox::from_id_salt("recording-rate")
                     .width(width)
@@ -328,15 +402,54 @@ impl Recorder {
                     .selected_text(self.encoding.quality.label())
                     .show_ui(ui, |ui| {
                         for quality in Quality::ALL {
+                            let mbps = Encoding {
+                                quality,
+                                ..self.encoding
+                            }
+                            .video_bitrate(self.size, self.fps)
+                                as f64
+                                / 1e6;
                             ui.selectable_value(
                                 &mut self.encoding.quality,
                                 quality,
-                                quality.label(),
+                                format!("{} · {mbps:.1} Mbps", quality.label()),
                             );
                         }
+                        let rate = self.encoding.video_bitrate(self.size, self.fps);
+                        ui.selectable_value(
+                            &mut self.encoding.quality,
+                            Quality::Custom(rate.div_ceil(100_000) as u16),
+                            "Custom bitrate",
+                        );
                     });
                 ui.end_row();
+                if let Quality::Custom(rate) = &mut self.encoding.quality {
+                    ui.label("Video target");
+                    let mut mbps = f64::from(*rate) / 10.;
+                    if ui
+                        .add(
+                            egui::DragValue::new(&mut mbps)
+                                .range(1.0..=180.0)
+                                .fixed_decimals(1)
+                                .speed(0.1)
+                                .suffix(" Mbps")
+                                .update_while_editing(false),
+                        )
+                        .changed()
+                    {
+                        *rate = (mbps * 10.).round() as u16;
+                    }
+                    ui.end_row();
+                }
             });
+        let bitrate = self.encoding.video_bitrate(self.size, self.fps);
+        let estimate = (bitrate + 256_000) as f64 * 60. / 8e6;
+        ui.weak(format!("{:.1} Mbps video · Stereo AAC · ~{estimate:.0} MB/min", bitrate as f64 / 1e6))
+            .on_hover_text("Estimated from the video target and 256 kbps stereo audio. Actual size varies with motion and detail.");
+        if cfg!(target_os = "macos") {
+            ui.checkbox(&mut self.native_effects, "Full-resolution shaders")
+                .on_hover_text("Render supported shaders at the movie dimensions. Turn off to use each visualizer’s quality limit if frames are missed.");
+        }
         if !self.valid_canvas() {
             ui.colored_label(
                 theme.warning,
@@ -349,16 +462,21 @@ impl Recorder {
                 "QuickTime may offer slow motion at 120 FPS. Choose 60 FPS for normal playback.",
             );
         }
-        let estimated = self.encoding.video_bitrate(self.size, self.fps) + 256_000;
-        ui.weak(format!(
-            "{} × {} · Stereo AAC · ~{} MB/min",
-            self.size[0],
-            self.size[1],
-            estimated * 60 / 8_000_000
-        ));
-        if cfg!(target_os = "macos") {
-            ui.checkbox(&mut self.native_effects, "Full-resolution shaders")
-                    .on_hover_text("Render Spectrum Tunnel, Holographic Knot and Imagined Worlds at the full movie size. Off uses each sketch’s quality setting to favor smooth motion. This can lower captured FPS.");
+        if !self.native_effects {
+            ui.weak("Shader quality limits may soften fine details.");
+        }
+        if matches!(self.encoding.quality, Quality::Custom(_))
+            && bitrate
+                < (Encoding {
+                    quality: Quality::Compact,
+                    ..self.encoding
+                })
+                .video_bitrate(self.size, self.fps)
+        {
+            ui.colored_label(
+                theme.warning,
+                "Low bitrate for this size and frame rate. Fast motion may lose detail.",
+            );
         }
     }
 }
@@ -371,4 +489,20 @@ fn path_label(ui: &mut Ui, path: &std::path::Path) {
         .unwrap_or_else(|| display.clone());
     ui.add(egui::Label::new(RichText::new(short).weak()).truncate())
         .on_hover_text(display);
+}
+
+#[test]
+fn export_presets_and_custom_dimensions_match_encoder_limits() {
+    for &(name, size) in SIZES {
+        assert!(valid_size(size));
+        assert_eq!(preset(size), name);
+        assert!(valid_size([size[1], size[0]]));
+    }
+    assert_eq!(preset([3840, 2160]), "4K UHD");
+    assert_eq!(preset([4096, 2160]), "DCI 4K");
+    assert_eq!(preset([1234, 678]), "Custom");
+    assert!(valid_size([1234, 678]));
+    for invalid in [[1235, 678], [64, 62], [4096, 2162], [4098, 100]] {
+        assert!(!valid_size(invalid));
+    }
 }
