@@ -130,6 +130,8 @@ impl SymphosApp {
                 .clicked()
         {
             self.scene_macros.add_starters(&self.panes, self.selected_pane);
+            self.studio.instrument_macros=true;
+            self.inspecting_macro=None;
             if !self.scene_macros.open {
                 self.toggle_macros();
             }
@@ -174,6 +176,12 @@ mod tests {
                         let shared = ui.visuals().panel_fill;
                         ui.scope(|ui| {
                             style(ui, &AppTheme::default());
+                            egui::Frame::new()
+                                .inner_margin(egui::Margin::symmetric(10, 4))
+                                .show(ui, |ui| {
+                                    pane.response_controls(ui);
+                                    pane.tune_response(ui, true);
+                                });
                             tabs(ui, pane);
                             ui.data_mut(|d| {
                                 d.insert_temp(egui::Id::new("inspector-bounds"), ui.max_rect())
@@ -229,7 +237,7 @@ mod tests {
                         .unwrap()
                 };
                 assert_eq!(label_x("Auto sensitivity"), label_x("Fill"));
-                assert_eq!(label_x("Fine-tune response"), label_x("Scene background"));
+                assert_eq!(label_x("Auto sensitivity"), label_x("Response"));
             }
             let mut restored = ModulePane::new(kind);
             restored.restore(&pane.snapshot());

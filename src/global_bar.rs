@@ -51,7 +51,7 @@ pub(crate) fn dock_bounds(bounds: Rect) -> Rect {
     } else {
         stats.left() - bounds.center().x
     };
-    let width = (2.0 * (available - SECTION_SPACING)).clamp(0.0, 648.0);
+    let width = (2.0 * (available - SECTION_SPACING)).clamp(0.0, 486.0);
     Rect::from_center_size(bounds.center(), Vec2::new(width, DOCK_CONTROL_HEIGHT))
 }
 

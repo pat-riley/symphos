@@ -100,10 +100,8 @@ impl Framing {
                 .text("Opacity")
                 .key("framing.opacity"),
         );
-        ui.horizontal(|ui| {
-            ui.checkbox(&mut self.flip_x, "Flip horizontal");
-            ui.checkbox(&mut self.flip_y, "Flip vertical");
-        });
+        crate::modules::toggle_row(ui, &mut self.flip_x, "Flip horizontal");
+        crate::modules::toggle_row(ui, &mut self.flip_y, "Flip vertical");
     }
     fn paint(&self, ui: &mut egui::Ui, canvas: Rect, texture: egui::TextureId, size: [usize; 2]) {
         let native = Vec2::new(size[0] as f32, size[1] as f32);

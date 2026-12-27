@@ -163,7 +163,11 @@ pub(super) fn response_picker(ui: &mut egui::Ui, definition: &mut Definition) {
             response.rect,
         )
     });
-    response.help_text("Choose which audio reaches connected visualizers. Replaces frequency and channel filters; gain and modulation processing are retained. Use the inspector to fine-tune filters.");
+    response.help_text(if definition.full_audio {
+        "Filter the detector input. Visualizers receive the full input."
+    } else {
+        "Filter the waveform sent to visualizers and the detector. Gain and modulation settings are retained."
+    });
 }
 
 pub(super) fn destinations(
@@ -179,9 +183,9 @@ pub(super) fn destinations(
     let response = crate::dropdown::ComboBox::from_id_salt("destinations")
         .width(ui.available_width())
         .selected_text(if count == 0 {
-            "Route to…".to_owned()
+            "Route audio to…".to_owned()
         } else {
-            format!("{} connected", count)
+            format!("Audio · {} connected", count)
         })
         .show_ui(ui, |ui| {
             if ids.is_empty() {

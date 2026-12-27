@@ -15,12 +15,22 @@ impl SceneMacros {
         self.slots
             .iter()
             .chain(self.instruments.iter().flat_map(|b| b.slots.iter()))
+            .chain(self.project.iter())
     }
 
     pub fn all_slots_mut(&mut self) -> impl Iterator<Item = &mut Slot> {
         self.slots
             .iter_mut()
             .chain(self.instruments.iter_mut().flat_map(|b| b.slots.iter_mut()))
+            .chain(self.project.iter_mut())
+    }
+
+    pub fn edit_slots_mut(&mut self, project: bool, target: &ParameterContext) -> &mut [Slot; 12] {
+        if project {
+            &mut self.project
+        } else {
+            self.slots_for_mut(target)
+        }
     }
 
     pub fn slots_for(&self, target: &ParameterContext) -> &[Slot; 12] {

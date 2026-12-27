@@ -35,8 +35,8 @@ impl Default for Settings {
 impl Settings {
     pub fn grid_controls(&mut self, ui: &mut egui::Ui, floor: bool, axes: bool) {
         ui.add_enabled_ui(floor, |ui| {
-            ui.checkbox(&mut self.grid.vertical, "Frequency grid lines");
-            ui.checkbox(&mut self.grid.horizontal, "Time grid lines");
+            crate::modules::toggle_row(ui, &mut self.grid.vertical, "Frequency grid lines");
+            crate::modules::toggle_row(ui, &mut self.grid.horizontal, "Time grid lines");
         });
         ui.add_enabled_ui(floor || axes, |ui| {
             ui.add(Parameter::new(&mut self.grid.x_divisions, 2..=24, 8).key("guide_detail.grid.x_divisions").text("Frequency divisions"))
@@ -44,7 +44,7 @@ impl Settings {
             ui.add(Parameter::new(&mut self.grid.y_divisions, 2..=24, 8).key("guide_detail.grid.y_divisions").text("Time divisions"))
                 .help_text("Divide the displayed history into equal time intervals. Does not change history duration or time slices.");
         });
-        ui.checkbox(&mut self.level_lines, "Level guides")
+        crate::modules::toggle_row(ui,&mut self.level_lines,"Level guides")
             .help_text("Draw horizontal dB reference lines behind the waterfall, along the back and side of the volume.");
         ui.add_enabled_ui(self.level_lines || (axes && self.level_labels), |ui| {
             ui.add(
@@ -53,20 +53,20 @@ impl Settings {
                     .text("Level divisions"),
             );
         });
-        ui.add_enabled_ui(floor || self.level_lines, |ui| {
+        egui::CollapsingHeader::new("Grid appearance").show_unindented(ui,|ui|ui.add_enabled_ui(floor || self.level_lines, |ui| {
             ui.add(Parameter::new(&mut self.grid.subdivisions, 1..=8, 1).key("guide_detail.grid.subdivisions").text("Minor divisions"))
                 .help_text("Subdivide major grid cells. One hides minor lines; finer lines disappear when projected closer than five pixels apart.");
             ui.add(Parameter::new(&mut self.grid.opacity, 0.0..=1.0, 0.35).key("guide_detail.grid.opacity").text("Grid opacity"));
             ui.add(Parameter::new(&mut self.grid.minor_opacity, 0.0..=1.0, 0.35).key("guide_detail.grid.minor_opacity").text("Minor strength"));
             ui.add(Parameter::new(&mut self.grid.line_width, 0.3..=2.0, 0.6).key("guide_detail.grid.line_width").text("Grid width px"));
-        });
+        }));
     }
 
     pub fn label_controls(&mut self, ui: &mut egui::Ui, axes: bool) {
         ui.add_enabled_ui(axes, |ui| {
-            ui.checkbox(&mut self.grid.x_labels, "Frequency labels");
-            ui.checkbox(&mut self.grid.y_labels, "Time labels");
-            ui.checkbox(&mut self.level_labels, "Level labels");
+            crate::modules::toggle_row(ui, &mut self.grid.x_labels, "Frequency labels");
+            crate::modules::toggle_row(ui, &mut self.grid.y_labels, "Time labels");
+            crate::modules::toggle_row(ui, &mut self.level_labels, "Level labels");
         });
     }
 

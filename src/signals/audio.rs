@@ -26,13 +26,14 @@ pub fn set_default_source_label(ctx: &egui::Context, label: String) {
 }
 
 pub fn connection_picker(ui: &mut egui::Ui, value: &mut Connection, buses: &[InputBus]) {
-    connection_menu(ui, value, buses, |_| {});
+    connection_menu(ui, value, buses, 20., |_| {});
 }
 
 pub(crate) fn connection_menu(
     ui: &mut egui::Ui,
     value: &mut Connection,
     buses: &[InputBus],
+    height: f32,
     extra: impl FnOnce(&mut egui::Ui),
 ) -> egui::Response {
     let main = default_source_label(ui.ctx());
@@ -46,6 +47,7 @@ pub(crate) fn connection_menu(
     };
     crate::dropdown::ComboBox::from_id_salt("audio-input-connection")
         .width(ui.available_width().min(240.0))
+        .control_height(height)
         .selected_text(label)
         .show_ui(ui, |ui| {
             ui.weak("Always available");
@@ -203,16 +205,17 @@ pub(crate) fn hardware_label(
     }
 }
 
+pub(crate) fn devices(ctx: &egui::Context) -> Vec<crate::audio::HardwareDevice> {
+    ctx.data(|data| data.get_temp(egui::Id::new(HARDWARE_KEY)))
+        .unwrap_or_default()
+}
+
 pub(crate) fn hardware_picker(
     ui: &mut egui::Ui,
     input: &mut Option<crate::audio::HardwareInput>,
     mut connection: Option<&mut Connection>,
 ) -> bool {
-    let devices = ui
-        .data(|data| {
-            data.get_temp::<Vec<crate::audio::HardwareDevice>>(egui::Id::new(HARDWARE_KEY))
-        })
-        .unwrap_or_default();
+    let devices = devices(ui.ctx());
     let mut selected = false;
     let label = match connection.as_deref() {
         Some(Connection::Input(_)) => "Upstream signal".to_owned(),
@@ -456,6 +459,8 @@ impl Inputs {
                         source.dropped_samples,
                     );
                 frame.capture_epoch = source.capture_epoch;
+                frame.sample_end = source.sample_end;
+                frame.latency_ms = source.latency_ms;
                 frame
             };
             let history = state.feed.history.clone();
@@ -480,6 +485,7 @@ pub fn silence(source: &AnalysisFrame) -> AnalysisFrame {
     AnalysisFrame {
         analysis_settings: source.analysis_settings.clone(),
         capture_epoch: source.capture_epoch,
+        sample_end: source.sample_end,
         sequence: source.sequence,
         sample_rate: source.sample_rate,
         channels: source.channels,

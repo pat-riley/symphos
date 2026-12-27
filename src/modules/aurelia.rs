@@ -328,7 +328,7 @@ impl registered::Instance for Aurelia {
             settings_group(ui, "Palette", |ui| s.palette.controls(ui));
             s.group(ui, "Glass");
             s.group(ui, "Water");
-            ui.checkbox(&mut s.guides, "Axis marks")
+            crate::modules::toggle_row(ui, &mut s.guides, "Axis marks")
                 .help_text("Fine ticks and crosshairs on the larger bells.");
         });
         settings_panel(ui, "Camera", |ui| {

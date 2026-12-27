@@ -541,7 +541,7 @@ impl SpectralSurface {
                             "Relief",
                             "Lift brighter bands off the surface using the displacement setting. Zero leaves a smooth skin."
                         );
-                        ui.checkbox(&mut self.spectrogram_grid, "Surface grid");
+                        crate::modules::toggle_row(ui, &mut self.spectrogram_grid, "Surface grid");
                     }
                     p!(
                         ui,
@@ -640,7 +640,7 @@ impl SpectralSurface {
                         ui.add(Parameter::new(value, range, default).key(key).text(label))
                             .help_text(help);
                     }
-                    ui.checkbox(&mut self.cylinder.caps, "Show end caps").help_text(
+                    crate::modules::toggle_row(ui,&mut self.cylinder.caps,"Show end caps").help_text(
                         "Turn off to remove both end faces and their radial grid lines, leaving an open tube. Pointed ends have no cap geometry.",
                     );
                 } else {
@@ -727,7 +727,7 @@ impl SpectralSurface {
                     },
                     "Number of samples around each ring. Display interpolation does not increase FFT resolution."
                 );
-                ui.checkbox(&mut self.reverse_flow, "Reverse history flow")
+                crate::modules::toggle_row(ui, &mut self.reverse_flow, "Reverse history flow")
                     .help_text("Start history and ripples at the bottom instead of the top.");
             });
         });
@@ -790,7 +790,11 @@ impl SpectralSurface {
                         }
                         _ => {
                             if self.style == Style::Surface {
-                                ui.checkbox(&mut self.surface_mesh, "Surface grid");
+                                crate::modules::toggle_row(
+                                    ui,
+                                    &mut self.surface_mesh,
+                                    "Surface grid",
+                                );
                             }
                             p!(
                                 ui,
@@ -882,7 +886,7 @@ impl SpectralSurface {
                 self.history.data.settings.level_controls(ui);
             });
             settings_group(ui, "Viewport guides", |ui| {
-                ui.checkbox(&mut self.show_gizmo, "Navigation gizmo");
+                crate::modules::toggle_row(ui, &mut self.show_gizmo, "Navigation gizmo");
             });
         });
         settings_panel(ui, "Camera", |ui| {
@@ -942,7 +946,7 @@ impl SpectralSurface {
                 });
             });
             settings_group(ui, "Auto-orbit", |ui| {
-                ui.checkbox(&mut self.auto_orbit, "Enable auto-orbit");
+                crate::modules::toggle_row(ui, &mut self.auto_orbit, "Enable auto-orbit");
                 p!(
                     ui,
                     orbit_speed,
@@ -951,7 +955,7 @@ impl SpectralSurface {
                     "Orbit °/s",
                     "Camera rotation speed, independent of audio history flow. Pausing the panel pauses the orbit."
                 );
-                ui.checkbox(&mut self.orbit_reverse, "Reverse orbit");
+                crate::modules::toggle_row(ui, &mut self.orbit_reverse, "Reverse orbit");
             });
         });
     }

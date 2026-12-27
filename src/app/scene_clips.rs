@@ -30,7 +30,7 @@ impl SymphosApp {
         self.studio.clips = Default::default();
     }
     pub(super) fn scene_inspected(&self) -> bool {
-        self.studio.scenes && self.studio.inspecting_scene
+        self.studio.session.open && self.studio.inspecting_scene
     }
     pub(super) fn inspect_scene(&mut self) {
         // A launch changes what the inspector shows, never the drawer's visibility.
@@ -46,7 +46,7 @@ impl SymphosApp {
         let Selection::Scene(id) = *payload else {
             return false;
         };
-        if !self.studio.scenes
+        if !self.studio.session.scenes_visible()
             || !ui.input(|i| i.pointer.interact_pos().is_some_and(|p| canvas.contains(p)))
         {
             return false;
@@ -80,7 +80,7 @@ impl SymphosApp {
             self.scenes.launcher = Some(Launcher::from_book(&self.scenes, &state));
             return;
         }
-        // Also pick up instruments added directly on the canvas after opening Scenes.
+        // Also pick up instruments added directly on the canvas after opening Session.
         let mut snapshot = None;
         for i in self.open_panes() {
             let pane = &self.panes[i];
@@ -132,7 +132,7 @@ impl SymphosApp {
         self.finish_edit();
     }
 
-    /// Both docks order instruments by identity. The canvas tree and pane
+    /// Order instruments by identity. The canvas tree and pane
     /// indices stay fixed so routing and controller bindings follow the track.
     fn apply_track_order(&mut self, order: &[usize]) {
         let Some(grid) = self.scenes.launcher.as_mut() else {
@@ -142,37 +142,22 @@ impl SymphosApp {
         self.scene_library.remap_columns(&destination);
     }
 
-    pub(super) fn apply_mixer_order(&mut self, stack: &[usize]) {
-        if self.scenes.launcher.is_none() {
-            self.order_layers(stack);
-            return;
-        }
-        self.ensure_launcher();
-        let grid = self.scenes.launcher.as_ref().unwrap();
-        let mut linked = stack
-            .iter()
-            .filter_map(|&i| grid.column(self.panes[i].instance_id()));
-        // Legacy columns without a live pane keep their position.
-        let order: Vec<_> = (0..grid.tracks.len())
-            .map(|c| {
-                if self.track_pane(c).is_some() {
-                    linked.next().unwrap_or(c)
-                } else {
-                    c
-                }
-            })
-            .collect();
-        if !order.iter().copied().eq(0..order.len()) {
-            self.apply_track_order(&order);
-        }
-        self.order_layers(stack);
-    }
-
     pub(super) fn track_pane(&self, column: usize) -> Option<usize> {
         let track = self.scenes.launcher.as_ref()?.tracks.get(column)?;
         self.open_panes()
             .into_iter()
             .find(|&i| self.panes[i].instance_id() == track.pane)
+    }
+
+    pub(super) fn clip_track_color(
+        &self,
+        track: &crate::scenes::launcher::Track,
+        pane: Option<usize>,
+    ) -> egui::Color32 {
+        match track.color {
+            Some([r, g, b]) => egui::Color32::from_rgb(r, g, b),
+            None => pane.map_or(self.theme.muted, |i| self.mixer_color(Some(i))),
+        }
     }
 
     fn clip_rect(&self, index: usize) -> Option<Rect> {
@@ -773,7 +758,7 @@ impl SymphosApp {
     }
     pub(super) fn focused_row(&self, ctx: &egui::Context) -> Option<usize> {
         let (row, widget) = self.scene_library.row_focus?;
-        (self.studio.scenes
+        (self.studio.session.scenes_visible()
             && row < self.scenes.launcher.as_ref()?.display_rows()
             && self.panel_fullscreen.is_none()
             && ctx.memory(|m| m.has_focus(widget))
@@ -782,7 +767,7 @@ impl SymphosApp {
     }
     pub(super) fn focused_slot(&self, ctx: &egui::Context) -> Option<usize> {
         let (id, widget) = self.scene_library.focus?;
-        (self.studio.scenes
+        (self.studio.session.scenes_visible()
             && self.panel_fullscreen.is_none()
             && ctx.memory(|m| m.has_focus(widget))
             && !crate::shortcuts::editing_text(ctx))
@@ -793,10 +778,14 @@ impl SymphosApp {
         if self.panel_fullscreen.is_some() || self.scene_library.editing_name() {
             return None;
         }
-        if let [id] = self.scene_library.clips.ids.as_slice() {
+        if self.studio.session.scenes
+            && let [id] = self.scene_library.clips.ids.as_slice()
+        {
             return Some(Action::Clip(*id, Cmd::Rename));
         }
-        if let Some((row, _)) = self.scene_library.row_focus {
+        if self.studio.session.scenes
+            && let Some((row, _)) = self.scene_library.row_focus
+        {
             return Some(Action::EditRowName(row));
         }
         let (pane, _) = self.scene_library.track_focus.as_ref()?;
@@ -806,7 +795,7 @@ impl SymphosApp {
 
     fn focused_track(&self, ctx: &egui::Context) -> Option<(usize, egui::Id)> {
         let (pane, widget) = self.scene_library.track_focus.as_ref()?;
-        if !self.studio.scenes
+        if !self.studio.session.open
             || self.panel_fullscreen.is_some()
             || !ctx.memory(|m| m.has_focus(*widget))
         {
@@ -1131,10 +1120,7 @@ impl SymphosApp {
             .track_pane(col(slot))
             .and_then(|i| self.clip_rect(i))
             .filter(|_| grid.playing(id));
-        let color = self
-            .track_pane(col(slot))
-            .map(|i| self.mixer_color(Some(i)))
-            .unwrap_or(self.theme.muted);
+        let color = self.clip_track_color(&grid.tracks[col(slot)], self.track_pane(col(slot)));
         let scene = grid.clip(id).unwrap();
         let ids = self.scene_library.clips.targets(grid, id);
         let queued = self.studio.transport.queued(grid).contains(&slot);

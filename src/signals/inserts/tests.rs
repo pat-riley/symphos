@@ -619,3 +619,17 @@ fn missing_or_muted_upstream_audio_never_substitutes_master_or_drives_inverted_c
     }
     assert_eq!(p.step(&bank, &f, 2.0, true).values[&child].value, 0.0);
 }
+
+#[test]
+fn adaptive_flux_ignores_jitter_and_weak_sidelobes_but_detects_new_bands() {
+    let mut prev = [0.; 96];
+    prev[36] = 0.85;
+    let mut now = prev;
+    now[36] += 0.005;
+    now[37] = 0.76;
+    now[72] = 0.25;
+    assert_eq!(spectral_flux(&now, &prev, 1. / 60., true), 0.);
+    assert!(spectral_flux(&now, &prev, 1. / 60., false) > 0.);
+    now[72] = 0.75;
+    assert!(spectral_flux(&now, &prev, 1. / 60., true) > 0.2);
+}

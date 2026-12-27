@@ -18,6 +18,7 @@ pub mod guided;
 pub mod inserts;
 mod migration;
 pub mod shaping;
+pub mod stems;
 pub mod ui;
 
 pub const CHANNEL_COLORS: [[u8; 3]; 8] = [
@@ -240,6 +241,10 @@ impl Normalization {
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Definition {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<stems::Part>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub full_audio: bool,
     #[serde(default)]
     pub inserts: Option<inserts::Chain>,
     #[serde(default)]
@@ -289,6 +294,8 @@ impl Definition {
             response.source = Source::Stereo;
         }
         Self {
+            part: None,
+            full_audio: false,
             inserts: None,
             audio_input: audio::Connection::Main,
             id,
@@ -638,6 +645,7 @@ impl Bank {
                     && controls.insert(d.id)
                     && d.id < self.next_id
                     && d.audio_input.valid()
+                    && (d.part.is_none() || (d.input == Input::System && d.inserts.is_some()))
                     && (ids.insert(d.id)
                         || (d.input == Input::System
                             && d.inserts.is_some()
@@ -756,6 +764,7 @@ struct ChannelState {
 }
 #[derive(Default)]
 pub struct Processor {
+    splits: stems::Splits,
     inputs: audio::Inputs,
     chains: BTreeMap<u64, inserts::Runtime>,
     states: BTreeMap<u64, ChannelState>,
@@ -1073,6 +1082,7 @@ impl Processor {
                 .any(|d| d.id == *id && d.inserts.is_some())
         });
         let mut monitors = BTreeMap::new();
+        self.splits.begin(bank, &buses);
         // Resolve upstream audio channels first; invalid/cyclic routes are silent.
         let mut pending: Vec<_> = bank
             .channels
@@ -1133,6 +1143,16 @@ impl Processor {
                         state.sample.availability = 0.0;
                     }
                 }
+                // Select the analysis branch before the insert chain. A full-audio
+                // route bypasses this entire branch for visualizers only.
+                let original = feed.clone();
+                let feed = if let (Some(part), Some(input), Status::Live) =
+                    (d.part, feed.as_ref(), state.sample.status)
+                {
+                    Some(self.splits.separate(d, part, input, &buses))
+                } else {
+                    feed
+                };
                 let source = feed.as_ref().map(|feed| feed.frame.clone());
                 let source = source.as_deref().unwrap_or(frame);
                 let runtime = self.chains.entry(d.id).or_default();
@@ -1153,7 +1173,13 @@ impl Processor {
                     &mut self.next_event,
                 );
                 state.sample = result.sample;
-                if let Some(feed) = result.audio {
+                let output =
+                    if d.full_audio && d.part.is_some() && state.sample.status == Status::Live {
+                        original
+                    } else {
+                        result.audio
+                    };
+                if let Some(feed) = output {
                     audio.insert(d.id, feed);
                 }
                 monitors.insert(d.id, result.monitors);
@@ -1165,6 +1191,7 @@ impl Processor {
                 break;
             }
         }
+        self.splits.finish();
         for d in pending {
             if let Some(s) = self.states.get_mut(&d.id) {
                 s.sample = Sample {
@@ -1232,6 +1259,7 @@ impl Runtime {
                     processor.epoch = None;
                     processor.sequence = None;
                     processor.inputs.clear();
+                    processor.splits = Default::default();
                     bound = next;
                 }
                 let time = start.elapsed().as_secs_f64();

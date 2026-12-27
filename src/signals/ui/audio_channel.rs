@@ -168,7 +168,7 @@ pub(super) fn footer(
         } else {
             144.0
         };
-    let compact = combined && rect.height() < 300.;
+    let compact = combined && outputs::compact(rect.height());
     ui.painter().hline(
         rect.x_range(),
         bottom,

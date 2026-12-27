@@ -2,7 +2,7 @@
 
 ## Monitor the mix while editing
 
-Open **Mixer** and drag the Master strip's header or thumbnail to an edge of the
+Open **Session** and drag the Master header to an edge of the
 canvas to dock the live composition. Drop it in the center of the canvas to show
 Master in an existing pane. The Master strip is always pinned on the right.
 Its **Dock** button toggles the independent Master monitor.
@@ -16,7 +16,9 @@ saved scene, layers and audio routing. Closing it leaves output and recording ru
 
 ## Dedicated output
 
-Click **Open output** at the top of the editor or in the Master inspector or choose **View → Output Window** (**Cmd+Shift+O** on
+Click the monitor icon at the right of the top bar to open **External display**
+in Properties. Choose the source and display format, then click **Open output**.
+You can also open the window from Master properties or choose **View → Output Window** (**Cmd+Shift+O** on
 macOS, Ctrl+Shift+O on other desktops). This creates a separate native window.
 Move the window to the intended display. Press **F** to enter fullscreen and
 **Esc** to return to a window. Closing output leaves the editor and any active
@@ -46,7 +48,7 @@ The editor Master preview follows the bottom-right frame-rate setting when
 **Match editor** is selected. Preview sizes are allocated in steps to avoid rebuilding textures
 continuously while resizing. The program texture, mixer thumbnails and pane
 mirrors reuse rendered layers. Shader-based visualizers retain their inspector
-Render quality settings. Enable **Full-resolution shaders** in Output Settings
+Render quality settings. Enable **Full-resolution shaders** in External display
 to request native program resolution for those shaders when the GPU has room.
 
 **Help → Performance** shows the Master canvas dimensions, render cadence and
@@ -55,7 +57,7 @@ keep audio response current during demanding scenes. A skipped frame holds the
 last image. Actual monitor refresh and the selected visualizer's complexity
 determine how much motion the audience can see.
 
-In Output Settings choose **Cut** or a default fade of 0.25 to 2 seconds.
+In External display choose **Cut** or a default fade of 0.25 to 2 seconds.
 To override it, select the incoming clip in **Scenes** and open **Properties →
 Transition**. **Crossfade** blends the last rendered frame into the moving
 destination over 0.05 to 2 seconds. A track without a previous frame starts
@@ -72,22 +74,20 @@ other visualizers, or use **View Master** in Mixer to enlarge the composed frame
 Use the restore icon or Escape to return to the editable layout. The separate
 output window can remain open while editing.
 
-Open **Mixer** at the bottom.
-Every scene visualizer appears automatically as a mixer channel. Double-click
-a mixer header or right-click a pane or mixer header and choose **Rename
-channel…**. Channel names appear alongside the visualizer type in routing and
-preview menus. Names are saved with the scene. Existing
-compositions keep their saved visibility and blend settings. Use the eye
-control or the mixer channel’s **Visible** button to include a visualizer in Master.
+Open **Session** in the bottom bar. Three icons beside Master show or hide sections independently. Hover over an icon for its name. From top to bottom they are
 
-In Mixer, layers are
-composited left to right. Drag their headers horizontally to reorder them, or
-drag a channel onto a pane to show its existing visualizer. Drop at a pane edge
-to move that channel to the new position. Click the channel header to inspect
-its compositing properties. Right-click a mixer header to select a channel color
-from the shared Macro palette or restore Automatic color. Colors travel with
-the scene, including when tracks are reordered. Each strip has a blend selector
-and opacity fader.
+- **Scenes** (grid) shows clip slots and Master rows. Hide it to give the canvas more room. Show it again to restore the previous dock height.
+- **Inputs** (waveform) shows each visualizer’s **Driven by** selection. Choose a shared audio input, system audio or **Unassigned**. Choose **Inspect input…** to edit the source in Signals. Media tracks have no audio selector.
+- **Mixer** (faders) shows blend, opacity, Mute, Solo and FX under each track.
+
+Track headers and the Master column remain available even with all three sections hidden. Session remembers these choices while you visit other panels. Drag the top of Session upward. When there is room for eight text rows and a vertical fader, the track opacity and Master level sliders turn upright. Drag down to return to horizontal sliders. **Master → ••• → Mixer previews** adds optional live monitors. Launching clips leaves input routing and mixer controls in place.
+
+Double-click a track header or right-click it and choose **Rename track**. Channel names appear alongside the visualizer type in routing and preview menus. Names are saved with the scene. Existing compositions keep their saved visibility and blend settings. The eye in the track header only controls its editor pane.
+
+**M** mutes the track in Master. **S** sends only soloed tracks to Master. You can solo several tracks together. Muted tracks stay muted, and a soloed track on a blank slot contributes nothing. Turn off the last Solo to restore the mix. Both buttons work with MIDI mapping and affect Master recordings and outputs. A pinned pane or a recording of an individual pane stays independent.
+
+Layers are composited left to right. Drag their headers horizontally to reorder them, or drag a channel onto a pane to show its existing visualizer. Drop at a pane edge to move that channel to the new position. Click **FX** to inspect its compositing properties. Right-click a fader to choose a channel color from the shared Macro palette or restore Automatic color. Right-click a track header to override the default clip color for that column. Colors travel with the scene, including when tracks are reordered.
+
 **Transform** controls scale and placement. A shift of 0.5 moves by half a
 canvas width or height.
 
@@ -115,13 +115,13 @@ another preset of that type.
 
 ## Mix live
 
-Open **Mixer**. Each source fader controls opacity. **Master** controls the
+Open **Session** and enable **Mixer**. Each source fader controls opacity. **Master** controls the
 final visual level, including the scene background. The audio stays unchanged.
 Double-click a fader to restore 100%. Right-click it and choose **Learn MIDI
 CC…**, then move an absolute controller on an enabled MIDI input. The same
 menu removes a mapping. Bindings travel with the scene.
 
-Select a visualizer channel or Master in **Mixer**, or click its **FX** button,
+Click **FX** under a visualizer or Master in **Session**
 to open the right-hand inspector. **Add effect…** opens the effect chooser. Each
 added effect has a collapsible parameter card, an individual bypass control and
 a remove button. Bypassing preserves the parameters. The rack's **Bypass**
@@ -163,7 +163,7 @@ renderer resources while in the layer stack but skip frame encoding until
 visible again. The GPU regression exercises all effects on both an opaque
 source and Master, including bypass, combined effects, blend modes and fades.
 
-The output performance readout follows the recorder while a take is running.
+The output performance readout follows the recorder when sharing its frame.
 Its captured FPS measures frames accepted by the encoder over the latest sample
 interval. Outside recording it reports submitted preview frames. Export reports
 encoder, readback and queue misses separately so the source of a recording
@@ -186,19 +186,18 @@ for reuse from the palette menu. **Apply to all panes** copies the current
 gradient to compatible visualizers in this scene. Shaders with fixed colors
 keep their authored palette.
 
-Open **Scenes** to launch a scene, set a cut or fade, or duplicate a look before
+Open **Session** to launch a scene, set a cut or fade, or duplicate a look before
 changing it. **Save scene…** stores a reusable scene with an optional
 note. Open **Library** to add a saved or factory scene to the set.
 Save the project to keep the whole sequence.
 
-The audience display and [Export](live-recording.md) share the composed frame.
-With the external display open, it keeps its own canvas until recording starts.
-During a take the audience display follows the movie's dimensions and cadence.
-Unused space is letterboxed. Editor controls stay off the canvas.
+Choose the movie source in [Export](live-recording.md). The audience window
+retains its own source and canvas. It can share a matching Master frame during
+recording. Unused space is letterboxed. Editor controls stay off the canvas.
 
 ## A/B performance looks
 
-Open **Scenes → ••• → Performance looks**. Capture A and B with different layer opacities, transforms,
+Open **Session → ••• → Performance looks**. Capture A and B with different layer opacities, transforms,
 effects and Master levels. MIDI bindings stay in place. Move **A ↔ B** to interpolate them while performing. For a
 crossfade, keep both layers visible, then reverse their opacity values between
 A and B. Changes to order, visibility and blending remain live. Removing a layer

@@ -199,7 +199,7 @@ impl Cymatics {
                     &["Simply supported", "Clamped", "Free"],
                     "Simply supported fixes edge displacement while allowing rotation. Clamped fixes displacement and slope. Free edges have no applied bending restraint. This changes the resonances, not just the outline.",
                 );
-                ui.checkbox(&mut s.center_support,"Center support").help_text("Enforce zero displacement at one idealized center point, without drawing hardware. This is a point support, not a finite clamp. Free-edge rigid-body modes are omitted.");
+                crate::modules::toggle_row(ui,&mut s.center_support,"Center support").help_text("Enforce zero displacement at one idealized center point, without drawing hardware. This is a point support, not a finite clamp. Free-edge rigid-body modes are omitted.");
                 choice(
                     ui,
                     "Material",
@@ -221,13 +221,13 @@ impl Cymatics {
                 &["8,192", "32,768", "65,536", "131,072"],
                 "GPU grain count. Higher counts resolve fine lines but cost more GPU time. The global display FPS remains unchanged. Changing count scatters a fresh population.",
             );
-            ui.checkbox(&mut s.recycle_edges, "Recycle grains at edges").help_text("Return grains that reach the outer edge to a scattered area near the center, with no leftover velocity. Enabled by default for continuous audio-driven flow. Turn off for natural settling at the boundary. Recycling stops when paused or the vibration has faded.");
+            crate::modules::toggle_row(ui,&mut s.recycle_edges,"Recycle grains at edges").help_text("Return grains that reach the outer edge to a scattered area near the center, with no leftover velocity. Enabled by default for continuous audio-driven flow. Turn off for natural settling at the boundary. Recycling stops when paused or the vibration has faded.");
             settings_group(ui, "Motion", |ui| s.numeric_controls(ui, "Motion"));
             settings_group(ui, "Lifecycle", |ui| s.numeric_controls(ui, "Lifecycle"));
             if ui.button("Scatter grains").help_text("Redistribute grains across the current plate with zero velocity. Keeps plate settings, audio response, camera, and mappings.").clicked(){self.reset=true;self.seed=self.seed.wrapping_add(1);}
         });
         settings_panel(ui, "Signal Response", |ui| {
-            ui.checkbox(&mut s.auto_sensitivity,"Automatic visual sensitivity").help_text("Normalize the displayed vibration pattern to the incoming audio level. Makes normal music and quieter mid/high frequencies visibly move grains while preserving nodes and resonance shapes. Changes absolute visual amplitudes; switch off to inspect the original relative physical response. Silence stays still.");
+            crate::modules::toggle_row(ui,&mut s.auto_sensitivity,"Automatic visual sensitivity").help_text("Normalize the displayed vibration pattern to the incoming audio level. Makes normal music and quieter mid/high frequencies visibly move grains while preserving nodes and resonance shapes. Changes absolute visual amplitudes; switch off to inspect the original relative physical response. Silence stays still.");
             s.numeric_controls(ui, "Signal Response");
             settings_group(ui, "Live excitation", |ui| {
                 property_row(ui, "Input level", |ui| {
@@ -259,11 +259,10 @@ impl Cymatics {
             ui.label("Input: selected Signals connection · no generated sound").help_text("Uses the existing captured input spectrum. Signals may modulate inspector parameters through scene macros; Cymatics does not create source channels or produce audio.");
         });
         settings_panel(ui, "Appearance", |ui| {
-            ui.checkbox(&mut s.grain_overlay,"Overlay grains on surfaces").help_text("Layer the sand population over wave and interference surfaces. This is a visual overlay over the same flat-coordinate transport model; it does not simulate grains sliding downhill on the displaced surface.");
-            ui.checkbox(&mut s.soft_grains, "Soft luminous grains")
-                .help_text(
-                    "Use soft glowing sprites instead of crisp sand grains. Appearance only.",
-                );
+            crate::modules::toggle_row(ui,&mut s.grain_overlay,"Overlay grains on surfaces").help_text("Layer the sand population over wave and interference surfaces. This is a visual overlay over the same flat-coordinate transport model; it does not simulate grains sliding downhill on the displaced surface.");
+            crate::modules::toggle_row(ui, &mut s.soft_grains, "Soft luminous grains").help_text(
+                "Use soft glowing sprites instead of crisp sand grains. Appearance only.",
+            );
             settings_group(ui, "Grain appearance", |ui| {
                 s.numeric_controls(ui, "Particles")
             });
@@ -308,15 +307,15 @@ impl Cymatics {
             settings_group(ui, "Glow", |ui| s.numeric_controls(ui, "Appearance"));
         });
         settings_panel(ui, "Flow & Motion", |ui| {
-            ui.checkbox(&mut s.artistic,"Artistic motion").help_text("Add turbulence to sand migration. Disabled by default to preserve the physical nodal pattern. Shader displacement, colors and lighting are always visual styling.");
+            crate::modules::toggle_row(ui,&mut s.artistic,"Artistic motion").help_text("Add turbulence to sand migration. Disabled by default to preserve the physical nodal pattern. Shader displacement, colors and lighting are always visual styling.");
             ui.add(crate::parameter::Parameter::new(&mut s.emitters,1..=6,3).key("emitters").text("Interference emitters")).help_text("Number of virtual emitters in Interference mode. All use incoming dominant pitch and amplitude, with configurable spatial and phase offsets.");
             s.numeric_controls(ui, "Flow & Motion");
         });
         settings_panel(ui, "Camera", |ui| {
-            ui.checkbox(&mut s.orthographic, "Orthographic").help_text(
+            crate::modules::toggle_row(ui, &mut s.orthographic, "Orthographic").help_text(
                 "Remove perspective size changes. Useful with Top view to inspect nodal patterns.",
             );
-            ui.checkbox(&mut s.guides,"XYZ axes").help_text("Show orientation axes through the origin. These are visual guides; rotating the camera does not tilt the physical plate under gravity.");
+            crate::modules::toggle_row(ui,&mut s.guides,"XYZ axes").help_text("Show orientation axes through the origin. These are visual guides; rotating the camera does not tilt the physical plate under gravity.");
             ui.horizontal(|ui|{
             if super::visual_inspector(ui).is_none() && ui.button("Top view").help_text("Look straight down at the flat plane. Reset rotation, roll and framing while retaining zoom.").clicked() {s.yaw=0.0;s.elevation = -std::f32::consts::FRAC_PI_2;s.roll=0.0;s.pan_x=0.0;s.pan_y=0.0;}
             if ui.button("Reset camera").help_text("Restore the initial angled camera and centered framing. Does not scatter grains.").clicked(){reset_camera(s);}

@@ -88,6 +88,11 @@ impl SymphosApp {
                         }
                     }
                 }
+                for (i, s) in self.scene_macros.project.iter().enumerate() {
+                    if let Some(binding) = &s.controller {
+                        bindings.push((Learn::ProjectMacro(i), binding.clone()));
+                    }
+                }
                 Mode {
                     selected: remote.selected.clone(),
                     bindings,
@@ -180,6 +185,11 @@ impl SymphosApp {
                     } else {
                         status = "Parameter mapping limit reached".into();
                     }
+                }
+            }
+            Learn::ProjectMacro(index) => {
+                if let Some(slot) = self.scene_macros.project.get_mut(*index) {
+                    slot.controller = input;
                 }
             }
             Learn::Macro(target, index) => {
@@ -434,11 +444,17 @@ impl SymphosApp {
                     else {
                         return;
                     };
-                    if c == Control::Visible {
-                        layer.visible = !layer.visible;
-                        return;
+                    match c {
+                        Control::Mute => {
+                            layer.visible = !layer.visible;
+                            return;
+                        }
+                        Control::Solo => {
+                            layer.solo = !layer.solo;
+                            return;
+                        }
+                        _ => &mut layer.fx,
                     }
-                    &mut layer.fx
                 } else {
                     &mut self.scene_macros.master.fx
                 };

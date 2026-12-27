@@ -668,129 +668,154 @@ impl ModulePane {
                 });
         });
     }
-    pub(super) fn tune_response(&mut self, ui: &mut egui::Ui) {
-        if !self.kind.has_response() || self.response == Mode::Direct {
-            return;
+    pub(crate) fn tune_response(&mut self, ui: &mut egui::Ui, connected: bool) -> bool {
+        let adjustable = self.kind.has_response() && self.response != Mode::Direct;
+        if adjustable
+            && super::toggle_row(ui, &mut self.tuning.automatic, "Auto sensitivity")
+                .on_hover_text("Match quiet and loud input levels. Turn off to use manual gain.")
+                .changed()
+        {
+            self.tuning.enhanced_response = true;
         }
-        super::property_row(ui, "Auto sensitivity", |ui| {
-            // Align the check mark's box with the fields while retaining the full hit area.
-            let layout =
-                egui::Layout::left_to_right(egui::Align::Center).with_main_align(egui::Align::Min);
-            let toggle = ui
-                .with_layout(layout, |ui| {
-                    ui.add(egui::Checkbox::without_text(&mut self.tuning.automatic))
-                })
-                .inner;
-            if toggle.on_hover_text("Match quiet and loud recording levels automatically. Disable to keep manual gain.").changed() {
-                self.tuning.enhanced_response=true;
+        let mut inspect = false;
+        ui.horizontal_wrapped(|ui| {
+            inspect = ui
+                .add_enabled(connected, egui::Button::new("Open in Signals"))
+                .on_hover_text(
+                    "Select the driving audio channel to edit its source and processing.",
+                )
+                .clicked();
+            if !adjustable {
+                return;
             }
-        });
-        egui::CollapsingHeader::new("Fine-tune response").show_unindented(ui, |ui| {
-            let punch = matches!(self.response, Mode::Punch | Mode::Bass | Mode::Groove);
-            let gain_index = match self.response {
-                Mode::Bass => 2,
-                Mode::Groove => 3,
-                Mode::Ambient => 4,
-                Mode::Balanced => 1,
-                _ => 0,
-            };
-            let cyan = egui::Color32::from_rgb(67, 203, 228);
-            let gold = egui::Color32::from_rgb(255, 185, 75);
-            ui.horizontal(|ui| {
-                ui.weak("Input");
-                ui.colored_label(cyan, "Visual drive");
-                if punch {
-                    ui.colored_label(gold, "Hits");
-                }
-            });
-            let (r, _) =
-                ui.allocate_exact_size(egui::vec2(ui.available_width(), 48.), egui::Sense::hover());
-            let painter = ui.painter_at(r);
-            painter.rect_filled(r, 4., ui.visuals().extreme_bg_color);
-            let now = Instant::now();
-            let mut prev = None;
-            for &Sample {
-                at: t,
-                input,
-                gains,
-                onset,
-            } in &self.dynamics.trace
-            {
-                let x = r.right() - now.saturating_duration_since(t).as_secs_f32() * r.width() / 2.;
-                if x < r.left() {
-                    continue;
-                }
-                let drive = input * self.tuning.sensitivity * gains[gain_index];
-                let point = |v: f32| {
-                    egui::pos2(
-                        x,
-                        r.bottom() - 2. - (r.height() - 5.) * (v / 0.6).clamp(0., 1.).sqrt(),
-                    )
-                };
-                let pair = (point(input), point(drive));
-                if let Some((a, b)) = prev {
-                    painter.line_segment([a, pair.0], (1., ui.visuals().weak_text_color()));
-                    painter.line_segment([b, pair.1], (1.6, cyan));
-                }
-                if punch && onset > 0.45 {
-                    painter.circle_filled(egui::pos2(x, r.top() + 3.), 1.3, gold);
-                }
-                prev = Some(pair);
-            }
-            let tuning = &mut self.tuning;
-            super::property_row(ui, "Sensitivity", |ui| {
-                ui.add(
-                    egui::DragValue::new(&mut tuning.sensitivity)
-                        .range(0.05..=4.)
-                        .speed(0.01)
-                        .fixed_decimals(2)
-                        .suffix("×"),
-                );
-            });
-            if self.response != Mode::Balanced || tuning.enhanced_response {
-                super::property_row(ui, "Motion feel", |ui| {
-                    let selected = MotionFeel::ALL
-                        .into_iter()
-                        .find(|feel| feel.timing() == [tuning.attack_ms, tuning.release_ms]);
-                    super::properties_combo(
-                        "visual-motion-feel",
-                        ui.available_width(),
-                        MotionFeel::ALL.len(),
-                    )
-                    .selected_text(selected.map_or("Custom", MotionFeel::label))
-                    .show_ui(ui, |ui| {
-                        for feel in MotionFeel::ALL {
-                            if ui
-                                .selectable_label(selected == Some(feel), feel.label())
-                                .clicked()
-                            {
-                                feel.apply(tuning);
-                                ui.close();
+            let tune = ui.button("Fine-tune response…");
+            crate::dropdown::context_popup(
+                ui,
+                egui::Popup::menu(&tune)
+                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside),
+            )
+            .show(|ui| {
+                ui.set_width(305.);
+                egui::ScrollArea::vertical()
+                    .max_height((ui.ctx().content_rect().height() * 0.55).min(480.))
+                    .show(ui, |ui| {
+                        let punch =
+                            matches!(self.response, Mode::Punch | Mode::Bass | Mode::Groove);
+                        let gain_index = match self.response {
+                            Mode::Bass => 2,
+                            Mode::Groove => 3,
+                            Mode::Ambient => 4,
+                            Mode::Balanced => 1,
+                            _ => 0,
+                        };
+                        let cyan = egui::Color32::from_rgb(67, 203, 228);
+                        let gold = egui::Color32::from_rgb(255, 185, 75);
+                        ui.horizontal(|ui| {
+                            ui.weak("Input");
+                            ui.colored_label(cyan, "Visual drive");
+                            if punch {
+                                ui.colored_label(gold, "Hits");
                             }
+                        });
+                        let (r, _) = ui.allocate_exact_size(
+                            egui::vec2(ui.available_width(), 48.),
+                            egui::Sense::hover(),
+                        );
+                        let painter = ui.painter_at(r);
+                        painter.rect_filled(r, 4., ui.visuals().extreme_bg_color);
+                        let now = Instant::now();
+                        let mut prev = None;
+                        for &Sample {
+                            at: t,
+                            input,
+                            gains,
+                            onset,
+                        } in &self.dynamics.trace
+                        {
+                            let x = r.right()
+                                - now.saturating_duration_since(t).as_secs_f32() * r.width() / 2.;
+                            if x < r.left() {
+                                continue;
+                            }
+                            let drive = input * self.tuning.sensitivity * gains[gain_index];
+                            let point = |v: f32| {
+                                egui::pos2(
+                                    x,
+                                    r.bottom()
+                                        - 2.
+                                        - (r.height() - 5.) * (v / 0.6).clamp(0., 1.).sqrt(),
+                                )
+                            };
+                            let pair = (point(input), point(drive));
+                            if let Some((a, b)) = prev {
+                                painter.line_segment(
+                                    [a, pair.0],
+                                    (1., ui.visuals().weak_text_color()),
+                                );
+                                painter.line_segment([b, pair.1], (1.6, cyan));
+                            }
+                            if punch && onset > 0.45 {
+                                painter.circle_filled(egui::pos2(x, r.top() + 3.), 1.3, gold);
+                            }
+                            prev = Some(pair);
                         }
-                    });
-                });
-                motion_envelope(ui, tuning, cyan);
-                ui.collapsing("Exact timing", |ui| {
-                    for (name, value, range) in [
-                        ("Build ms", &mut tuning.attack_ms, 0.0..=250.0),
-                        ("Trail ms", &mut tuning.release_ms, 10.0..=1500.0),
-                    ] {
-                        super::property_row(ui, name, |ui| {
+                        let tuning = &mut self.tuning;
+                        super::property_row(ui, "Sensitivity", |ui| {
                             ui.add(
-                                egui::DragValue::new(value)
-                                    .range(range)
-                                    .speed(1.0)
-                                    .suffix(" ms"),
+                                egui::DragValue::new(&mut tuning.sensitivity)
+                                    .range(0.05..=4.)
+                                    .speed(0.01)
+                                    .fixed_decimals(2)
+                                    .suffix("×"),
                             );
                         });
-                    }
-                });
-            }
-            if ui.small_button("Reset response").clicked() {
-                *tuning = Tuning::for_mode(self.response);
-            }
+                        if self.response != Mode::Balanced || tuning.enhanced_response {
+                            super::property_row(ui, "Motion feel", |ui| {
+                                let selected = MotionFeel::ALL.into_iter().find(|feel| {
+                                    feel.timing() == [tuning.attack_ms, tuning.release_ms]
+                                });
+                                super::properties_combo(
+                                    "visual-motion-feel",
+                                    ui.available_width(),
+                                    MotionFeel::ALL.len(),
+                                )
+                                .selected_text(selected.map_or("Custom", MotionFeel::label))
+                                .show_ui(ui, |ui| {
+                                    for feel in MotionFeel::ALL {
+                                        if ui
+                                            .selectable_label(selected == Some(feel), feel.label())
+                                            .clicked()
+                                        {
+                                            feel.apply(tuning);
+                                            ui.close();
+                                        }
+                                    }
+                                });
+                            });
+                            motion_envelope(ui, tuning, cyan);
+                            ui.collapsing("Exact timing", |ui| {
+                                for (name, value, range) in [
+                                    ("Build ms", &mut tuning.attack_ms, 0.0..=250.0),
+                                    ("Trail ms", &mut tuning.release_ms, 10.0..=1500.0),
+                                ] {
+                                    super::property_row(ui, name, |ui| {
+                                        ui.add(
+                                            egui::DragValue::new(value)
+                                                .range(range)
+                                                .speed(1.0)
+                                                .suffix(" ms"),
+                                        );
+                                    });
+                                }
+                            });
+                        }
+                        if ui.small_button("Reset response").clicked() {
+                            *tuning = Tuning::for_mode(self.response);
+                        }
+                    });
+            });
         });
+        inspect
     }
     pub(super) fn visual_gain(&self) -> f32 {
         if self.kind.has_response() {

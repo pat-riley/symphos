@@ -909,10 +909,10 @@ impl Dream {
         });
         settings_panel(ui, "Camera", |ui| {
             if kind == Kind::Tunnel {
-                ui.checkbox(&mut s.orthographic, "Straight flight")
+                crate::modules::toggle_row(ui, &mut s.orthographic, "Straight flight")
                     .help_text("Disable the gentle bends in the flight path.");
             } else {
-                ui.checkbox(&mut s.orthographic,"Orthographic").help_text("Keep parallel structures the same size at every depth. Borrowed from the plate camera; useful for graphic architectural and crystal compositions.");
+                crate::modules::toggle_row(ui,&mut s.orthographic,"Orthographic").help_text("Keep parallel structures the same size at every depth. Borrowed from the plate camera; useful for graphic architectural and crystal compositions.");
             }
             settings_group(ui, "Framing", |ui| {
                 for (key, label, angle) in [

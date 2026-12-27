@@ -174,42 +174,34 @@ impl Window {
             ui.checkbox(&mut self.follow, "Follow active scene").on_hover_text(
                 "Use each scene’s Layers mix or featured visualizer. Turn off to pin a single pane until you leave this scene.",
             );
-            let width = (ui.available_width() - 98.).clamp(92., 220.);
-            egui::Grid::new("output-routes")
-                .num_columns(2)
-                .min_col_width(66.)
-                .spacing([12.,5.])
-                .show(ui, |ui| {
-                    if self.follow {
-                        let label = |seconds:f32| if seconds==0. { "Cut".into() } else { format!("Fade · {seconds} s") };
-                        ui.label("Transition");
-                        crate::dropdown::ComboBox::from_id_salt("scene-transition")
-                            .selected_text(label(self.fade_seconds))
-                            .width(width)
-                            .show_ui(ui, |ui| {
-                                for t in [0.,0.25,0.5,1.,2.] {
-                                    ui.selectable_value(&mut self.fade_seconds,t,label(t));
-                                }
-                            });
-                    } else {
-                        self.select_default(ids.contains(&selected).then(|| &panes[selected]));
-                        let label = |i:usize|format!("{} · {}",i+1,panes[i].display_name());
-                        let current = self.current_source(panes,ids).map(label)
-                            .unwrap_or_else(||"Choose source".to_owned());
-                        ui.label("Source");
-                        crate::dropdown::ComboBox::from_id_salt("output-source")
-                            .selected_text(current)
-                            .width(width)
-                            .show_ui(ui, |ui| {
-                                for &i in ids {
-                                    ui.selectable_value(&mut self.target, Some(panes[i].instance_id().to_owned()),label(i));
-                                }
-                            });
-                    }
-                    ui.end_row();
+            if self.follow {
+                let label = |seconds:f32| if seconds==0. { "Cut".into() } else { format!("Fade · {seconds} s") };
+                crate::modules::property_row(ui,"Transition",|ui| {
+                    crate::dropdown::ComboBox::from_id_salt("scene-transition")
+                        .selected_text(label(self.fade_seconds))
+                        .width(ui.available_width())
+                        .show_ui(ui, |ui| {
+                            for t in [0.,0.25,0.5,1.,2.] {
+                                ui.selectable_value(&mut self.fade_seconds,t,label(t));
+                            }
+                        });
                 });
-            if !self.follow {
-                ui.weak("Leaving this scene ends pinned output and recording.");
+            } else {
+                self.select_default(ids.contains(&selected).then(|| &panes[selected]));
+                let label = |i:usize|format!("{} · {}",i+1,panes[i].display_name());
+                let current = self.current_source(panes,ids).map(label)
+                    .unwrap_or_else(||"Choose source".to_owned());
+                crate::modules::property_row(ui,"Pane",|ui| {
+                    crate::dropdown::ComboBox::from_id_salt("output-source")
+                        .selected_text(current)
+                        .width(ui.available_width())
+                        .show_ui(ui, |ui| {
+                            for &i in ids {
+                                ui.selectable_value(&mut self.target, Some(panes[i].instance_id().to_owned()),label(i));
+                            }
+                        });
+                });
+                ui.weak("Leaving this scene closes the pinned output.");
             }
         });
         if before != (self.follow, self.target.clone()) {
@@ -532,7 +524,7 @@ impl Window {
                 );
         });
         if locked {
-            ui.weak("Recording uses the Export resolution and frame rate.");
+            ui.weak("Output controls are locked during recording.");
         }
         if let Some((size, fps, actual, _)) = self.metrics() {
             let detail = if self.recording_metrics.is_some() {
@@ -564,39 +556,6 @@ impl Window {
         if let Some(notice) = &self.notice {
             ui.label(notice);
         }
-    }
-
-    pub fn settings(
-        &mut self,
-        ctx: &egui::Context,
-        panes: &[ModulePane],
-        ids: &[usize],
-        selected: usize,
-        locked: bool,
-    ) {
-        if !self.settings_open {
-            return;
-        }
-        let mut open = true;
-        if self.target.is_none() && ids.contains(&selected) {
-            self.target = Some(panes[selected].instance_id().to_owned());
-        }
-        egui::Window::new("Output").open(&mut open).default_width(350.0).resizable(false).show(ctx, |ui| {
-            ui.label("A clean window for your display, projector or screen capture.");
-            ui.add_space(8.0);
-            self.routing(ui,panes,ids,selected,locked);
-            self.format_controls(ui, locked);
-            ui.add_space(10.0);
-            ui.horizontal(|ui| {
-                if ui.add_enabled(self.state.is_some() && !ids.is_empty(),egui::Button::new(if self.open {"Close output"} else {"Open output"})).clicked() {
-                    if self.open { self.close(); } else { self.open = true; self.notice = None; }
-                }
-            });
-            ui.add_space(6.0);
-            ui.small("Move output to your display. F enters fullscreen. Esc returns to a window. Output and Export share the same source.");
-            if self.open { ui.small("Recording this source uses the recording canvas and frame rate."); }
-        });
-        self.settings_open = open;
     }
 }
 fn frame_due(next: Option<Instant>, now: Instant, period: Duration) -> bool {

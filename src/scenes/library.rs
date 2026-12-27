@@ -6,7 +6,7 @@ mod view;
 use super::launcher::{Launcher, col, row};
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, path::Path};
-pub(crate) use view::TrackHeader;
+pub(crate) use view::{TrackColumns, TrackHeader};
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Preview {
@@ -504,7 +504,7 @@ impl Library {
         } else {
             "Rename scene"
         };
-        egui::Modal::new(egui::Id::new("scene-library-dialog")).show(ctx, |ui| {
+        crate::workspace_ui::modal(ctx, egui::Id::new("scene-library-dialog")).show(ctx, |ui| {
             ui.set_width(340.0);
             match dialog {
                 Dialog::Save(_, _) | Dialog::Rename(_, _) => {
@@ -831,13 +831,13 @@ mod tests {
                 |ui| {
                     let grid = Launcher::from_book(book, &book.current().unwrap().state);
                     let h = TrackHeader {
-                        hidden: false,
+                        visible: true,
                         pane: Some(0),
                         frozen: false,
                         name: "Lead".into(),
                         color: Color32::WHITE,
                     };
-                    library.launch_grid(ui, &grid, &[h], Color32::GRAY);
+                    library.launch_grid(ui, &grid, &[h], Color32::GRAY, true);
                 },
             );
             output.textures_delta.clear();

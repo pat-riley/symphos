@@ -273,7 +273,7 @@ fn controls_inner(module: &mut (impl Controlled + ?Sized), ui: &mut Ui, restart:
         if let Some(reverse) = c.reverse {
             ui.checkbox(reverse, "Reverse orbit");
         } else {
-            ui.checkbox(&mut c.motion.reverse, "Reverse orbit");
+            crate::modules::toggle_row(ui, &mut c.motion.reverse, "Reverse orbit");
         }
         c.motion.orbit_controls_keyed(ui, "camera_motion");
         if ui.button("Restart motion").help_text("Restart the orbit, sweep, wobble and pan from the saved starting view. Keeps the recipe and simulation unchanged.").clicked() { *restart = true; }

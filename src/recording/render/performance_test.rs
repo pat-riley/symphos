@@ -176,7 +176,7 @@ fn movie(size: [u32; 2], name: &str, native: bool) {
         .recv_timeout(Duration::from_secs(35))
         .unwrap()
         .unwrap();
-    eprintln!("{result}");
+    eprintln!("Saved {} · {}", result.path.display(), result.summary);
     assert!(block_on(scope.pop()).is_none());
     assert!(stats.frames.load(Ordering::Relaxed) > 0);
     assert_eq!(stats.audio_frames.load(Ordering::Relaxed), 48000 * 8);

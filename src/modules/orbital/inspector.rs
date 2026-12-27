@@ -239,7 +239,7 @@ fn extras(ui: &mut egui::Ui, s: &mut OrbitalSettings, extra: Extra) {
             );
         }
         Extra::Paths => {
-            ui.checkbox(&mut s.show_paths,"Show particle paths").help_text("Record recent 3D trajectories for a sampled set of particles. Paths reproject when the camera moves and pause with the simulation. Motion streak stretches particle heads; Trail half-life is screen-space light persistence, a separate effect.");
+            crate::modules::toggle_row(ui,&mut s.show_paths,"Show particle paths").help_text("Record recent 3D trajectories for a sampled set of particles. Paths reproject when the camera moves and pause with the simulation. Motion streak stretches particle heads; Trail half-life is screen-space light persistence, a separate effect.");
         }
         Extra::Arrangement => {
             choice(
@@ -332,7 +332,7 @@ fn extras(ui: &mut egui::Ui, s: &mut OrbitalSettings, extra: Extra) {
         ),
         Extra::Gravity => {}
         Extra::Field => {
-            ui.checkbox(&mut s.orb_field_enabled,"Enable surface field").help_text("Keep particles outside each orb or its outer shell, or use a permeable soft field. Disable to allow passage while retaining the selected particle motion model.");
+            crate::modules::toggle_row(ui,&mut s.orb_field_enabled,"Enable surface field").help_text("Keep particles outside each orb or its outer shell, or use a permeable soft field. Disable to allow passage while retaining the selected particle motion model.");
             ui.add_enabled_ui(s.orb_field_enabled,|ui| {
                 let mut mode=s.boundary_mode(); let previous=mode;
                 choice(ui,"Field behavior",&mut mode,&["Soft field","Solid surface · slide","Hard field · bounce"],

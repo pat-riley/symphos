@@ -88,6 +88,14 @@ impl Default for Slot {
 }
 
 impl Slot {
+    fn channel_tint(&self, ui: &egui::Ui, fallback: egui::Color32) -> egui::Color32 {
+        self.target
+            .as_ref()
+            .and_then(|target| {
+                ui.data(|d| d.get_temp(egui::Id::new(("macro-channel", &target.pane))))
+            })
+            .unwrap_or(fallback)
+    }
     fn display_color(
         &self,
         source: Option<&signals::Definition>,
@@ -109,6 +117,8 @@ pub struct State {
         deserialize_with = "decode_banks"
     )]
     pub banks: Banks,
+    #[serde(skip)]
+    pub(crate) project: Option<Box<[Slot; 12]>>,
 }
 // Keep the growing catalog off the stack when loading and copying panes.
 // The on-disk array and stable per-visualizer bank indices stay unchanged.
@@ -138,6 +148,7 @@ impl Default for State {
         Self {
             open: true,
             banks: complete_banks(Vec::new()),
+            project: None,
         }
     }
 }
@@ -218,9 +229,15 @@ impl State {
             }
         }
     }
+    fn active_slots(&self, kind: ModuleKind) -> impl Iterator<Item = (usize, &Slot)> {
+        self.banks[bank_index(kind)]
+            .iter()
+            .enumerate()
+            .chain(self.project.iter().flat_map(|bank| bank.iter().enumerate()))
+    }
     pub fn has_modulation(&self, kind: ModuleKind, snapshot: Option<&signals::Snapshot>) -> bool {
         snapshot.is_some_and(|snapshot| {
-            self.banks[bank_index(kind)].iter().any(|slot| {
+            self.active_slots(kind).any(|(_, slot)| {
                 slot.enabled
                     && slot.parameter.is_some()
                     && slot
@@ -282,7 +299,7 @@ impl State {
         // Resolve each destination once so the live apply/restore pair stays exact.
         let mut destinations: std::collections::BTreeMap<&str, (&ParameterSpec, f64)> =
             Default::default();
-        for slot in &self.banks[bank_index(kind)] {
+        for (_, slot) in self.active_slots(kind) {
             if !slot.enabled {
                 continue;
             }
@@ -364,9 +381,8 @@ pub fn inspector_indicators(
         .map(|s| s.lock().unwrap_or_else(|e| e.into_inner()));
     let effective = state.effective(kind, settings, panel.as_ref().map(|s| s.snapshot.as_ref()));
     let document = settings.parameter_document().ok().unwrap_or_default();
-    let values = state.banks[bank_index(kind)]
-        .iter()
-        .enumerate()
+    let values = state
+        .active_slots(kind)
         .flat_map(|(i, slot)| slot.bindings().map(move |(p, travel)| (i, slot, p, travel)))
         .filter_map(|(i, slot, p, travel)| {
             let id = slot.signal?;
@@ -379,7 +395,8 @@ pub fn inspector_indicators(
                 InspectorIndicator {
                     macro_index: i + 1,
                     source: source.map_or_else(|| "Unavailable source".into(), |d| d.name.clone()),
-                    color: slot.display_color(source, ui.visuals().hyperlink_color),
+                    color: slot
+                        .display_color(source, slot.channel_tint(ui, ui.visuals().hyperlink_color)),
                     enabled: slot.enabled,
                     current: effective
                         .iter()
@@ -482,7 +499,9 @@ pub fn bar(
     state: &mut State,
     settings: &mut ModuleSettings,
 ) -> (bool, bool) {
-    bar_impl(ui, rect, theme, pane, kind, state, settings, None, true)
+    bar_impl(
+        ui, rect, theme, pane, kind, state, settings, None, true, false,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -496,6 +515,7 @@ fn bar_impl(
     settings: &mut ModuleSettings,
     mut scene: Option<&mut [scene::Component]>,
     show_gaps: bool,
+    project: bool,
 ) -> (bool, bool) {
     let rect = rect.shrink2(Vec2::new(0.0, crate::workspace_ui::dock_inset(show_gaps)));
     let radius = if show_gaps { 7.0 } else { 0.0 };
@@ -574,6 +594,9 @@ fn bar_impl(
             width,
         ));
     }
+    let first_empty = state.banks[bank_index(kind)]
+        .iter()
+        .position(|s| s.parameter.is_none());
     scroll.show(&mut row, |ui| {
             let row_height = ui.available_height();
             let mut insertion = None;
@@ -584,7 +607,7 @@ fn bar_impl(
                         let slot = &mut state.banks[bank_index(kind)][i];
                         let strip = Rect::from_min_size(start, Vec2::new(width, row_height));
                         let default_color = if slot.parameter.is_some() {
-                            theme.accent
+                            slot.channel_tint(ui,theme.accent)
                         } else {
                             theme.card
                         };
@@ -688,6 +711,10 @@ fn bar_impl(
                                         } else {
                                             kind.label().to_owned()
                                         };
+                                        if scene.is_some(){
+                                            let label=if slot.destinations.is_empty(){owner.clone()}else{format!("{} +{}",owner,slot.destinations.len())};
+                                            ui.add_sized([width,16.],egui::Label::new(egui::RichText::new(label).size(11.).color(theme.foreground)).truncate()).help_text(format!("{owner} · {}\nClick the header to edit destinations",p.label));
+                                        }
                                         ui.add_space(expansion * 8.0);
                                         let base = component
                                             .map(|c| &c.document)
@@ -766,7 +793,7 @@ fn bar_impl(
                                             range,
                                         ));
                                         if mapping && let Some(component)=scene.as_deref().and_then(|s|s.first()){
-                                            crate::midi::remote::paint(ui,knob.response.rect,crate::midi::remote::Learn::Macro(component.target.clone(),i));
+                                            crate::midi::remote::paint(ui,knob.response.rect,if project {crate::midi::remote::Learn::ProjectMacro(i)}else{crate::midi::remote::Learn::Macro(component.target.clone(),i)});
                                         }
                                         if knob.inner.changed()
                                         {
@@ -784,11 +811,6 @@ fn bar_impl(
                                                 ui.add_sized([width, 16.0], egui::Label::new(
                                                     egui::RichText::new(&p.label).size(12.0).strong()
                                                 ).truncate()).help_text(format!("{} · {}", owner, p.label));
-                                            }
-                                            if scene.is_some() {
-                                                ui.add_sized([width, 14.0], egui::Label::new(
-                                                    egui::RichText::new(&owner).size(10.0).color(theme.muted)
-                                                ).truncate()).help_text(&owner);
                                             }
                                         });
                                         ui.add_space(expansion * 10.0);
@@ -866,7 +888,9 @@ fn bar_impl(
                                         if scene.is_some() && mapping::available(ui.ctx()) {
                                             let armed = mapping::armed_slot(ui.ctx()) == Some(i);
                                             ui.add_space(((row_height - 100.0) * 0.5).max(1.0));
-                                            if ui.add_sized([width, 26.0],egui::Button::new(if armed { "Mapping…" } else { "+ Map parameter" }).selected(armed).truncate())
+                                            let visible=armed||first_empty==Some(i)||ui.rect_contains_pointer(strip);
+                                            let caption=if armed {"Mapping…"}else if visible{"+ Map parameter"}else{"+"};
+                                            if ui.add_sized([width, 26.0],egui::Button::new(egui::RichText::new(caption).size(if visible{10.}else{16.})).frame(visible).selected(armed).truncate())
                                                 .help_text("Click, then choose a numeric parameter in a component inspector. You can also drag a parameter label here.").clicked() {
                                                 mapping::arm(ui.ctx(),i);
                                             }
@@ -890,7 +914,7 @@ fn bar_impl(
                             if let Some(parameter) = &slot.parameter {
                                 format!("{}\nMacro {} controls {}. Drop another label to link it. Click to edit destinations and ranges, drag the knob vertically to adjust its manual value. Drag the outer ring for modulation strength, or Shift-drag for fine control. Use the source button to connect a signal. Drag the header to reorder; right-click for names, colors and editing.", slot_title(slot, i), i + 1, parameter.label)
                             } else {
-                                format!("Macro {} · empty\nDrag a numeric parameter label from this instrument’s inspector onto this slot. Drop more labels to link parameters. Click to inspect; right-click for editing and color.", i + 1)
+                                format!("Macro {} · empty\nDrag a numeric parameter label from Properties onto this slot. Drop more labels to link parameters. Click to inspect; right-click for editing and color.", i + 1)
                             }
                         });
                         // The knob, value and source badge own their input responses.

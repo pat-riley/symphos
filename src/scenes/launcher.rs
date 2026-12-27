@@ -27,6 +27,8 @@ pub fn row(slot: usize) -> usize {
 pub struct Track {
     pub pane: String,
     pub playing: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<[u8; 3]>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pane_hidden: bool,
     // An empty launch silences the track. Deleting a clip leaves its instrument live.
@@ -261,9 +263,7 @@ impl Launcher {
         }
         self.tracks.push(Track {
             pane: pane.into(),
-            playing: None,
-            pane_hidden: false,
-            blank: false,
+            ..Track::default()
         });
         Some(i)
     }

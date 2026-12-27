@@ -17,8 +17,8 @@ fn macro_click_to_map_preserves_sources_and_undo_cross_scene_identity() {
         .bank
         .add_source(crate::signals::Input::Lfo)
         .unwrap();
-    app.scene_macros.slots[0].signal = Some(signal);
-    app.scene_macros.slots[0].depth = -0.42;
+    app.scene_macros.project[0].signal = Some(signal);
+    app.scene_macros.project[0].depth = -0.42;
     let manual = app.panes[0].copy_settings();
     let now = Instant::now();
     let frame = |app: &mut SymphosApp, events| {
@@ -63,13 +63,17 @@ fn macro_click_to_map_preserves_sources_and_undo_cross_scene_identity() {
     assert_eq!(macros::armed_slot(&ctx), None);
     assert_eq!(app.inspecting_macro, Some(0));
     assert_eq!(
-        app.scene_macros.slots[0].parameter.as_ref().unwrap().field,
+        app.scene_macros.project[0]
+            .parameter
+            .as_ref()
+            .unwrap()
+            .field,
         "height"
     );
-    assert_eq!(app.scene_macros.slots[0].signal, Some(signal));
-    assert_eq!(app.scene_macros.slots[0].depth, -0.42);
+    assert_eq!(app.scene_macros.project[0].signal, Some(signal));
+    assert_eq!(app.scene_macros.project[0].depth, -0.42);
     assert_eq!(
-        &app.scene_macros.slots[0].target.as_ref().unwrap().pane,
+        &app.scene_macros.project[0].target.as_ref().unwrap().pane,
         app.panes[0].instance_id()
     );
     assert_eq!(app.panes[0].copy_settings(), manual);
@@ -84,39 +88,47 @@ fn macro_click_to_map_preserves_sources_and_undo_cross_scene_identity() {
     let out = frame(&mut app, vec![]);
     click(&mut app, text_pos(&out, "Length X"));
     assert_eq!(
-        app.scene_macros.slots[0].destinations[0].parameter.field,
+        app.scene_macros.project[0].destinations[0].parameter.field,
         "length_x"
     );
-    assert!(app.scene_macros.slots[0].contains(&app.panes[0].target_context(), "length_x"));
+    assert!(app.scene_macros.project[0].contains(&app.panes[0].target_context(), "length_x"));
     assert_eq!(app.panes[0].copy_settings(), manual);
-    assert_eq!(app.scene_macros.slots[0].signal, Some(signal));
+    assert_eq!(app.scene_macros.project[0].signal, Some(signal));
     assert!(app.capture_scene().validate());
     app.undo_edit(false);
-    assert!(app.scene_macros.slots[0].destinations.is_empty());
+    assert!(app.scene_macros.project[0].destinations.is_empty());
     app.undo_edit(false);
-    assert!(app.scene_macros.slots[0].parameter.is_none());
-    assert_eq!(app.scene_macros.slots[0].signal, Some(signal));
+    assert!(app.scene_macros.project[0].parameter.is_none());
+    assert_eq!(app.scene_macros.project[0].signal, Some(signal));
     app.undo_edit(true);
     assert_eq!(
-        app.scene_macros.slots[0].parameter.as_ref().unwrap().field,
+        app.scene_macros.project[0]
+            .parameter
+            .as_ref()
+            .unwrap()
+            .field,
         "height"
     );
     app.undo_edit(true);
-    assert_eq!(app.scene_macros.slots[0].destinations.len(), 1);
+    assert_eq!(app.scene_macros.project[0].destinations.len(), 1);
     app.scene_action(crate::scenes::Action::New);
     assert!(
         app.scene_macros
-            .slots
+            .project
             .iter()
             .all(|slot| slot.parameter.is_none())
     );
     app.scene_action(crate::scenes::Action::Switch(active));
     assert_eq!(
-        app.scene_macros.slots[0].parameter.as_ref().unwrap().field,
+        app.scene_macros.project[0]
+            .parameter
+            .as_ref()
+            .unwrap()
+            .field,
         "height"
     );
-    assert_eq!(app.scene_macros.slots[0].signal, Some(signal));
-    assert_eq!(app.scene_macros.slots[0].destinations.len(), 1);
+    assert_eq!(app.scene_macros.project[0].signal, Some(signal));
+    assert_eq!(app.scene_macros.project[0].destinations.len(), 1);
 }
 
 #[test]
@@ -166,7 +178,7 @@ fn macro_context_menu_maps_from_inspector_with_dock_closed() {
     );
     frame(&mut app, vec![secondary(parameter, false)]);
     let output = frame(&mut app, vec![]);
-    assert!(app.scene_macros.slots[0].parameter.is_none());
+    assert!(app.scene_macros.project[0].parameter.is_none());
     let item = label_pos(&output, "Map to Macro 1");
     app.begin_edit(true);
     frame(
@@ -179,13 +191,17 @@ fn macro_context_menu_maps_from_inspector_with_dock_closed() {
     assert_eq!(app.inspecting_macro, Some(0));
     assert!(app.scene_macros.open);
     assert_eq!(
-        app.scene_macros.slots[0].parameter.as_ref().unwrap().field,
+        app.scene_macros.project[0]
+            .parameter
+            .as_ref()
+            .unwrap()
+            .field,
         "height"
     );
     assert_eq!(app.panes[0].copy_settings(), settings);
     app.inspect_panel(0);
     let rgb = [80, 193, 238];
-    app.scene_macros.slots[0].color = Some(rgb);
+    app.scene_macros.project[0].color = Some(rgb);
     let knob_color = Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
     let output = frame(&mut app, vec![]);
     let parameter = output
@@ -219,7 +235,7 @@ fn macro_context_menu_maps_from_inspector_with_dock_closed() {
             if dot.radius == 3.0 && dot.fill == knob_color && dot.center.y > parameter.bottom())
     }));
     app.undo_edit(false);
-    assert!(app.scene_macros.slots[0].parameter.is_none());
+    assert!(app.scene_macros.project[0].parameter.is_none());
 }
 
 #[test]
@@ -317,7 +333,7 @@ fn render_scene_and_visual_preset_browsers() {
                             }
                             "scene-launcher" => {
                                 app.manager.library_open = true;
-                                app.scenes_dock(ui, ui.max_rect());
+                                app.session_dock(ui, ui.max_rect());
                             }
                             _ => {
                                 manager.dialogs(ui.ctx(), &app.storage, ModuleKind::Filament);

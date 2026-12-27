@@ -434,7 +434,7 @@ impl registered::Instance for Cymatics2 {
             if look != s.look {
                 s.apply_look(look);
             }
-            ui.checkbox(&mut s.square, "Square plate");
+            crate::modules::toggle_row(ui, &mut s.square, "Square plate");
             ui.add(
                 Parameter::new(&mut s.lobes, 2..=14, 6)
                     .key("lobes")

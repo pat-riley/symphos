@@ -1,6 +1,8 @@
 # Record a performance
 
-Open **Export** in the bottom bar, or choose **File → Export Settings…** on macOS.
+Click **Export settings** beside the red record circle in the transport bar to see
+the preview and recording controls in Properties. On narrow windows the label is **Export**.
+On macOS you can also choose **File → Export Settings…**.
 The movie contains the clean visual output and the selected stereo audio source.
 Notifications, the cursor, the editor and other windows stay out of the movie.
 A sketch's own guides and axes are part of its image. Turn them off in the
@@ -8,37 +10,62 @@ inspector if you want an uninterrupted canvas.
 
 1. Play a track. In development builds, select **Settings → Audio → Use system
    audio** if the demo generator is active. Check that the
-   level next to **Export** moves. If no samples arrive, Export warns you that
+   input level above the preview moves. If no samples arrive, Export warns you that
    the take is video only. A connected but silent source can still produce a
    silent audio track.
-2. Use **Mixer** to choose the visualizers included in Master. Check the
-   preview. **Follow active scene** keeps the same movie running through scene
-   switches. Use a cut or fade from the last frame of the previous scene. To
-   record just one pane, turn follow off, select the pane and stay in that scene.
-3. Choose landscape, portrait, square or custom dimensions. **1080p at 120 FPS**
-   is the default. For a vertical clip use **Portrait · phone**. Select
-   **Record…**, choose a destination and wait for **Recording performance**.
-4. Switch to **Macros** or **Mixer** to perform. The red dot on Export indicates capture.
-   Return to **Export** and press **Stop & save** to finalize the MP4.
-   **Show in Finder** reveals the saved movie.
+2. Under **Video**, choose **Source**. **Master** records the composition, including the
+   Mixer layers, transitions and Master effects. Choose a named pane to record
+   just that visualizer before Mixer effects, even if its layer is muted.
+   A blank clip shows the scene background. The selection follows the instrument
+   through clip launches and reordering. It leaves the audience source and
+   stereo audio input unchanged.
+3. Pick **Output size** or click the two **Pixels** fields to enter an exact
+   width and height. Use the arrow beside the fields to swap width and height.
+   **4K UHD** is 3840 × 2160, **DCI 4K** is 4096 × 2160 and **Portrait 4K**
+   is 2160 × 3840. The default is **1920 × 1080 at 60 FPS**. Choose **30 FPS**
+   for a lower automatic bitrate or **120 FPS** for high frame rate work.
+   QuickTime may offer slow-motion editing at 120 FPS.
+4. Under **Destination**, click **Choose folder…** to select or create a folder on your Mac or a
+   connected drive. Export starts in **Movies** and remembers the folder you
+   choose. Leave **File name** blank to use the local date and time, for
+   example `Symphos 2026-12-26 17.05.42.mp4`. Repeat names get a number such
+   as `Concert (2).mp4`. Existing movies are never overwritten.
+5. Click the red circle beside Play/Pause. It becomes a stop square and
+   the timer shows elapsed time. In Export settings, the
+   playhead follows a rolling 4–12 second view of the take. Video shows frames sampled
+   twice per second. Audio shows the peaks of the recorded stereo signal.
+   These lanes monitor capture and do not appear in the movie.
+6. Perform in **Macros** or **Session** with Properties open or closed.
+   Click the red square to finish the take. Click **Saved** or
+   reopen **Export settings**, then click **Show in Finder** to reveal the finished
+   MP4. You can use it directly without saving again from QuickTime.
 
 **Cmd+Shift+R** starts or stops a recording with the current Export settings
-without leaving Macros. The first press opens a save dialog. The second press
-ends the take. Open Export afterward to check frame counts and audio drops.
+without leaving Macros. After stopping, expand **Take details** to check the timeline,
+frame counts, audio drops and saved location. Warnings remain visible when collapsed.
 
-Choose **H.264** for broad sharing compatibility or **HEVC** for more efficient
-compression. Both use 256 kb/s stereo AAC and Rec.709 video color metadata.
-**Compact**, **High** (default) and **Maximum** adjust the video bitrate. Maximum
-favors fine particles, threads and moving textures. The estimated space per
-minute uses the target bitrate, and actual file size varies with the image. The
-previous file at a destination is replaced only after the new movie finishes.
+## Balance detail and file size
+
+Expand **Encoding** to choose a codec, quality or custom bitrate.
+**HEVC** is the default. Choose **H.264** for broader playback compatibility.
+Both use 256 kb/s stereo AAC and Rec.709 video color metadata. **Compact**,
+**High** (default) and **Maximum** calculate the video target from the codec,
+pixel count and frame rate. At 1080p60, High targets about 123 MB/min with
+HEVC or 189 MB/min with H.264, including stereo audio. Actual size varies
+with the image. The saved take shows its final size.
+
+Choose **Quality → Custom bitrate** to set a fixed target from 1 to 180 Mbps
+in 0.1 Mbps increments. That target stays fixed if you change frame size or
+rate. Check the estimate before recording. Very low rates can blur moving
+textures even in a 4K file.
+
 Custom sizes must be even, between 64 and 4096 pixels per side, with at most
-4096 × 2160 pixels total. Changing the window size leaves the recording canvas
-alone. By default the recorder respects each sketch’s render quality.
-**Full-resolution shaders** renders Spectrum Tunnel, Holographic Knot and the
-Imagined Worlds effects at the exact movie dimensions. It keeps the sketch’s
-sampling settings. Leave it off for maximum frame rate, or try it for sharper
-detail and check the measured frame rate before recording a full take.
+4096 × 2160 pixels total. The preview scales to fit. Recording renders at the
+selected size independently of the editor window. **Full-resolution shaders**
+is on by default. Supported visualizers including Spectrum Tunnel, Holographic
+Knot and Caldera render at movie dimensions, keeping their sampling settings.
+If frames are missed, try a lower frame rate or turn this off to use the
+visualizer’s own resolution limit. That limit can soften detail.
 
 ## Get smoother captures
 
@@ -54,11 +81,12 @@ transients, choose **Settings → Analysis & Meters → Analysis rate → 120 Hz
 This changes how often Symphos analyzes the sound. Export controls the movie
 frame rate independently.
 
-Recording uses the shared program render. The app temporarily requests at least
+The app temporarily requests at least
 the capture cadence and keeps the editor preference intact. The GPU composites
 the layers before readback in a batched submission. The movie retains its
-selected resolution and cadence while the editor and audience previews display
-the same rendered frame. Up to three pending readbacks and a three-frame
+selected resolution and cadence. The Export monitor uses the encoded take’s
+render texture while recording. A different audience source or canvas may
+require an additional render. Up to three pending readbacks and a three-frame
 encoder queue bound the work. The worker copies mapped rows directly into the
 encoder's pixel pool, including padded rows. Timestamps stay on the requested
 frame grid. A late frame holds the previous image until the next sample.
@@ -68,8 +96,9 @@ Audio comes from the analysis worker before FFT gain, visual sensitivity and
 modulation. These controls leave recorded levels alone. The encoder timestamps
 continuous audio by sample count and preserves gaps after disconnects. A sample
 rate change ends the take and saves what was captured. Opening a different
-project, starting a new project, quitting or removing a pinned source also ends
-the take. With follow enabled, an empty scene shows the scene background.
+project, starting a new project, quitting or removing the selected instrument
+also ends the take. Master continues through scene changes. Replacing the
+whole scene ends a single-pane take and resets Source to Master.
 
 ## Verify locally
 
@@ -90,7 +119,7 @@ Both tests use the global audio tap and must be run serially.
 To generate an editable project for the same performance, run
 `cargo test --locked --features development --bin symphos export_performance_project -- --ignored --nocapture`.
 Open the printed JSON path with **File → Open Project**. The project starts on
-Parallax. Use the Layers monitor, then sweep **A ↔ B** in **Scenes → Performance looks** to change the
+Parallax. Use the Layers monitor, then sweep **A ↔ B** in **Session → ••• → Performance looks** to change the
 size of the knot. **Cmd+Option+Left/Right** steps through the four scenes.
 The last scene fades to black as you move to B. The project uses your current
 audio source. The test score stays in the movie.

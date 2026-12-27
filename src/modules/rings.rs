@@ -568,7 +568,7 @@ impl Rings {
                     "Travel of the waveform around each ring, independent of audio capture.",
                     ui
                 );
-                ui.checkbox(&mut s.alternate, "Alternate rotation direction");
+                crate::modules::toggle_row(ui, &mut s.alternate, "Alternate rotation direction");
                 p!(
                     phase_offset,
                     0.0..=1.0,
@@ -581,7 +581,7 @@ impl Rings {
         });
         settings_panel(ui, "Channels", |ui| {
             settings_group(ui, "Waveform input", |ui| {
-                ui.checkbox(&mut s.stereo, "Alternate Left / Right rings").help_text("Odd rings show Left and even rings show Right, using the same time window and gain.");
+                crate::modules::toggle_row(ui,&mut s.stereo,"Alternate Left / Right rings").help_text("Odd rings show Left and even rings show Right, using the same time window and gain.");
                 ui.add_enabled_ui(!s.stereo, |ui| {
                     super::properties_combo("rings-channel", 160.0, 4)
                         .selected_text(s.channel.label())
@@ -622,7 +622,7 @@ impl Rings {
             });
             if s.trace_source == TraceSource::Waveform {
                 settings_group(ui, "Trigger", |ui| {
-                    ui.checkbox(&mut s.trigger, "Stabilize repeating signals");
+                    crate::modules::toggle_row(ui, &mut s.trigger, "Stabilize repeating signals");
                     ui.add_enabled_ui(s.trigger, |ui| {
                         ui.horizontal(|ui| {
                             ui.selectable_value(&mut s.rising, true, "Rising");
@@ -642,7 +642,7 @@ impl Rings {
         });
         settings_panel(ui, "Signal Response", |ui| {
             settings_group(ui, "Amplitude", |ui| {
-                ui.checkbox(&mut s.auto_scale, "Auto scale").help_text("Fit the visible waveform using a shared stereo gain. Off preserves relative audio levels.");
+                crate::modules::toggle_row(ui,&mut s.auto_scale,"Auto scale").help_text("Fit the visible waveform using a shared stereo gain. Off preserves relative audio levels.");
                 ui.add(
                     Parameter::new(&mut s.gain, 0.1..=10.0, 1.0)
                         .key("gain")
@@ -701,7 +701,7 @@ impl Rings {
                     "Dim the rear portions for clearer depth.",
                     ui
                 );
-                ui.checkbox(&mut s.baselines, "Resting orbit guides");
+                crate::modules::toggle_row(ui, &mut s.baselines, "Resting orbit guides");
             });
             settings_group(ui, "Color", |ui| {
                 s.palette.controls(ui);
@@ -726,7 +726,7 @@ impl Rings {
                 );
             });
             settings_group(ui, "Guides", |ui| {
-                ui.checkbox(&mut s.show_gizmo, "Navigation gizmo");
+                crate::modules::toggle_row(ui, &mut s.show_gizmo, "Navigation gizmo");
             });
         });
         settings_panel(ui, "Camera", |ui| {

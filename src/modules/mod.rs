@@ -1568,27 +1568,33 @@ impl ModulePane {
         &self.instance_id
     }
     pub(crate) fn set_scene_macros(&mut self, macros: &crate::macros::scene::SceneMacros) {
-        if self.kind == ModuleKind::External {
-            self.scene_macros = Some(crate::macros::scene::state_for(
-                macros.slots_for(&self.target_context()),
-                &self.target_context(),
-            ));
-            return;
-        }
-        let slots = macros.slots_for(&self.target_context());
+        let target = self.target_context();
+        let slots = macros.slots_for(&target);
         let state = self
             .scene_macros
             .get_or_insert_with(crate::macros::State::default);
-        // Only the active visualizer's bank can be consumed by drawing. Reuse
-        // the allocated state and synchronize its twelve slots in one pass.
-        let bank = &mut state.banks[self.kind as usize];
+        let bank = &mut state.banks[if self.kind == ModuleKind::External {
+            0
+        } else {
+            self.kind as usize
+        }];
         for (destination, source) in bank.iter_mut().zip(slots) {
-            source.project_into(destination, |t| {
-                t.pane == self.instance_id && t.kind == self.kind && t.external_id.is_none()
-            });
+            source.project_into(destination, |t| t == &target);
+        }
+        if macros
+            .project
+            .iter()
+            .any(|s| s.routes().any(|(t, _, _)| t == &target))
+        {
+            let project = state.project.get_or_insert_with(Box::default);
+            for (destination, source) in project.iter_mut().zip(macros.project.iter()) {
+                source.project_into(destination, |t| t == &target);
+            }
+        } else {
+            state.project = None;
         }
     }
-    fn performance_state(&self) -> &crate::macros::State {
+    pub(crate) fn performance_state(&self) -> &crate::macros::State {
         self.scene_macros.as_ref().unwrap_or(&self.macros)
     }
     pub(crate) fn apply_macro_settings(&mut self, settings: &ModuleSettings) {
@@ -1742,7 +1748,6 @@ impl ModulePane {
             egui::Frame::new()
                 .inner_margin(egui::Margin::symmetric(10, 5))
                 .show(ui, |ui| {
-                    self.tune_response(ui);
                     if section == SettingsSection::Appearance {
                         // No visualizer-specific group filter applies to scene properties.
                         ui.data_mut(|d| {
@@ -2837,6 +2842,29 @@ pub(crate) fn property_background(ui: &egui::Ui, rect: Rect) {
 }
 
 /// Shared two-column property rows, aligned with compact numeric controls.
+/// Keep the label clickable as well as the field, including on narrow inspectors.
+pub(crate) fn toggle_row(ui: &mut egui::Ui, value: &mut bool, label: &str) -> egui::Response {
+    let mut field = None;
+    let start = ui.next_widget_position();
+    property_row(ui, label, |ui| {
+        let check = ui.add(egui::Checkbox::without_text(value));
+        check.widget_info(|| {
+            egui::WidgetInfo::selected(egui::WidgetType::Checkbox, ui.is_enabled(), *value, label)
+        });
+        field = Some(check);
+    });
+    let mut check = field.unwrap();
+    let caption = ui.interact(
+        Rect::from_min_max(start, egui::pos2(check.rect.left(), check.rect.bottom())),
+        check.id.with("caption"),
+        egui::Sense::click(),
+    );
+    if caption.clicked() {
+        *value = !*value;
+        check.mark_changed();
+    }
+    check.union(caption)
+}
 pub(crate) fn property_row(ui: &mut egui::Ui, label: &str, control: impl FnOnce(&mut egui::Ui)) {
     let width = ui.available_width();
     property_background(

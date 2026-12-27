@@ -52,11 +52,11 @@ pub(super) fn basic_controls(ui: &mut egui::Ui, s: &mut OrbitalSettings) {
 }
 pub(super) fn advanced_controls(ui: &mut egui::Ui, s: &mut OrbitalSettings) {
     if super::super::visual_inspector(ui).is_none() {
-        ui.checkbox(&mut s.auto_orbit,"Auto-orbit").help_text("Rotate the camera around Y at Camera orbit speed. Dragging or choosing a view stops it; particle motion stays independent.");
+        crate::modules::toggle_row(ui,&mut s.auto_orbit,"Auto-orbit").help_text("Rotate the camera around Y at Camera orbit speed. Dragging or choosing a view stops it; particle motion stays independent.");
     }
 }
 pub(super) fn guide_controls(ui: &mut egui::Ui, s: &mut OrbitalSettings) {
-    ui.checkbox(&mut s.show_grid,"Show reference grid").help_text("Draw a world-space ruler through the origin. Grid lines are one world unit apart. It follows the same camera as the particles and is only a guide, not a collision surface. Guides are overlaid and do not hide behind particles.");
+    crate::modules::toggle_row(ui,&mut s.show_grid,"Show reference grid").help_text("Draw a world-space ruler through the origin. Grid lines are one world unit apart. It follows the same camera as the particles and is only a guide, not a collision surface. Guides are overlaid and do not hide behind particles.");
     choice(
         ui,
         "Grid planes",
@@ -69,8 +69,8 @@ pub(super) fn guide_controls(ui: &mut egui::Ui, s: &mut OrbitalSettings) {
         ],
         "Choose which plane passes through the origin. Y is up; X and Z span the horizontal plane. All three planes makes the depth and orientation of the cloud easier to inspect.",
     );
-    ui.checkbox(&mut s.show_axes,"Show XYZ axes").help_text("Mark world X in red, Y in green and Z in blue, with the origin at 0. The positive end of each axis is labeled. These coordinates also describe Vertical drift and Flatten to XZ.");
-    ui.checkbox(&mut s.show_gizmo,"Show axis navigator").help_text("Show a small orientation compass at the upper right of this view. Click a positive or negative axis to look along it; drag the compass to rotate freely, including roll.");
+    crate::modules::toggle_row(ui,&mut s.show_axes,"Show XYZ axes").help_text("Mark world X in red, Y in green and Z in blue, with the origin at 0. The positive end of each axis is labeled. These coordinates also describe Vertical drift and Flatten to XZ.");
+    crate::modules::toggle_row(ui,&mut s.show_gizmo,"Show axis navigator").help_text("Show a small orientation compass at the upper right of this view. Click a positive or negative axis to look along it; drag the compass to rotate freely, including roll.");
 }
 fn camera_vector(s: &OrbitalSettings, p: [f32; 3]) -> [f32; 3] {
     let axes = trackball::orientation_axes(s.yaw, s.elevation, s.roll);

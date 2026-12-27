@@ -219,6 +219,11 @@ impl Definition {
             .and_then(|i| Kind::from_effect(&self.inserts.as_ref()?.stages[i].effect))
             .unwrap_or(Kind::Audio)
     }
+    pub fn detector_enabled(&self) -> bool {
+        self.detection_index()
+            .is_some_and(|i| self.inserts.as_ref().unwrap().stages[i].enabled)
+    }
+
     /// Change only the detector; retain IDs, audio preprocessing and downstream controls.
     /// Audio-only conversion is deliberately handled by Advanced's explicit removal action.
     pub fn set_signal_kind(&mut self, kind: Kind) -> bool {

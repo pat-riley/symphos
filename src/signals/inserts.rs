@@ -509,6 +509,28 @@ pub struct Monitor {
     pub confidence: f32,
     pub history: Arc<[Point]>,
 }
+// Log-band values span -90..0 dB. For adaptive detectors, reject small
+// fluctuations and quiet FFT sidelobes relative to the strongest current band.
+// A local maximum in the previous frame tolerates vibrato and bin drift.
+fn spectral_flux(now: &[f32; 96], previous: &[f32; 96], dt: f32, adaptive: bool) -> f32 {
+    let floor = if adaptive {
+        (now.iter().copied().fold(0.0, f32::max) - 48. / 90.).max(12. / 90.)
+    } else {
+        0.
+    };
+    let mut flux = 0.;
+    for (i, &band) in now.iter().enumerate() {
+        let reference = if adaptive {
+            let adjacent = previous[i.saturating_sub(1)].max(previous[(i + 1).min(95)]);
+            previous[i].max(adjacent - 6. / 90.).max(floor) + 1. / 90.
+        } else {
+            previous[i]
+        };
+        flux += (band - reference).max(0.);
+    }
+    flux / 96. / dt.max(1. / 240.)
+}
+
 #[derive(Default)]
 struct StageState {
     voice: Voice,
@@ -661,7 +683,7 @@ pub struct Runtime {
     audio_signature: Vec<Insert>,
     audio_cache: Option<Arc<audio::Feed>>,
     silent_audio: audio::Inputs,
-    capture_clock: Option<(u64, u64, f64)>,
+    capture_clock: Option<(u64, u64, f64, u64)>,
 }
 pub struct Result {
     pub sample: Sample,
@@ -673,9 +695,16 @@ impl Runtime {
         let old = self.capture_clock;
         let fresh = frame.sequence > 0
             && old.is_none_or(|last| (last.0, last.1) != (frame.capture_epoch, frame.sequence));
-        let dt = old.map_or(1. / 120., |last| (time - last.2).max(1. / 240.) as f32);
+        let dt = old.map_or(1. / 120., |last| {
+            if last.0 == frame.capture_epoch && last.3 > 0 && frame.sample_end > last.3 {
+                (frame.sample_end - last.3) as f32 / frame.sample_rate.max(1) as f32
+            } else {
+                (time - last.2).max(1. / 240.) as f32
+            }
+        });
         if fresh {
-            self.capture_clock = Some((frame.capture_epoch, frame.sequence, time));
+            self.capture_clock =
+                Some((frame.capture_epoch, frame.sequence, time, frame.sample_end));
         }
         (fresh, dt)
     }
@@ -736,7 +765,11 @@ impl Runtime {
             Data::Control
         };
         let mut control_available = d.input != Input::System && base.status == Status::Live;
-        let mut event = base.event;
+        let mut event = if source_changed {
+            Event::default()
+        } else {
+            base.event
+        };
         let mut raw = value;
         let mut monitors = Vec::new();
         for insert in &chain.stages {
@@ -815,6 +848,7 @@ impl Runtime {
                         if state.detector_signature != Some(sig) {
                             state.voice = Voice::default();
                             state.previous = None;
+                            state.spectral = 0.;
                             state.detector_signature = Some(sig);
                         }
                         let fallback;
@@ -825,15 +859,13 @@ impl Runtime {
                             &fallback
                         };
                         if fresh && config.detector == Detector::Change {
-                            state.spectral = state.previous.map_or(0.0, |old| {
-                                features
-                                    .spectrum
-                                    .iter()
-                                    .zip(old)
-                                    .map(|(a, b)| (a - b).max(0.0))
-                                    .sum::<f32>()
-                                    / 96.0
-                                    / frame_dt
+                            state.spectral = state.previous.as_ref().map_or(0.0, |old| {
+                                spectral_flux(
+                                    &features.spectrum,
+                                    old,
+                                    frame_dt,
+                                    config.response.adaptive_response,
+                                )
                             });
                             state.previous = Some(features.spectrum);
                         }

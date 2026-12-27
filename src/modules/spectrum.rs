@@ -309,7 +309,7 @@ impl Spectrum {
                 self.reset_peaks();
             }
                 ui.add_enabled_ui(self.peak_hold, |ui| {
-                ui.checkbox(&mut self.infinite_hold, "Hold indefinitely")
+                crate::modules::toggle_row(ui,&mut self.infinite_hold,"Hold indefinitely")
                     .help_text("Keep each band's highest level until Reset peaks. Disables timed release.");
                 ui.add_enabled_ui(!self.infinite_hold, |ui| {
                     ui.add(crate::parameter::Parameter::new(&mut self.hold_seconds, 0.0..=10.0, 1.0).key("hold_seconds").bounds(0.0..=60.0).text("Hold s"))
@@ -330,11 +330,11 @@ impl Spectrum {
             });
             self.data.settings.label_controls(ui);
             super::settings_group(ui, "Guides", |ui| {
-                ui.checkbox(&mut self.grid, "Grid")
+                crate::modules::toggle_row(ui, &mut self.grid, "Grid")
                     .help_text("Show frequency and dB reference lines.");
                 self.grid_detail
                     .controls(ui, self.grid, "Frequency divisions", "Level divisions");
-                ui.checkbox(&mut self.labels, "Axis labels").help_text(
+                crate::modules::toggle_row(ui, &mut self.labels, "Axis labels").help_text(
                     "Show dB and frequency labels. Musical labels can replace Hz with note names.",
                 );
                 if ui

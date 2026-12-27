@@ -38,7 +38,7 @@ or LFO, or create a new one. The first available macro is proposed automatically
 
 ## Scene launcher and preset browser
 
-Open **Scenes** in the bottom bar. Each instrument has a track. Launch individual
+Open **Session** in the bottom bar. Each instrument has a track. Launch individual
 clips to combine variations or click a **Master** row to launch the whole row.
 Empty slots clear their tracks. The play icons show what is running.
 Switch to **Macros** to play the selected instrument.

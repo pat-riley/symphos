@@ -19,6 +19,8 @@ mod library;
 mod master_pane;
 mod menu;
 mod mixer;
+mod output_properties;
+use output_properties::OutputPanel;
 mod pane_menu;
 mod presentation;
 mod project_browser;
@@ -422,11 +424,7 @@ impl SymphosApp {
         self.studio.remote = Default::default();
         self.studio.pane_views.clear();
         self.studio.pane_previews.clear();
-        if self.output.follow {
-            self.recording.transition(self.scene_fade());
-        } else {
-            self.recording.stop();
-        }
+        self.recording.transition(self.scene_fade());
         self.output.transition(self.scene_fade());
         self.studio.clips.invalidate = true;
         if let Some(midi) = &self.midi_runtime {
@@ -436,7 +434,7 @@ impl SymphosApp {
         self.scene_macros = state.macros.clone().unwrap_or_else(|| {
             crate::macros::scene::SceneMacros::from_legacy(&state.panes, state.selected_pane)
         });
-        if self.studio.scenes {
+        if self.studio.session.open {
             self.scene_macros.open = false;
         }
         if let Some(ctx) = &self.context {
@@ -532,6 +530,7 @@ impl SymphosApp {
                 | Action::Row(_)
                 | Action::EditRow(..)
                 | Action::SelectTrack(_)
+                | Action::SetTrackPaneVisible(..)
                 | Action::SelectRow
                 | Action::AddRow
                 | Action::DeleteRow(_)
@@ -545,6 +544,7 @@ impl SymphosApp {
                 | Action::PasteAt(_)
                 | Action::RenameClip(..)
                 | Action::RenameTrack(..)
+                | Action::TrackColor(..)
                 | Action::EditTrackName(_)
                 | Action::EditRowName(_)
                 | Action::RenameRow(..)
@@ -606,6 +606,7 @@ impl SymphosApp {
                 return;
             }
             Action::SelectTrack(i) => {
+                self.studio.output_panel = None;
                 if self.pane_hidden(i) {
                     self.reveal_pane(i);
                 }
@@ -613,6 +614,36 @@ impl SymphosApp {
                 self.pane_highlighted = true;
                 self.studio.inspecting_scene = false;
                 self.studio.inspecting_mix = false;
+                return;
+            }
+            Action::SetTrackPaneVisible(i, visible) => {
+                if !self
+                    .tiles
+                    .as_ref()
+                    .is_some_and(|tree| tree.ids().contains(&i))
+                {
+                    return;
+                }
+                self.begin_edit(true);
+                if visible {
+                    self.reveal_pane(i);
+                    self.selected_pane = i;
+                    self.pane_highlighted = true;
+                    self.studio.inspecting_scene = false;
+                    self.studio.inspecting_mix = false;
+                    self.inspecting_signal = false;
+                    self.inspecting_macro = None;
+                } else {
+                    let slots = self
+                        .canvas_layout()
+                        .map_or_else(Vec::new, |tree| tree.ids());
+                    for slot in slots {
+                        if self.pane_content(slot) == pane_menu::PaneContent::Visualizer(i) {
+                            self.close_pane(slot);
+                        }
+                    }
+                }
+                self.finish_edit();
                 return;
             }
             Action::Master => {
@@ -656,8 +687,23 @@ impl SymphosApp {
                 return;
             }
             Action::RenameTrack(id, name) => {
-                if let Some(pane) = self.panes.iter_mut().find(|p| p.instance_id() == id) {
-                    pane.rename_channel(&name);
+                if let Some(i) = self.panes.iter().position(|p| p.instance_id() == id) {
+                    self.begin_edit(true);
+                    self.panes[i].rename_channel(&name);
+                    self.finish_edit();
+                }
+                return;
+            }
+            Action::TrackColor(column, color) => {
+                let current = self
+                    .scenes
+                    .launcher
+                    .as_ref()
+                    .and_then(|grid| grid.tracks.get(column));
+                if current.is_some_and(|track| track.color != color) {
+                    self.begin_edit(true);
+                    self.scenes.launcher.as_mut().unwrap().tracks[column].color = color;
+                    self.finish_edit();
                 }
                 return;
             }
@@ -717,7 +763,11 @@ impl SymphosApp {
                         )
                         .snapshot(),
                     ],
-                    layout: self.studio.scenes.then_some(Tile::Pane(0)),
+                    layout: self
+                        .studio
+                        .session
+                        .scenes_visible()
+                        .then_some(Tile::Pane(0)),
                     selected_pane: 0,
                     analysis: self.capture_scene().analysis,
                 };
@@ -848,6 +898,7 @@ impl SymphosApp {
         self.scenes.store(self.capture_scene());
         self.project_dialog = Default::default();
         self.recovered_workspace = false;
+        self.studio.instrument_macros = false;
         self.finish_project_browser();
         self.saved_project =
             serde_json::to_vec(&crate::project::Project::capture(self.workspace(ctx))).ok();
@@ -882,22 +933,44 @@ impl SymphosApp {
             self.project_dialog.waiting_for_save = false;
         }
         let mut choice = 0;
-        let modal = egui::Modal::new(egui::Id::new("replace-project")).show(ctx, |ui| {
-            ui.set_width(380.0);
-            ui.heading("Save project changes?");
-            ui.label("This replaces the current project and all of its scenes.");
-            ui.horizontal(|ui| {
-                if ui.button("Save all scenes").clicked() {
-                    choice = 1;
-                }
-                if ui.button("Discard changes").clicked() {
-                    choice = 2;
-                }
-                if ui.button("Cancel").clicked() {
-                    choice = 3;
-                }
+        let modal =
+            crate::workspace_ui::modal(ctx, egui::Id::new("replace-project")).show(ctx, |ui| {
+                ui.set_width(410.0_f32.min((ctx.content_rect().width() - 60.).max(250.)));
+                let name = self
+                    .project_dialog
+                    .current_path
+                    .as_deref()
+                    .map(project_browser::project_title)
+                    .unwrap_or_else(|| "Untitled".into());
+                ui.heading("Save project changes?");
+                ui.add_space(7.);
+                ui.label(format!("Save “{name}” before switching projects?"));
+                ui.weak("Unsaved changes to this project and its scenes will be lost.");
+                ui.add_space(18.);
+                ui.spacing_mut().button_padding = Vec2::new(12., 6.);
+                ui.horizontal(|ui| {
+                    if ui.button("Discard changes").clicked() {
+                        choice = 2;
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    egui::RichText::new("Save all scenes")
+                                        .color(egui::Color32::BLACK),
+                                )
+                                .fill(self.theme.accent),
+                            )
+                            .clicked()
+                        {
+                            choice = 1;
+                        }
+                        if ui.button("Cancel").clicked() {
+                            choice = 3;
+                        }
+                    });
+                });
             });
-        });
         if modal.should_close() && choice == 0 {
             choice = 3;
         }
@@ -946,66 +1019,68 @@ impl SymphosApp {
         let mut save = false;
         let mut open = false;
         let dialog = &mut self.project_dialog;
-        let modal = egui::Modal::new(egui::Id::new("project-file-dialog")).show(ctx, |ui| {
-            ui.set_width(560.0_f32.min((ctx.content_rect().width() - 40.0).max(220.0)));
-            ui.heading(if dialog.choose_open {
-                "Open project"
-            } else {
-                "Save project"
-            });
-            ui.label(if dialog.choose_open {
-                "Choose a project folder or .symphos.json document."
-            } else {
-                "Save all scenes and media in a project folder."
-            });
-            ui.add(egui::TextEdit::singleline(&mut dialog.path).desired_width(f32::INFINITY));
-            if !dialog.message.is_empty() {
-                ui.label(&dialog.message);
-            }
-            if dialog.confirm_save {
-                ui.colored_label(
-                    ui.visuals().warn_fg_color,
-                    "Replace the existing project? Its previous valid revision will be kept.",
-                );
-                ui.horizontal(|ui| {
-                    if ui.button("Replace file").clicked() {
-                        save = true;
-                        dialog.confirm_save = false;
-                    }
-                    if ui.button("Cancel").clicked() {
-                        cancel = true;
-                    }
+        let modal =
+            crate::workspace_ui::modal(ctx, egui::Id::new("project-file-dialog")).show(ctx, |ui| {
+                ui.set_width(560.0_f32.min((ctx.content_rect().width() - 40.0).max(220.0)));
+                ui.heading(if dialog.choose_open {
+                    "Open project"
+                } else {
+                    "Save project"
                 });
-            } else {
-                ui.horizontal(|ui| {
-                    if ui
-                        .button(if dialog.choose_open { "Open" } else { "Save" })
-                        .clicked()
-                        && !dialog.path.trim().is_empty()
-                    {
-                        if dialog.choose_open {
-                            open = true;
-                        } else {
-                            let chosen = std::path::Path::new(&dialog.path);
-                            let resolved = if dialog.current_path.as_deref() == Some(chosen) {
-                                chosen.to_owned()
+                ui.label(if dialog.choose_open {
+                    "Choose a project folder or .symphos.json document."
+                } else {
+                    "Save all scenes and media in a project folder."
+                });
+                ui.add(egui::TextEdit::singleline(&mut dialog.path).desired_width(f32::INFINITY));
+                if !dialog.message.is_empty() {
+                    ui.label(&dialog.message);
+                }
+                if dialog.confirm_save {
+                    ui.colored_label(
+                        ui.visuals().warn_fg_color,
+                        "Replace the existing project? Its previous valid revision will be kept.",
+                    );
+                    ui.horizontal(|ui| {
+                        if ui.button("Replace file").clicked() {
+                            save = true;
+                            dialog.confirm_save = false;
+                        }
+                        if ui.button("Cancel").clicked() {
+                            cancel = true;
+                        }
+                    });
+                } else {
+                    ui.horizontal(|ui| {
+                        if ui
+                            .button(if dialog.choose_open { "Open" } else { "Save" })
+                            .clicked()
+                            && !dialog.path.trim().is_empty()
+                        {
+                            if dialog.choose_open {
+                                open = true;
                             } else {
-                                crate::project::Project::normalize_save_path(chosen)
-                            };
-                            if resolved.exists() && dialog.current_path.as_ref() != Some(&resolved)
-                            {
-                                dialog.confirm_save = true;
-                            } else {
-                                save = true;
+                                let chosen = std::path::Path::new(&dialog.path);
+                                let resolved = if dialog.current_path.as_deref() == Some(chosen) {
+                                    chosen.to_owned()
+                                } else {
+                                    crate::project::Project::normalize_save_path(chosen)
+                                };
+                                if resolved.exists()
+                                    && dialog.current_path.as_ref() != Some(&resolved)
+                                {
+                                    dialog.confirm_save = true;
+                                } else {
+                                    save = true;
+                                }
                             }
                         }
-                    }
-                    if ui.button("Cancel").clicked() {
-                        cancel = true;
-                    }
-                });
-            }
-        });
+                        if ui.button("Cancel").clicked() {
+                            cancel = true;
+                        }
+                    });
+                }
+            });
         if cancel || modal.should_close() {
             self.project_dialog.open = false;
             self.project_dialog.confirm_save = false;
@@ -1163,6 +1238,7 @@ impl SymphosApp {
                 self.project_dialog.current_path = if previous { None } else { Some(normalized) };
                 self.project_dialog.open = false;
                 self.recovered_workspace = false;
+                self.studio.instrument_macros = false;
                 self.finish_project_browser();
                 if previous {
                     self.storage.notice = Some(self.project_dialog.message.clone());
@@ -1399,31 +1475,38 @@ impl SymphosApp {
         crate::macros::mapping_banner(ui);
         if !self.panes[self.selected_pane].is_media() {
             egui::Frame::new()
-            .inner_margin(egui::Margin::symmetric(10, 4))
-            .show(ui, |ui| {
-                let audio_inputs = self.signal_ui.lock().unwrap_or_else(|e| e.into_inner()).bank.audio_inputs.clone();
-                crate::modules::property_row(ui, "Driven by", |ui| {
-                    crate::signals::audio::connection_picker(ui, &mut self.panes[self.selected_pane].audio_input, &audio_inputs);
-                });
-                ui.add_space(4.0);
-                self.panes[self.selected_pane].response_controls(ui);
-                let connected = {
-                    let panel = self.signal_ui.lock().unwrap_or_else(|e| e.into_inner());
-                    match self.panes[self.selected_pane].audio_input {
-                        crate::signals::audio::Connection::Main => true,
-                        crate::signals::audio::Connection::Input(id) => panel.bank.audio_inputs.iter().any(|bus| bus.id == id),
-                        crate::signals::audio::Connection::Off => false,
+                .inner_margin(egui::Margin::symmetric(10, 4))
+                .show(ui, |ui| {
+                    let audio_inputs = self
+                        .signal_ui
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .bank
+                        .audio_inputs
+                        .clone();
+                    crate::modules::property_row(ui, "Driven by", |ui| {
+                        crate::signals::audio::connection_picker(
+                            ui,
+                            &mut self.panes[self.selected_pane].audio_input,
+                            &audio_inputs,
+                        );
+                    });
+                    ui.add_space(4.0);
+                    self.panes[self.selected_pane].response_controls(ui);
+                    let connected = {
+                        let panel = self.signal_ui.lock().unwrap_or_else(|e| e.into_inner());
+                        match self.panes[self.selected_pane].audio_input {
+                            crate::signals::audio::Connection::Main => true,
+                            crate::signals::audio::Connection::Input(id) => {
+                                panel.bank.audio_inputs.iter().any(|bus| bus.id == id)
+                            }
+                            crate::signals::audio::Connection::Off => false,
+                        }
+                    };
+                    if self.panes[self.selected_pane].tune_response(ui, connected) {
+                        self.inspect_audio_signal(self.selected_pane);
                     }
-                };
-                if ui.add_enabled(connected, egui::Button::new("Inspect audio signal…"))
-                    .help_text(if connected {
-                        "Select the connected input in Signals. The default capture opens audio settings; scene channels offer inserts and independent processing."
-                    } else {
-                        "Select an audio input above to inspect its source in Signals."
-                    }).clicked() {
-                    self.inspect_audio_signal(self.selected_pane);
-                }
-            });
+                });
         }
         // Identity and routing stay pinned above the shared tabs and body.
         let menu = visualizer_inspector::tabs(ui, &mut self.panes[self.selected_pane]);
@@ -1483,7 +1566,21 @@ impl SymphosApp {
         self.pane_highlighted = true;
     }
 
+    fn toggle_focused_panel_fullscreen(&mut self, ctx: &egui::Context, now: Instant) {
+        if self.studio.master_view {
+            self.studio.master_view = false;
+        } else if self.panel_fullscreen.is_none()
+            && self.studio.master_pane.is_some()
+            && ctx.memory(|m| m.has_focus(master_pane::monitor_focus()))
+        {
+            self.studio.master_view = true;
+        } else if self.tiles.is_some() {
+            self.toggle_panel_fullscreen(self.selected_pane, now);
+        }
+    }
+
     fn inspect_panel(&mut self, index: usize) {
+        self.studio.output_panel = None;
         self.studio.inspecting_mix = false;
         self.studio.inspecting_scene = false;
         self.inspecting_signal = false;
@@ -1495,6 +1592,12 @@ impl SymphosApp {
     }
 
     fn macro_scope(&self) -> (u64, u64) {
+        if !self.studio.instrument_macros {
+            return (
+                egui::Id::new(("project-macros", self.media_browser.scope)).value(),
+                self.scenes.active_scene,
+            );
+        }
         let pane = &self.panes[self.selected_pane];
         (
             egui::Id::new((
@@ -1515,17 +1618,22 @@ impl SymphosApp {
         if let Some(outcome) = crate::macros::process_mapping_request(
             ctx,
             self.macro_scope(),
-            self.scene_macros
-                .slots_for_mut(&self.panes[self.selected_pane].target_context()),
-            std::slice::from_ref(&self.panes[self.selected_pane]),
+            self.scene_macros.edit_slots_mut(
+                !self.studio.instrument_macros,
+                &self.panes[self.selected_pane].target_context(),
+            ),
+            if self.studio.instrument_macros {
+                std::slice::from_ref(&self.panes[self.selected_pane])
+            } else {
+                &self.panes
+            },
         ) {
             use crate::macros::MappingOutcome;
             match outcome {
                 MappingOutcome::Armed => self.inspect_panel(self.selected_pane),
                 MappingOutcome::Assigned(index) | MappingOutcome::Reveal(index) => {
-                    self.studio.scenes = false;
-                    self.studio.mixer = false;
-                    self.recording.open = false;
+                    self.studio.session.open = false;
+                    self.studio.output_panel = None;
                     self.signal_ui
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
@@ -1560,7 +1668,7 @@ impl SymphosApp {
         {
             return; // The modal owns Escape and blocks workspace shortcuts.
         }
-        if (self.studio.scenes && self.scene_library.editing_name())
+        if (self.studio.session.open && self.scene_library.editing_name())
             || self.studio.rename_channel.is_some()
         {
             return;
@@ -1610,7 +1718,8 @@ impl SymphosApp {
                 return;
             }
         }
-        if (self.inspecting_signal || self.inspecting_macro.is_some())
+        if self.studio.output_panel.is_none()
+            && (self.inspecting_signal || self.inspecting_macro.is_some())
             && self.panel_fullscreen.is_none()
             && !self.workspace_menu_blocked(ctx)
             && !egui::Popup::is_any_open(ctx)
@@ -1665,7 +1774,8 @@ impl SymphosApp {
                 return;
             }
         }
-        if (self.inspecting_signal || self.inspecting_macro.is_some())
+        if self.studio.output_panel.is_none()
+            && (self.inspecting_signal || self.inspecting_macro.is_some())
             && self.panel_fullscreen.is_none()
             && !self.workspace_menu_blocked(ctx)
             && !crate::shortcuts::editing_text(ctx)
@@ -1681,8 +1791,10 @@ impl SymphosApp {
                 crate::macros::delete_scene_slot(
                     ctx,
                     &format!("instrument-{:?}", self.macro_scope()),
-                    self.scene_macros
-                        .slots_for_mut(&self.panes[self.selected_pane].target_context()),
+                    self.scene_macros.edit_slots_mut(
+                        !self.studio.instrument_macros,
+                        &self.panes[self.selected_pane].target_context(),
+                    ),
                     index,
                 );
                 for pane in &mut self.panes {
@@ -1717,6 +1829,7 @@ impl SymphosApp {
         }
         if self.tiles.is_none() {
             match crate::shortcuts::take_action(ctx, self.manager.modal_open()) {
+                Some(Action::PanelFullscreen) => self.toggle_focused_panel_fullscreen(ctx, now),
                 Some(Action::Fullscreen) => self.toggle_fullscreen(ctx),
                 Some(Action::Help) => self.help_open = !self.help_open,
                 Some(Action::Browser) => {
@@ -1766,7 +1879,7 @@ impl SymphosApp {
             Some(Action::Browser) => self.menu_action(ctx, crate::project_menu::Action::Components),
             Some(Action::Sidebar) => self.menu_action(ctx, crate::project_menu::Action::Inspector),
             Some(Action::Inspect) => self.inspect_panel(self.selected_pane),
-            Some(Action::PanelFullscreen) => self.toggle_panel_fullscreen(self.selected_pane, now),
+            Some(Action::PanelFullscreen) => self.toggle_focused_panel_fullscreen(ctx, now),
             Some(Action::Fullscreen) => self.toggle_fullscreen(ctx),
             Some(Action::Help) => self.help_open = !self.help_open,
             Some(Action::Bindings) => self.show_shortcuts = true,
@@ -1853,6 +1966,7 @@ impl SymphosApp {
             if content == pane_menu::PaneContent::Master {
                 self.inspect_mix(None);
             } else {
+                self.studio.output_panel = None;
                 self.selected_pane = source;
                 self.studio.inspecting_mix = false;
                 self.studio.inspecting_scene = false;
@@ -1866,9 +1980,7 @@ impl SymphosApp {
                 .max_rect(rect),
         );
         child.set_clip_rect(rect.intersect(ui.clip_rect()));
-        child.spacing_mut().interact_size.y = 24.0;
-        child.spacing_mut().item_spacing.x = 6.0;
-        child.spacing_mut().button_padding = Vec2::new(6.0, 3.0);
+        workspace_ui::pane_header_spacing(&mut child);
         child.visuals_mut().override_text_color = Some(contrasting_color(
             self.background.sample([0.5, 0.0]),
             self.theme.foreground,
@@ -1902,7 +2014,7 @@ impl SymphosApp {
         });
         #[cfg(test)]
         child.data_mut(|d| d.insert_temp(egui::Id::new(("test-pane-canvas", index)), canvas));
-        let aspect = self.recording.canvas();
+        let aspect = self.recording.master_aspect();
         let pixels_per_point = child.ctx().pixels_per_point();
         if content == pane_menu::PaneContent::Master {
             let preview = self
@@ -1982,7 +2094,7 @@ impl SymphosApp {
             if self.panel_fullscreen.is_none() && rect.width() >= 190.0 { workspace_ui::drag_grip(ui, index); }
             next_content = self.pane_content_picker(ui, index, picker_id);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let close = icons::sized_button(ui, Icon::Close, false, 24.0, if content == pane_menu::PaneContent::Visualizer(index) { "Close pane · Keep the instrument in Scenes and Mixer." } else { "Restore the pane's original channel" });
+                let close = icons::sized_button(ui, Icon::Close, false, 24.0, if content == pane_menu::PaneContent::Visualizer(index) { "Close pane · Keep the instrument in Session." } else { "Restore the pane's original channel" });
                 #[cfg(test)]
                 ui.data_mut(|d| d.insert_temp(egui::Id::new(("close-pane", index)), close.rect));
                 if close.clicked() {
@@ -2210,7 +2322,9 @@ impl SymphosApp {
             self.selected_pane = id;
             self.pane_highlighted = true;
             self.scene_macros.add_starters(&self.panes, id);
-            if self.studio.mixer || self.panes.iter().any(|pane| pane.layer.is_some()) {
+            if self.studio.session.mixer_visible()
+                || self.panes.iter().any(|pane| pane.layer.is_some())
+            {
                 self.ensure_mix_layers();
                 if let Some(layer) = &mut self.panes[id].layer {
                     layer.visible = true;
@@ -2352,7 +2466,7 @@ impl SymphosApp {
             let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
             let message = painter.layout(
                 if self.tiles.is_some() {
-                    "Select a track in Scenes to reopen its pane, or drag a visualizer here."
+                    "Select a track in Session to reopen its pane, or drag a visualizer here."
                 } else {
                     "Drag a visualizer or preset here from the browser."
                 }
@@ -2778,11 +2892,29 @@ impl SymphosApp {
         if self.scenes.scenes.is_empty() {
             self.scenes.store(self.capture_scene());
         }
+        ui.data_mut(|d| {
+            for (i, pane) in self.panes.iter().enumerate() {
+                let track = self
+                    .scenes
+                    .launcher
+                    .as_ref()
+                    .and_then(|grid| grid.tracks.iter().find(|t| t.pane == pane.instance_id()));
+                let color = track.map_or_else(
+                    || self.mixer_color(Some(i)),
+                    |t| self.clip_track_color(t, Some(i)),
+                );
+                d.insert_temp(egui::Id::new(("macro-channel", pane.instance_id())), color);
+            }
+        });
         crate::macros::publish_mapping(
             ui.ctx(),
             self.macro_scope(),
-            self.scene_macros
-                .slots_for(&self.panes[self.selected_pane].target_context()),
+            if self.studio.instrument_macros {
+                self.scene_macros
+                    .slots_for(&self.panes[self.selected_pane].target_context())
+            } else {
+                &self.scene_macros.project
+            },
         );
         for pane in &mut self.panes {
             pane.set_scene_macros(&self.scene_macros);
@@ -2814,19 +2946,16 @@ impl SymphosApp {
                     sidebar: None,
                     help: None,
                 };
-                if let Some(bar_rect) = resize_performance_dock(
+                let bar_rect = resize_performance_dock(
                     ui,
                     &mut layout,
                     &mut self.dock_height,
                     DockKind::Macros,
                     &self.theme,
                     self.appearance.show_panel_gaps,
-                ) {
-                    panel_rect = layout.dashboard;
-                    self.scene_macro_bar(ui, bar_rect);
-                } else {
-                    self.fullscreen_macros = false;
-                }
+                );
+                panel_rect = layout.dashboard;
+                self.scene_macro_bar(ui, bar_rect);
             }
             self.scene_library.canvas = Some(panel_rect);
             self.pane(ui, index, panel_rect, snapshot);
@@ -2836,14 +2965,17 @@ impl SymphosApp {
         } else {
             self.normal_workspace(ui, rect, snapshot);
         }
-        if !self.studio.scenes || self.panel_fullscreen.is_some() {
+        if !self.studio.session.open || self.panel_fullscreen.is_some() {
             self.scene_library.cancel_name_edit();
         }
         self.channel_rename_dialog(ui.ctx());
     }
 
     fn has_macro_target(&self) -> bool {
-        self.tiles.is_some() && (!self.studio.inspecting_mix || self.studio.fx_target.is_some())
+        self.tiles.is_some()
+            && (!self.studio.instrument_macros
+                || !self.studio.inspecting_mix
+                || self.studio.fx_target.is_some())
     }
 
     fn scene_macro_bar(&mut self, ui: &mut egui::Ui, rect: Rect) {
@@ -2869,17 +3001,63 @@ impl SymphosApp {
                 d.remove::<usize>(key);
             }
         });
+        let inset = workspace_ui::dock_inset(self.appearance.show_panel_gaps);
+        ui.painter().rect_filled(
+            rect.shrink2(Vec2::new(0., inset)),
+            if inset > 0. { 7. } else { 0. },
+            self.theme.navigation,
+        );
+        let mut rect = rect;
+        let mut toolbar = ui.new_child(egui::UiBuilder::new().id_salt("macro-bank").max_rect(
+            Rect::from_min_size(rect.min + Vec2::Y * inset, Vec2::new(rect.width(), 28.)),
+        ));
+        toolbar.set_clip_rect(toolbar.max_rect().intersect(ui.clip_rect()));
+        toolbar.horizontal_centered(|ui| {
+            ui.add_space(4.);
+            ui.spacing_mut().item_spacing.x = 5.;
+            let before = self.studio.instrument_macros;
+            ui.selectable_value(&mut self.studio.instrument_macros, false, "Project")
+                .on_hover_text("Map a knob to parameters across multiple visualizers.");
+            ui.selectable_value(&mut self.studio.instrument_macros, true, "Instrument")
+                .on_hover_text("Use the selected instrument’s own macros.");
+            if before != self.studio.instrument_macros {
+                self.inspecting_macro = None;
+                ui.ctx().request_repaint();
+            }
+            if ui.available_width() > 130. {
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(if self.studio.instrument_macros {
+                            self.panes[self.selected_pane].display_name().into_owned()
+                        } else {
+                            "Drag a parameter label onto a knob or click Map parameter".into()
+                        })
+                        .size(11.)
+                        .color(self.theme.muted),
+                    )
+                    .truncate(),
+                );
+            }
+        });
+        rect.min.y += 28.;
+        let project = !self.studio.instrument_macros;
         self.scene_macros.bar(
             ui,
             rect,
             &self.theme,
             &format!("instrument-{:?}", self.macro_scope()),
-            std::slice::from_mut(&mut self.panes[self.selected_pane]),
+            if project {
+                &mut self.panes
+            } else {
+                std::slice::from_mut(&mut self.panes[self.selected_pane])
+            },
             self.appearance.show_panel_gaps,
+            project,
         );
         if let Some(index) =
             ui.data_mut(|d| d.remove_temp::<usize>(egui::Id::new(crate::macros::INSPECT_REQUEST)))
         {
+            self.studio.output_panel = None;
             self.inspecting_macro = Some(index);
             self.studio.inspecting_mix = false;
             self.studio.inspecting_scene = false;
@@ -2908,7 +3086,8 @@ impl SymphosApp {
             header.min,
             Pos2::new(header.left() + left_width, header.bottom()),
         );
-        let right_width = 78.0;
+        let label_output = header.width() >= 840.;
+        let right_width = if label_output { 118. } else { 72. };
         let right = Rect::from_min_max(
             Pos2::new(header.right() - right_width, header.top()),
             header.max,
@@ -2959,12 +3138,8 @@ impl SymphosApp {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .show_signals;
-        signals_open &= !self.studio.scenes && !self.recording.open && !self.studio.mixer;
-        let macros_open = !self.studio.scenes
-            && !self.studio.mixer
-            && !self.recording.open
-            && !signals_open
-            && self.scene_macros.open;
+        signals_open &= !self.studio.session.open;
+        let macros_open = !self.studio.session.open && !signals_open && self.scene_macros.open;
         if signals_open && self.tiles.is_none() {
             self.inspecting_signal = true;
             self.inspecting_macro = None;
@@ -2975,83 +3150,46 @@ impl SymphosApp {
                 egui::pos2(left.right() + 5., left.top()),
                 egui::pos2(right.left() - 6., right.bottom()),
             ),
+            navigation.center().x,
+            snapshot.sample_rate,
         );
         let mut nav = workspace_ui::navigation_region(ui, right, "navbar", &self.theme);
         nav.horizontal_centered(|ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.add_enabled_ui(
-                    signals_open
-                        || self.tiles.is_some()
-                        || self.inspecting_macro.is_some()
-                        || self.scene_inspected(),
-                    |ui| {
-                        let compact = self.manager.library_open && rect.width() < 856.;
-                        let toggle = icons::sidebar_toggle(
-                            ui,
-                            self.sidebar_open
-                                && !compact
-                                && (signals_open
-                                    || self.tiles.is_some()
-                                    || self.scene_inspected()
-                                    || self.inspecting_macro.is_some()),
-                            workspace_ui::NAV_CONTROL_HEIGHT,
-                            if self.sidebar_open && !compact {
-                                if self.scene_inspected() {
-                                    "Hide scene properties · Ctrl + P"
-                                } else if self.inspecting_macro.is_some() {
-                                    "Hide macro inspector · Ctrl + P"
-                                } else if self.inspecting_signal {
-                                    "Hide signal inspector · Ctrl + P"
-                                } else {
-                                    "Hide component inspector · Ctrl + P"
-                                }
-                            } else {
-                                if self.scene_inspected() {
-                                    "Show scene properties · Ctrl + P"
-                                } else if self.inspecting_macro.is_some() {
-                                    "Show macro inspector · Ctrl + P"
-                                } else if self.inspecting_signal {
-                                    "Show signal inspector · Ctrl + P"
-                                } else {
-                                    "Show component inspector · Ctrl + P"
-                                }
-                            },
-                        );
-                        toggle.widget_info(|| {
-                            egui::WidgetInfo::labeled(
-                                egui::WidgetType::Button,
-                                signals_open
-                                    || self.tiles.is_some()
-                                    || self.scene_inspected()
-                                    || self.inspecting_macro.is_some(),
-                                "Toggle inspector",
-                            )
-                        });
-                        if toggle.clicked() {
-                            if compact {
-                                self.manager.library_open = false;
-                            }
-                            self.sidebar_open = compact || !self.sidebar_open;
+                let can_inspect = signals_open
+                    || self.tiles.is_some()
+                    || self.inspecting_macro.is_some()
+                    || self.scene_inspected()
+                    || self.studio.output_panel.is_some();
+                ui.add_enabled_ui(can_inspect, |ui| {
+                    let compact = self.manager.library_open && rect.width() < 856.;
+                    let visible = self.sidebar_open && !compact && can_inspect;
+                    let toggle = icons::sidebar_toggle(
+                        ui,
+                        visible,
+                        workspace_ui::NAV_CONTROL_HEIGHT,
+                        if visible {
+                            "Hide properties · Ctrl + P"
+                        } else {
+                            "Show properties · Ctrl + P"
+                        },
+                    );
+                    toggle.widget_info(|| {
+                        egui::WidgetInfo::labeled(
+                            egui::WidgetType::Button,
+                            can_inspect,
+                            "Toggle inspector",
+                        )
+                    });
+                    if toggle.clicked() {
+                        if compact {
+                            self.manager.library_open = false;
                         }
-                    },
-                );
-                let gear = icons::toolbar_toggle(
-                    ui,
-                    Icon::Settings,
-                    self.settings_window.open,
-                    workspace_ui::NAV_CONTROL_HEIGHT,
-                    &crate::shortcuts::platform_label("Settings · Ctrl+,"),
-                );
-                gear.widget_info(|| {
-                    egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Settings")
+                        self.sidebar_open = compact || !self.sidebar_open;
+                    }
                 });
-                #[cfg(test)]
-                ui.data_mut(|data| {
-                    data.insert_temp(egui::Id::new("test-settings-gear"), gear.rect)
-                });
-                if gear.clicked() {
-                    self.settings_window.open = true;
-                }
+                ui.add_space(10.);
+                self.display_button(ui, label_output);
             });
         });
         self.scene_macros.open = macros_open;
@@ -3059,6 +3197,7 @@ impl SymphosApp {
             let mut panel = self.signal_ui.lock().unwrap_or_else(|e| e.into_inner());
             panel.show_signals = signals_open;
             if std::mem::take(&mut panel.inspect_requested) {
+                self.studio.output_panel = None;
                 self.inspecting_signal = true;
                 self.inspecting_macro = None;
                 self.sidebar_open = true;
@@ -3076,6 +3215,7 @@ impl SymphosApp {
         let inspector_open = self.sidebar_open
             && (!self.manager.library_open || rect.width() >= 856.)
             && (self.tiles.is_some()
+                || self.studio.output_panel.is_some()
                 || self.inspecting_signal
                 || self.inspecting_macro.is_some()
                 || self.scene_inspected());
@@ -3168,19 +3308,8 @@ impl SymphosApp {
         dock.with_layout(Layout::left_to_right(Align::Center), |ui| {
             ui.visuals_mut().selection.stroke.color = self.theme.accent;
             ui.spacing_mut().item_spacing.x = 0.0;
-            let tab_width = dock_rect.width() / 5.0;
+            let tab_width = dock_rect.width() / 3.0;
             ui.visuals_mut().panel_fill = self.theme.navigation;
-            if dock_toggle(
-                ui,
-                self.studio.scenes,
-                "Scenes",
-                "Launch and arrange scenes",
-                tab_width,
-            )
-            .clicked()
-            {
-                self.toggle_scenes();
-            }
             if dock_toggle(
                 ui,
                 signals_open,
@@ -3194,6 +3323,17 @@ impl SymphosApp {
             }
             if dock_toggle(
                 ui,
+                self.studio.session.open,
+                "Session",
+                "Launch clips, mix visualizers and assign audio inputs",
+                tab_width,
+            )
+            .clicked()
+            {
+                self.toggle_session();
+            }
+            if dock_toggle(
+                ui,
                 macros_open,
                 "Macros",
                 "Show / hide Macros · Ctrl + Shift + M",
@@ -3202,39 +3342,6 @@ impl SymphosApp {
             .clicked()
             {
                 self.toggle_macros();
-            }
-            if dock_toggle(
-                ui,
-                self.studio.mixer,
-                "Mixer",
-                "Mix layers and Master output",
-                tab_width,
-            )
-            .clicked()
-            {
-                self.toggle_mixer();
-            }
-            if dock_toggle(
-                ui,
-                self.recording.open,
-                "Export",
-                if cfg!(target_os = "macos") {
-                    "Preview and record clean output with audio · Cmd + Shift + R"
-                } else {
-                    "Preview clean output"
-                },
-                tab_width,
-            )
-            .clicked()
-            {
-                self.toggle_export();
-            }
-            if self.recording.active() {
-                ui.painter().circle_filled(
-                    dock_rect.right_top() + egui::vec2(-6., 6.),
-                    3.5,
-                    Color32::from_rgb(255, 72, 62),
-                );
             }
         });
         signals_open = self
@@ -3250,12 +3357,8 @@ impl SymphosApp {
             self.sidebar_width,
             show_gaps,
         );
-        let active_dock = if self.studio.scenes {
-            Some(DockKind::Scenes)
-        } else if self.recording.open {
-            Some(DockKind::Export)
-        } else if self.studio.mixer {
-            Some(DockKind::Mixer)
+        let active_dock = if self.studio.session.open {
+            Some(DockKind::Session)
         } else if signals_open {
             Some(DockKind::Signals)
         } else if self.scene_macros.open {
@@ -3263,7 +3366,12 @@ impl SymphosApp {
         } else {
             None
         };
-        let dock = active_dock.and_then(|kind| {
+        let dock = active_dock.map(|kind| {
+            if matches!(kind, DockKind::Session) && !self.studio.session.scenes {
+                let expanded = self.dock_height.min(max_dock_height(&layout));
+                let height = self.studio.session.collapsed_height(show_gaps, expanded);
+                return dock_performance(&mut layout, height, show_gaps);
+            }
             resize_performance_dock(
                 ui,
                 &mut layout,
@@ -3273,26 +3381,19 @@ impl SymphosApp {
                 show_gaps,
             )
         });
-        // An open dock draws its own inset. Without one, line up the canvas
-        // (or help panel) with the browser, including the frame it collapses.
+        // An open dock draws its own inset. With the dock closed, line up the
+        // canvas (or help panel) with the browser.
         if dock.is_none() {
             layout.dashboard.max.y -= gap;
             if let Some(help) = &mut layout.help {
                 *help = help.translate(-Vec2::Y * gap);
             }
         }
-        if let Some(kind) = active_dock {
-            match (kind, dock) {
-                (DockKind::Scenes, Some(dock)) => self.scenes_dock(ui, dock),
-                (DockKind::Scenes, None) => self.toggle_scenes(),
-                (DockKind::Signals, Some(dock)) => self.signals_dock(ui, dock, snapshot),
-                (DockKind::Macros, Some(dock)) => self.scene_macro_bar(ui, dock),
-                (DockKind::Mixer, Some(dock)) => self.mixer_dock(ui, dock),
-                (DockKind::Export, Some(dock)) => self.export_dock(ui, dock, snapshot),
-                (DockKind::Signals, None) => self.toggle_signals(),
-                (DockKind::Macros, None) => self.toggle_macros(),
-                (DockKind::Mixer, None) => self.toggle_mixer(),
-                (DockKind::Export, None) => self.toggle_export(),
+        if let Some((kind, dock)) = active_dock.zip(dock) {
+            match kind {
+                DockKind::Session => self.session_dock(ui, dock),
+                DockKind::Signals => self.signals_dock(ui, dock, snapshot),
+                DockKind::Macros => self.scene_macro_bar(ui, dock),
             }
         }
         if let Some(sidebar_rect) = layout.sidebar {
@@ -3309,15 +3410,22 @@ impl SymphosApp {
                     .max_rect(sidebar_rect),
             );
             sidebar.set_clip_rect(sidebar_rect.intersect(ui.clip_rect()));
-            if self.scene_inspected() {
+            if let Some(tab) = self.studio.output_panel {
+                self.output_inspector(&mut sidebar, tab, snapshot);
+            } else if self.scene_inspected() {
                 self.scene_inspector(&mut sidebar);
             } else if let Some(index) = self.inspecting_macro {
                 let action = self.scene_macros.inspector(
                     &mut sidebar,
                     index,
                     &self.theme,
-                    std::slice::from_mut(&mut self.panes[self.selected_pane]),
+                    if self.studio.instrument_macros {
+                        std::slice::from_mut(&mut self.panes[self.selected_pane])
+                    } else {
+                        &mut self.panes
+                    },
                     &self.signal_ui,
+                    !self.studio.instrument_macros,
                 );
                 match action {
                     crate::macros::scene::InspectAction::Close => self.sidebar_open = false,
@@ -3325,9 +3433,8 @@ impl SymphosApp {
                         let mut panel = self.signal_ui.lock().unwrap_or_else(|e| e.into_inner());
                         panel.selected = Some(id);
                         panel.show_signals = true;
-                        self.studio.scenes = false;
-                        self.studio.mixer = false;
-                        self.recording.open = false;
+                        self.studio.session.open = false;
+                        self.studio.output_panel = None;
                         self.scene_macros.open = false;
                         self.inspecting_macro = None;
                         self.inspecting_signal = true;
@@ -3410,9 +3517,9 @@ impl SymphosApp {
             if let Some(help) = layout.help {
                 top_edge(help);
             }
-            // Signals, Mixer and populated macro racks already draw their own frame.
+            // Signals and populated macro racks already draw their own frame.
             if let Some(panel) = dock
-                && (matches!(active_dock, Some(DockKind::Scenes | DockKind::Export))
+                && (matches!(active_dock, Some(DockKind::Session))
                     || matches!(active_dock, Some(DockKind::Macros) if !self.has_macro_target()))
             {
                 top_edge(panel);
@@ -3835,11 +3942,14 @@ impl eframe::App for SymphosApp {
                 &snapshot,
                 &self.scene_macros,
                 &mut self.panes,
-                self.selected_pane,
+                self.studio.instrument_macros.then_some(self.selected_pane),
             );
-            let (midi, slots) = self
-                .scene_macros
-                .midi_and_slots(&self.panes[self.selected_pane].target_context());
+            let (midi, slots) = if self.studio.instrument_macros {
+                self.scene_macros
+                    .midi_and_slots(&self.panes[self.selected_pane].target_context())
+            } else {
+                (&mut self.scene_macros.midi, &mut *self.scene_macros.project)
+            };
             if self
                 .midi_controller
                 .update(ui.ctx(), &snapshot, midi, slots, &mut self.panes)
@@ -3847,13 +3957,19 @@ impl eframe::App for SymphosApp {
                 self.finish_edit();
             }
         }
-        self.performance.master = self.recording.preview_metrics().or_else(|| {
-            self.studio
-                .master_preview
-                .as_ref()
-                .unwrap_or(&self.output)
-                .metrics()
-        });
+        self.performance.master = self
+            .recording
+            .source
+            .is_none()
+            .then(|| self.recording.preview_metrics())
+            .flatten()
+            .or_else(|| {
+                self.studio
+                    .master_preview
+                    .as_ref()
+                    .unwrap_or(&self.output)
+                    .metrics()
+            });
         self.performance.show(
             ui.ctx(),
             self.render_fps
@@ -5216,6 +5332,7 @@ mod workspace_interaction_tests {
     fn delete_key_clears_selected_macro_only_and_can_be_undone() {
         for key in [egui::Key::Delete, egui::Key::Backspace] {
             let mut app = app();
+            app.studio.instrument_macros = true;
             let ctx = egui::Context::default();
             let now = Instant::now();
             app.scene_macros.slots[0].name = Some("Delete me".into());
@@ -5708,6 +5825,7 @@ mod workspace_interaction_tests {
     #[test]
     fn clicking_scene_macros_opens_details_and_source_inspector() {
         let mut app = app();
+        app.studio.instrument_macros = true;
         let ctx = egui::Context::default();
         let now = Instant::now();
         let out = workspace_frame(&mut app, &ctx, now, vec![]);
@@ -5840,18 +5958,18 @@ mod workspace_interaction_tests {
         };
         let macros = nav("Macros");
         let signals = nav("Signals");
-        assert!(signals.right() <= macros.left());
+        assert!(signals.right() <= nav("Session").left());
+        assert!(nav("Session").right() <= macros.left());
         assert!((macros.center().y - signals.center().y).abs() < 0.1);
         assert!(signals.center().y > 750.0);
         assert_eq!(signals.size(), macros.size());
-        let export = nav("Export");
         assert!(
-            (nav("Scenes").union(export).center().x - ctx.content_rect().center().x).abs() < 0.1
+            (nav("Signals").union(macros).center().x - ctx.content_rect().center().x).abs() < 0.1
         );
         app.sidebar_open = true;
         settle_drawers(&mut app, &ctx, now);
         assert_eq!(signals, nav("Signals"));
-        assert_eq!(export, nav("Export"));
+        assert_eq!(macros, nav("Macros"));
         let out = workspace_frame(&mut app, &ctx, now, vec![]);
         assert_eq!(macros.bottom(), ctx.content_rect().bottom());
         assert!(!out.shapes.iter().any(|s| matches!(&s.shape,
@@ -5861,7 +5979,7 @@ mod workspace_interaction_tests {
         let fps = ctx
             .data(|d| d.get_temp::<Rect>(egui::Id::new("test-footer-fps")))
             .unwrap();
-        assert!(fps.left() > export.right() && fps.center().y > 750.0);
+        assert!(fps.left() > macros.right() && fps.center().y > 750.0);
         assert!(fps.center().y > signals.top() && fps.center().y < signals.center().y);
         let scene = app.capture_scene();
         let recording_fps = app.recording.target_fps();
@@ -6050,7 +6168,7 @@ mod workspace_interaction_tests {
     }
 
     #[test]
-    fn bottom_tabs_share_the_dock_height_and_dragging_below_minimum_closes_it() {
+    fn bottom_docks_stay_open_and_resize_after_dragging_past_minimum() {
         let mut app = app();
         let ctx = egui::Context::default();
         let now = Instant::now();
@@ -6094,9 +6212,8 @@ mod workspace_interaction_tests {
         assert_eq!(session.macros_height, saved_height);
 
         for (tab, id) in [
+            ("Session", "session-resize"),
             ("Macros", "macros-resize"),
-            ("Mixer", "mixer-resize"),
-            ("Export", "export-resize"),
             ("Signals", "signals-resize"),
         ] {
             click_tab(&mut app, tab);
@@ -6131,18 +6248,56 @@ mod workspace_interaction_tests {
                 vec![egui::Event::PointerMoved(past_minimum)],
             );
             let minimum_canvas_bottom = app.scene_library.canvas.unwrap().bottom();
-            let collapsed = past_minimum + Vec2::new(0.0, DOCK_COLLAPSE_OVERSHOOT);
+            let overdrag = past_minimum + Vec2::new(0.0, 80.0);
             workspace_frame(
                 &mut app,
                 &ctx,
                 now,
-                vec![egui::Event::PointerMoved(collapsed)],
+                vec![egui::Event::PointerMoved(overdrag)],
             );
-            assert!(app.scene_library.canvas.unwrap().bottom() > minimum_canvas_bottom + 100.0);
-            assert!(!app.signal_ui.lock().unwrap().show_signals);
-            assert!(!app.scene_macros.open && !app.studio.mixer && !app.recording.open);
-            workspace_frame(&mut app, &ctx, now, vec![button(collapsed, false)]);
-            assert_eq!(app.dock_height, saved_height);
+            assert_eq!(
+                app.scene_library.canvas.unwrap().bottom(),
+                minimum_canvas_bottom
+            );
+            let reverse = overdrag - Vec2::new(0.0, 20.0);
+            workspace_frame(
+                &mut app,
+                &ctx,
+                now,
+                vec![egui::Event::PointerMoved(reverse)],
+            );
+            assert_eq!(
+                app.scene_library.canvas.unwrap().bottom(),
+                minimum_canvas_bottom - 20.0
+            );
+            workspace_frame(
+                &mut app,
+                &ctx,
+                now,
+                vec![egui::Event::PointerMoved(overdrag), button(overdrag, false)],
+            );
+            assert_eq!(app.dock_height, MIN_PERFORMANCE_DOCK_HEIGHT);
+            workspace_frame(&mut app, &ctx, now, vec![]);
+            let grip = tab_grip(id);
+            let hovered =
+                workspace_frame(&mut app, &ctx, now, vec![egui::Event::PointerMoved(grip)]);
+            assert_eq!(
+                hovered.platform_output.cursor_icon,
+                egui::CursorIcon::ResizeVertical,
+                "{tab} grip at {grip:?}"
+            );
+            workspace_frame(
+                &mut app,
+                &ctx,
+                now,
+                vec![egui::Event::PointerMoved(grip), button(grip, true)],
+            );
+            let raised = grip - Vec2::new(0.0, saved_height - MIN_PERFORMANCE_DOCK_HEIGHT);
+            workspace_frame(&mut app, &ctx, now, vec![egui::Event::PointerMoved(raised)]);
+            workspace_frame(&mut app, &ctx, now, vec![button(raised, false)]);
+            assert_eq!(app.dock_height, saved_height, "{tab}");
+            click_tab(&mut app, tab);
+            assert!(app.scene_library.canvas.unwrap().bottom() > minimum_canvas_bottom);
             click_tab(&mut app, tab);
             assert_eq!(
                 app.scene_library.canvas.unwrap().bottom(),
@@ -6220,6 +6375,7 @@ mod workspace_interaction_tests {
     #[test]
     fn macro_dock_follows_pane_selection_and_preserves_both_banks_on_recall() {
         let mut app = app();
+        app.studio.instrument_macros = true;
         let ctx = egui::Context::default();
         let now = Instant::now();
         app.sidebar_open = true;
@@ -6581,8 +6737,8 @@ mod workspace_interaction_tests {
     }
 
     #[test]
-    fn navigation_gear_opens_settings_at_supported_sizes() {
-        for width in [768.0, 1024.0, 1440.0] {
+    fn transport_and_display_buttons_are_separate_at_supported_sizes() {
+        for width in [640.0, 768.0, 1024.0, 1440.0] {
             let mut app = app();
             let ctx = egui::Context::default();
             let render = |app: &mut SymphosApp, events| {
@@ -6605,19 +6761,35 @@ mod workspace_interaction_tests {
             };
             render(&mut app, vec![]);
             render(&mut app, vec![]);
-            let gear = ctx
-                .data(|d| d.get_temp::<Rect>(egui::Id::new("test-settings-gear")))
-                .unwrap();
-            assert!(ctx.content_rect().contains_rect(gear));
+            let bounds = |id| ctx.data(|d| d.get_temp::<Rect>(id)).unwrap();
+            let play = bounds(egui::Id::new("test-clock-play"));
+            let record = bounds(egui::Id::new("test-export-transport"));
+            let export = bounds(egui::Id::new(("output-properties", OutputPanel::Export)));
+            let display = bounds(egui::Id::new(("output-properties", OutputPanel::Display)));
+            // The in-window menu on other platforms needs extra room at narrow widths.
+            if cfg!(target_os = "macos") || width >= 900. {
+                let controls = play.union(export);
+                assert!(
+                    (controls.center().x - width * 0.5).abs() < 12.,
+                    "{width}: {controls:?}"
+                );
+            }
+            assert!(record.is_positive() && record.width() == record.height());
+            assert!(record.left() >= play.right() && record.left() - play.right() < 10.);
+            assert!(export.left() >= record.right() && export.left() - record.right() < 10.);
+            assert!(
+                display.left() > export.right()
+                    && display.left() > width - 130.
+                    && display.right() < width - 37.
+            );
+            let pos = display.center();
             render(
                 &mut app,
-                vec![
-                    egui::Event::PointerMoved(gear.center()),
-                    button(gear.center(), true),
-                ],
+                vec![egui::Event::PointerMoved(pos), button(pos, true)],
             );
-            render(&mut app, vec![button(gear.center(), false)]);
-            assert!(app.settings_window.open);
+            render(&mut app, vec![button(pos, false)]);
+            assert_eq!(app.studio.output_panel, Some(OutputPanel::Display));
+            assert!(!app.settings_window.open);
         }
     }
 
@@ -6847,7 +7019,7 @@ mod workspace_interaction_tests {
         assert!(app.pane_highlighted);
         // Empty footer space also deselects, without closing the inspector.
         let last_tab = ctx
-            .data(|d| d.get_temp::<Rect>(egui::Id::new(("test-dock-toggle", "Export"))))
+            .data(|d| d.get_temp::<Rect>(egui::Id::new(("test-dock-toggle", "Macros"))))
             .unwrap();
         click(
             &mut app,
@@ -8105,10 +8277,8 @@ fn dock_toggle(
         );
     }
     let icon = match label {
-        "Scenes" => icons::Icon::GridView,
+        "Session" => icons::Icon::GridView,
         "Signals" => icons::Icon::Levels,
-        "Mixer" => icons::Icon::Mixer,
-        "Export" => icons::Icon::Export,
         _ => icons::Icon::Knob,
     };
     let galley = egui::WidgetText::from(RichText::new(label).color(color).size(11.0)).into_galley(
@@ -8118,9 +8288,10 @@ fn dock_toggle(
         egui::TextStyle::Button,
     );
     let center = rect.center();
+    let icon_center = Pos2::new(center.x, rect.top() + 23.);
     icons::paint_dock_icon(
         ui,
-        Rect::from_center_size(Pos2::new(center.x, rect.top() + 23.0), Vec2::splat(26.0)),
+        Rect::from_center_size(icon_center, Vec2::splat(26.0)),
         icon,
         color,
     );
@@ -8396,35 +8567,35 @@ fn workspace_layout_animated(
 
 #[derive(Clone, Copy)]
 enum DockKind {
-    Scenes,
+    Session,
     Signals,
     Macros,
-    Mixer,
-    Export,
 }
 impl DockKind {
     fn id(self) -> &'static str {
         match self {
-            Self::Scenes => "scenes-resize",
+            Self::Session => "session-resize",
             Self::Signals => "signals-resize",
             Self::Macros => "macros-resize",
-            Self::Export => "export-resize",
-            Self::Mixer => "mixer-resize",
         }
     }
     fn label(self) -> &'static str {
         match self {
-            Self::Scenes => "Scenes",
+            Self::Session => "Session",
             Self::Signals => "Signals",
             Self::Macros => "Macros",
-            Self::Export => "Export",
-            Self::Mixer => "Mixer",
         }
     }
 }
 
 const MIN_PERFORMANCE_DOCK_HEIGHT: f32 = 256.0;
-const DOCK_COLLAPSE_OVERSHOOT: f32 = 32.0;
+
+fn max_dock_height(layout: &WorkspaceLayout) -> f32 {
+    let bottom = layout
+        .help
+        .map_or(layout.dashboard.bottom(), |r| r.bottom());
+    (bottom - layout.dashboard.top() - 106.0).clamp(30.0, 1000.0)
+}
 
 /// Center the resize guide between the canvas and the visible dock edge.
 fn resize_performance_dock(
@@ -8434,15 +8605,46 @@ fn resize_performance_dock(
     kind: DockKind,
     theme: &AppTheme,
     show_gaps: bool,
-) -> Option<Rect> {
+) -> Rect {
     let bottom = layout
         .help
         .map_or(layout.dashboard.bottom(), |r| r.bottom());
-    let maximum = (bottom - layout.dashboard.top() - 106.0).clamp(30.0, 1000.0);
+    let maximum = max_dock_height(layout);
     let minimum = MIN_PERFORMANCE_DOCK_HEIGHT.min(maximum);
     let id = egui::Id::new(kind.id());
     let height = requested.clamp(minimum, maximum);
-    let center = bottom - height + if show_gaps { 1.0 } else { 0.0 };
+    let drag_id = id.with("origin");
+    let mut display_height = height;
+    // egui resolves input against the previous frame. Apply it before registering
+    // the next hit target so the grip stays on the visible divider as it moves.
+    if let Some(response) = ui.ctx().read_response(id) {
+        if response.drag_started()
+            && let Some(origin) = ui.input(|i| i.pointer.press_origin())
+        {
+            ui.data_mut(|d| d.insert_temp(drag_id, (height, origin.y)));
+        }
+        let drag_origin = ui.data(|d| d.get_temp::<(f32, f32)>(drag_id));
+        if response.double_clicked() {
+            *requested = workspace::default_macros_height();
+            display_height = requested.clamp(minimum, maximum);
+        } else if (response.dragged() || response.drag_stopped())
+            && let Some((start_height, start_y)) = drag_origin
+            && let Some(pointer) = response.interact_pointer_pos()
+        {
+            let dragged_height = start_height - (pointer.y - start_y);
+            display_height = dragged_height.clamp(minimum, maximum);
+            if response.drag_stopped() {
+                *requested = display_height.max(MIN_PERFORMANCE_DOCK_HEIGHT);
+            } else if display_height != dragged_height {
+                // Keep the grip responsive when the pointer reverses at a limit.
+                ui.data_mut(|d| d.insert_temp(drag_id, (display_height, pointer.y)));
+            }
+        }
+        if response.drag_stopped() {
+            ui.data_mut(|d| d.remove::<(f32, f32)>(drag_id));
+        }
+    }
+    let center = bottom - display_height + if show_gaps { 1.0 } else { 0.0 };
     let grip = Rect::from_min_max(
         Pos2::new(layout.dashboard.left(), center - 4.0),
         Pos2::new(layout.dashboard.right(), center + 4.0),
@@ -8451,38 +8653,9 @@ fn resize_performance_dock(
         .interact(grip, id, Sense::click_and_drag())
         .on_hover_and_drag_cursor(egui::CursorIcon::ResizeVertical)
         .help_text(format!(
-            "Drag to resize {} · pull below its minimum to collapse · double-click to reset",
+            "Drag to resize {} · double-click to reset",
             kind.label()
         ));
-    let drag_id = id.with("origin");
-    if response.drag_started()
-        && let Some(origin) = ui.input(|i| i.pointer.press_origin())
-    {
-        ui.data_mut(|d| d.insert_temp(drag_id, (height, origin.y)));
-    }
-    let drag_origin = ui.data(|d| d.get_temp::<(f32, f32)>(drag_id));
-    let mut display_height = height;
-    if response.double_clicked() {
-        *requested = workspace::default_macros_height();
-        display_height = requested.clamp(minimum, maximum);
-    } else if (response.dragged() || response.drag_stopped())
-        && let Some((start_height, start_y)) = drag_origin
-        && let Some(pointer) = response.interact_pointer_pos()
-    {
-        let dragged_height = start_height - (pointer.y - start_y);
-        if dragged_height < minimum - DOCK_COLLAPSE_OVERSHOOT {
-            ui.data_mut(|d| d.remove::<(f32, f32)>(drag_id));
-            ui.ctx().stop_dragging();
-            return None;
-        }
-        display_height = dragged_height.clamp(minimum, maximum);
-        if response.drag_stopped() {
-            *requested = display_height.max(MIN_PERFORMANCE_DOCK_HEIGHT);
-        }
-    }
-    if response.drag_stopped() {
-        ui.data_mut(|d| d.remove::<(f32, f32)>(drag_id));
-    }
     let dock = dock_performance(layout, display_height, show_gaps);
     if response.hovered() || response.dragged() {
         let gap = Rect::from_min_max(
@@ -8494,7 +8667,7 @@ fn resize_performance_dock(
         );
         paint_resize_divider(ui, gap, Axis::Vertical, theme.muted.gamma_multiply(0.8));
     }
-    Some(dock)
+    dock
 }
 
 fn paint_pane_frame(ui: &egui::Ui, rect: Rect, theme: &AppTheme, selected: bool) {
@@ -9145,8 +9318,7 @@ mod layout_tests {
                                 kind,
                                 &theme,
                                 true,
-                            )
-                            .unwrap();
+                            );
                             gap = Rect::from_min_max(
                                 layout.dashboard.left_bottom(),
                                 Pos2::new(layout.dashboard.right(), dock.top() + 8.0),

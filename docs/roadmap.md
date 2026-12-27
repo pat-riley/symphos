@@ -22,6 +22,15 @@ The [landing page brief](landing-page-brief.md) covers the separate public site.
 
 ## Current priorities
 
+### Workspace review stages
+
+Review each stage in a rehearsal before starting the next. Session and recording controls are ready for rehearsal.
+
+1. **Session** — Launch clips, assign inputs and mix in the same columns. Check how many rows should stay visible, whether the compact faders work on a laptop, and which sections should open by default.
+2. **Recording and output** — Record and elapsed time live in the top bar. Export settings and External display have separate Properties views. Check the timeline, projector routing and recording controls during a set.
+3. **Effects** — Compare an inline insert chain with detachable editors for clip and Master effects. Decide whether tracks also need a persistent chain across clip changes.
+4. **Layouts** — Save the combinations that work in rehearsal. Consider freely dockable panes if saved arrangements still leave frequent window management.
+
 ### Public macOS beta plan
 
 Target a downloadable early-access standalone release for Apple Silicon Macs
@@ -268,15 +277,15 @@ Existing projects and custom insert chains retain their behavior.
 
 ### 3. Export workspace
 
-- Implemented the [Export dock](live-recording.md) with a canvas preview, live
+- Implemented the [Export panel](live-recording.md) with a canvas preview, live
   audio level, portrait, landscape, square and custom framing, 30/60/120 FPS
   targets, storage estimate, frame counts and audio drop reporting.
 - Implemented [Layers and output](output-performance.md) with editable source
   panes, drag ordering, Normal, Screen, Add and Multiply blending, and saved transforms.
 - Mixer pins Master on the right and supports layer-order dragging, pane routing,
   24 blend modes and per-channel inspectors. Advanced blend modes composite on
-  the GPU. Master properties include live resolution, cadence, grading and
-  audience-window controls; Export owns the movie settings.
+  the GPU. Master properties include grading and a link to External display
+  for audience settings. Export owns the movie settings.
 - Added a Master preview and a Mixer with per-layer and Master effects, MIDI
   faders and A/B morphing. Dock the preview beside the scene by dragging it
   to a canvas edge. A/B controls live under **Scenes → ••• → Performance looks**.

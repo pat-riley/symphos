@@ -52,7 +52,8 @@ pub(super) fn strip(
     color: egui::Color32,
     panes: &mut [crate::modules::ModulePane],
     ids: &[usize],
-) -> (bool, bool) {
+    space: usize,
+) -> (bool, bool, Option<StripAction>) {
     let mut strip = ui.new_child(
         egui::UiBuilder::new()
             .id_salt("master-audio-strip")
@@ -86,21 +87,36 @@ pub(super) fn strip(
     );
     controls.set_clip_rect(row.intersect(ui.clip_rect()));
     controls.style_mut().override_font_id = Some(egui::FontId::proportional(11.0));
-    controls.spacing_mut().interact_size.y = 22.0;
-    controls.spacing_mut().item_spacing.y = 4.0;
+    controls.spacing_mut().interact_size.y = 20.0;
+    controls.spacing_mut().item_spacing.y = 2.0;
     // Equal-sized source controls and graph cards to the regular strips.
     let settings = controls
-        .add_sized([row.width(), 22.0], egui::Button::new("Audio settings…"))
+        .add_sized([row.width(), 20.0], egui::Button::new("Audio settings…"))
         .help_text("Choose the default system or device input.")
         .clicked();
     controls.add_sized(
-        [row.width(), 22.0],
+        [row.width(), 20.0],
         egui::Label::new(egui::RichText::new("Always available").weak()).truncate(),
     );
+    let mut add = None;
+    crate::dropdown::ComboBox::from_id_salt("add-audio")
+        .width(row.width())
+        .selected_text("+ Add channels")
+        .show_ui(&mut controls, |ui| {
+            ui.add_enabled_ui(space > 0, |ui| {
+                if ui.button("New audio source").clicked() {
+                    add = Some(StripAction::AddAudioAt(0));
+                    ui.close();
+                }
+                if let Some(action) = super::source_menus(ui, None, 0, space) {
+                    add = Some(action);
+                }
+            });
+        });
     super::compact::destinations(&mut controls, panes, ids, audio::Connection::Main);
     let graph = outputs::graph(rect, controls.min_rect().bottom());
     outputs::audio(ui, graph, Some(frame), color, true);
-    let compact = rect.height() < 300.;
+    let compact = outputs::compact(rect.height());
     let footer = Rect::from_min_max(
         egui::pos2(
             rect.left(),
@@ -141,7 +157,7 @@ pub(super) fn strip(
         d.insert_temp(egui::Id::new(("signal-audio-output", MASTER_ID)), graph);
         d.insert_temp(egui::Id::new(("signal-output-footer", MASTER_ID)), footer);
     });
-    (response.clicked() || settings, settings)
+    (response.clicked() || settings, settings, add)
 }
 
 pub(super) fn inspector(
@@ -254,6 +270,20 @@ mod tests {
             );
         }
     }
+    #[test]
+    fn split_from_permanent_input_creates_seven_strips() {
+        let ctx = egui::Context::default();
+        let mut panel = Panel::default();
+        for label in ["+ Add channels", "Split mix", "All 7 parts"] {
+            let out = render(&ctx, &mut panel, 1200., vec![]);
+            let rect = text_rect(&out, label);
+            click(&ctx, &mut panel, 1200., rect.center());
+            render(&ctx, &mut panel, 1200., vec![]);
+        }
+        assert_eq!(panel.bank.channels.len(), 7);
+        assert!(panel.bank.valid());
+    }
+
     #[test]
     fn master_is_visible_when_empty_and_pinned_when_tracks_scroll() {
         for width in [400.0, 1200.0] {

@@ -40,7 +40,7 @@ cargo run --release --locked
 2. Open the [Browser](docs/library.md) with the top-left icon. Click **Visualizers** and expand an instrument to see its presets. Drag **Frequency spectrum** to the center of a pane to replace it, or to an edge to add it alongside the current visualizer.
 3. Add **Cymatics** alongside the spectrum to see the same sound move grains across a plate. Open its inspector to change the plate shape and material.
 4. Open **Signals** to route audio to visualizers and create audio responses, LFOs, and MIDI sources for **Macros**. System audio is always available. Right-click to add a source and select interface inputs from its capture menu.
-5. Open **Mixer** to reorder layers, choose blend modes and adjust opacity. Drag a channel header or Master into the pane layout. Inspect Master to set output resolution, frame rate, add and tune effects, and open a separate output window. Select a channel to edit its source and transforms in the inspector.
+5. Open **Session** to reorder layers, choose blend modes and adjust opacity. Drag a channel header or Master into the pane layout. Inspect Master to set output resolution, frame rate, add and tune effects, and open a separate output window. Select a channel to edit its source and transforms in the inspector.
 6. Open **Browser → Media** to import reusable photos, videos or GIFs. Drag an asset onto a pane or double-click it to add an Image or Video component. [Project media](docs/media.md) covers playback, framing and the portable Assets folder.
 7. Save your project to keep the set. Launch looks from the **Scenes** grid, open the [audience window](docs/output-performance.md) to perform or [Export](docs/live-recording.md) to record high-quality H.264 or HEVC with stereo audio on macOS.
 
