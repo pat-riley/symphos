@@ -413,11 +413,17 @@ impl SymphosApp {
             }
         });
         let grid = self.scenes.launcher.as_ref().unwrap();
+        let visible_panes = if self.studio.master_view {
+            Vec::new()
+        } else {
+            self.canvas_layout()
+                .map_or_else(Vec::new, |tree| tree.ids())
+        };
         let headers = grid
             .tracks
             .iter()
             .enumerate()
-            .map(|(c, _)| {
+            .map(|(c, track)| {
                 let pane = self.track_pane(c);
                 let name = pane
                     .map(|i| self.panes[i].display_name().into_owned())
@@ -426,13 +432,15 @@ impl SymphosApp {
                             .map_or_else(|| "Empty".into(), |k| k.label().to_owned())
                     });
                 crate::scenes::library::TrackHeader {
-                    hidden: grid.tracks[c].pane_hidden,
+                    visible: pane.is_some_and(|i| {
+                        visible_panes.iter().any(|&slot| {
+                            self.pane_content(slot) == pane_menu::PaneContent::Visualizer(i)
+                        })
+                    }),
                     frozen: pane.is_some_and(|i| self.panes[i].is_frozen()),
                     pane,
                     name,
-                    color: pane
-                        .map(|i| self.mixer_color(Some(i)))
-                        .unwrap_or(self.theme.muted),
+                    color: self.clip_track_color(track, pane),
                 }
             })
             .collect::<Vec<_>>();

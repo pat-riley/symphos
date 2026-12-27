@@ -931,7 +931,7 @@ fn empty_state(ui: &mut egui::Ui, preset: bool, search: bool) {
 }
 
 pub(crate) struct TrackHeader {
-    pub hidden: bool,
+    pub visible: bool,
     pub frozen: bool,
     pub pane: Option<usize>,
     pub name: String,
@@ -1042,6 +1042,7 @@ impl Library {
             .filter(|p| track_area.contains(*p));
 
         let width = (area.width() / (columns + 1) as f32 - gap).clamp(115., 160.);
+        let track_width = columns as f32 * (width + gap);
         let mapping = crate::midi::remote::active(ui);
         let height = if mapping || self.view == GridView::Text {
             24.
@@ -1078,10 +1079,7 @@ impl Library {
         }
         let footer = if rows < ROWS { 26. } else { 0. };
         let mut action = None;
-        let slot_fill = ui
-            .visuals()
-            .panel_fill
-            .lerp_to_gamma(ui.visuals().text_color(), 0.055);
+        let panel_fill = ui.visuals().panel_fill;
         let divider = ui
             .visuals()
             .extreme_bg_color
@@ -1131,9 +1129,8 @@ impl Library {
                         ui.ctx().request_repaint();
                     }
                 }
-                let right = columns as f32 * (width + gap);
                 let full_width =
-                    (right + if columns < COLS { width } else { 0. }).max(area.width());
+                    (track_width + if columns < COLS { width } else { 0. }).max(area.width());
                 ui.set_min_size(Vec2::new(full_width, rows as f32 * pitch - gap + footer));
                 if let Some(r) = reveal_row {
                     let center =
@@ -1160,6 +1157,15 @@ impl Library {
                         egui::style::ScrollAnimation::none(),
                     );
                 }
+                let drop_area = (columns < COLS).then(|| {
+                    Rect::from_min_max(
+                        egui::pos2(origin.x + track_width, ui.clip_rect().top()),
+                        egui::pos2(origin.x + full_width, ui.clip_rect().bottom()),
+                    )
+                });
+                if let Some(rect) = drop_area {
+                    ui.painter().rect_filled(rect, 0., panel_fill);
+                }
                 let bottom = origin.y + rows as f32 * pitch;
                 if bottom < area.bottom() {
                     let tail = Rect::from_min_max(
@@ -1175,8 +1181,10 @@ impl Library {
                         );
                     }
                     if columns < COLS {
-                        let rect =
-                            Rect::from_min_max(egui::pos2(origin.x + right, bottom), tail.max);
+                        let rect = Rect::from_min_max(
+                            egui::pos2(origin.x + track_width, bottom),
+                            tail.max,
+                        );
                         let response =
                             ui.interact(rect, ui.id().with("append-below"), Sense::hover());
                         if let Some(a) =
@@ -1208,10 +1216,9 @@ impl Library {
                     }
                     if columns < COLS && (first..last).contains(&r) {
                         let rect = Rect::from_min_size(
-                            egui::pos2(origin.x + right, y),
-                            Vec2::new(full_width - right, height),
+                            egui::pos2(origin.x + track_width, y),
+                            Vec2::new(full_width - track_width, pitch),
                         );
-                        ui.painter().rect_filled(rect, 0., row_fill(ui, r));
                         let response =
                             ui.interact(rect, ui.id().with(("add-track", r)), Sense::click());
                         if response.secondary_clicked() {
@@ -1233,22 +1240,17 @@ impl Library {
                         }
                     }
                 }
-                if columns < COLS {
-                    let hint = Rect::from_min_max(
-                        egui::pos2(origin.x + right, ui.clip_rect().top()),
-                        egui::pos2(origin.x + full_width, ui.clip_rect().bottom()),
+                if let Some(hint) = drop_area.map(|rect| rect.intersect(ui.clip_rect()))
+                    && hint.width() > 100.
+                    && !egui::DragAndDrop::has_any_payload(ui.ctx())
+                {
+                    ui.painter().text(
+                        hint.center(),
+                        egui::Align2::CENTER_CENTER,
+                        "Drop visualizer here",
+                        FontId::proportional(11.),
+                        ui.visuals().weak_text_color(),
                     );
-                    if hint.intersect(ui.clip_rect()).width() > 100.
-                        && !egui::DragAndDrop::has_any_payload(ui.ctx())
-                    {
-                        ui.painter().text(
-                            hint.intersect(ui.clip_rect()).center(),
-                            egui::Align2::CENTER_CENTER,
-                            "Drop visualizer here",
-                            FontId::proportional(11.),
-                            ui.visuals().weak_text_color(),
-                        );
-                    }
                 }
             });
         let offset = scroll.state.offset;
@@ -1262,12 +1264,12 @@ impl Library {
                 .intersect(ui.clip_rect()),
         );
         if columns < COLS {
-            let x = bounds.left() + columns as f32 * (width + gap) - offset.x;
+            let x = bounds.left() + track_width - offset.x;
             let add = Rect::from_min_max(
                 egui::pos2(x, bounds.top()),
-                egui::pos2(area.right().max(x + width), bounds.top() + header),
+                egui::pos2(area.right().max(x + width), area.top()),
             );
-            titles.painter().rect_filled(add, 0., slot_fill);
+            titles.painter().rect_filled(add, 0., panel_fill);
             let resp = titles.interact(add, titles.id().with("new-track"), Sense::hover());
             if let Some(a) = clip_drop(&titles, &resp, add, columns, book, self.dragged_kind) {
                 action = Some(a);
@@ -1281,11 +1283,7 @@ impl Library {
             if edit_track != Some(c) && !titles.is_rect_visible(rect) {
                 continue;
             }
-            let title = if h.hidden {
-                format!("{}  ◇  {}", c + 1, h.name)
-            } else {
-                format!("{}  {}", c + 1, h.name)
-            };
+            let title = format!("{}  {}", c + 1, h.name);
             if edit_track == Some(c) {
                 let response =
                     titles.interact(rect, titles.id().with(("track-header", c)), Sense::click());
@@ -1295,16 +1293,53 @@ impl Library {
                 }
                 continue;
             }
-            let response = track_title(&titles, rect, c, &title, h.color);
+            let mut label = rect;
+            if !mapping && h.pane.is_some() {
+                label.max.x -= 24.;
+            }
+            let response = track_title(&titles, rect, label, c, &title, h.color);
             if crate::midi::remote::active(&titles) {
                 crate::midi::remote::target(&titles, rect, crate::midi::remote::Target::Select(c));
                 continue;
             }
-            let response = if h.hidden {
-                response.on_hover_text("Pane closed · Click to reopen without restarting the clip")
-            } else {
-                response
-            };
+            if let Some(pane) = h.pane {
+                let eye = Rect::from_center_size(
+                    rect.right_center() - Vec2::new(13., 0.),
+                    Vec2::splat(22.),
+                );
+                let visibility = titles
+                    .interact(
+                        eye,
+                        titles.id().with(("track-eye", &book.tracks[c].pane)),
+                        Sense::click(),
+                    )
+                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                let ink = track_ink(h.color);
+                if visibility.hovered() || visibility.has_focus() {
+                    titles
+                        .painter()
+                        .rect_filled(eye, 3., ink.gamma_multiply(0.14));
+                }
+                icons::browser_icon(
+                    &titles,
+                    eye,
+                    Icon::Eye,
+                    if h.visible {
+                        ink
+                    } else {
+                        ink.linear_multiply(0.35)
+                    },
+                );
+                #[cfg(test)]
+                ui.data_mut(|d| d.insert_temp(egui::Id::new(("scene-track-eye", c)), eye));
+                let label = if h.visible { "Hide pane" } else { "Show pane" };
+                visibility.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label)
+                });
+                if visibility.help_text(label).clicked() {
+                    action = Some(Action::SetTrackPaneVisible(pane, !h.visible));
+                }
+            }
             #[cfg(test)]
             ui.data_mut(|d| d.insert_temp(egui::Id::new(("scene-track", c)), rect));
             if response.clicked() || response.secondary_clicked() {
@@ -1324,11 +1359,12 @@ impl Library {
                 );
             }
             crate::dropdown::context_popup(ui, egui::Popup::context_menu(&response)).show(|ui| {
-                if h.hidden
-                    && let Some(i) = h.pane
-                    && ui.button("Show pane").clicked()
+                if let Some(i) = h.pane
+                    && ui
+                        .button(if h.visible { "Hide pane" } else { "Show pane" })
+                        .clicked()
                 {
-                    action = Some(Action::SelectTrack(i));
+                    action = Some(Action::SetTrackPaneVisible(i, !h.visible));
                     ui.close();
                 }
                 if let Some(index) = h.pane
@@ -1343,6 +1379,15 @@ impl Library {
                 }
                 ui.separator();
                 self.view_menu(ui);
+                crate::dropdown::menu_separator(ui);
+                ui.small("Default clip color");
+                if let Some(color) = crate::signals::ui::color_palette(ui, h.color) {
+                    action = Some(Action::TrackColor(c, Some(color)));
+                }
+                if ui.button("Automatic color").clicked() {
+                    action = Some(Action::TrackColor(c, None));
+                    ui.close();
+                }
             });
             if let Some(index) = h.pane {
                 response.dnd_set_drag_payload(crate::workspace_ui::DragPayload::Mixer(Some(index)));
@@ -1412,7 +1457,7 @@ impl Library {
             let mut master_title = head;
             master_title.max.x -= 26.;
             ui.painter().rect_filled(head, 0., master);
-            let response = track_title(ui, master_title, COLS, "Master", master);
+            let response = track_title(ui, master_title, master_title, COLS, "Master", master);
             crate::dropdown::context_popup(ui, egui::Popup::context_menu(&response))
                 .show(|ui| self.view_menu(ui));
             response.dnd_set_drag_payload(crate::workspace_ui::DragPayload::Mixer(None));
@@ -1699,13 +1744,18 @@ impl Library {
         }
         let body = Rect::from_min_max(area.min, bounds.max);
         let painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(body));
+        let track_right =
+            (area.left() + track_width - offset.x - gap).clamp(area.left(), area.right());
+        let track_range = egui::Rangef::new(area.left(), track_right);
+        let active_ranges = [track_range, master_rect.x_range()];
         let accent = ui.visuals().selection.bg_fill;
         for &r in &self.row_selection.rows {
             let y = area.top() + r as f32 * pitch - offset.y;
-            let rect =
-                Rect::from_min_size(egui::pos2(body.left(), y), Vec2::new(body.width(), height));
-            painter.rect_filled(rect, 0., accent.gamma_multiply(0.10));
-            painter.rect_stroke(rect, 0., Stroke::new(1., accent), egui::StrokeKind::Inside);
+            for range in active_ranges.into_iter().filter(|range| range.span() > 0.) {
+                let rect = Rect::from_x_y_ranges(range, y..=y + height);
+                painter.rect_filled(rect, 0., accent.gamma_multiply(0.10));
+                painter.rect_stroke(rect, 0., Stroke::new(1., accent), egui::StrokeKind::Inside);
+            }
         }
         // Resolve after all rows, including when the source scrolled out of view.
         if let Some(drag) = egui::DragAndDrop::payload::<MasterDrag>(ui.ctx())
@@ -1720,11 +1770,9 @@ impl Library {
             let top = area.top() - offset.y - gap / 2.;
             let boundary = (((p.y - top) / pitch).round() as usize).min(rows);
             let y = (top + boundary as f32 * pitch).clamp(area.top() + 1., area.bottom() - 1.);
-            painter.hline(
-                body.x_range(),
-                y,
-                Stroke::new(2., ui.visuals().text_color()),
-            );
+            for range in active_ranges.into_iter().filter(|range| range.span() > 0.) {
+                painter.hline(range, y, Stroke::new(2., ui.visuals().text_color()));
+            }
             if ui.input(|i| i.pointer.button_released(egui::PointerButton::Primary)) {
                 egui::DragAndDrop::clear_payload(ui.ctx());
                 action = Some(Action::EditRow(drag.0, RowCommand::Drop { boundary, copy }));
@@ -2093,14 +2141,29 @@ fn paint_empty(ui: &egui::Ui, rect: Rect, shade: Color32, divider: Color32) {
     );
 }
 
-fn track_title(ui: &egui::Ui, rect: Rect, column: usize, title: &str, color: Color32) -> Response {
-    ui.painter().rect_filled(rect, 0., color);
-    let ink = if color.intensity() > 0.43 {
+fn track_ink(color: Color32) -> Color32 {
+    if color.intensity() > 0.43 {
         Color32::BLACK
     } else {
         Color32::WHITE
-    };
-    crate::workspace_ui::strip_title(ui, rect.shrink2(Vec2::new(8., 0.)), title.to_owned(), ink);
+    }
+}
+
+fn track_title(
+    ui: &egui::Ui,
+    rect: Rect,
+    label: Rect,
+    column: usize,
+    title: &str,
+    color: Color32,
+) -> Response {
+    ui.painter().rect_filled(rect, 0., color);
+    crate::workspace_ui::strip_title(
+        ui,
+        label.shrink2(Vec2::new(8., 0.)),
+        title.to_owned(),
+        track_ink(color),
+    );
     ui.interact(
         rect,
         ui.id().with(("track-header", column)),
@@ -2217,7 +2280,7 @@ mod grid_tests {
             book.put(cell(i % 2, i / 2), clip.clone()).unwrap();
         }
         let headers = ["a", "b"].map(|name| TrackHeader {
-            hidden: false,
+            visible: true,
             frozen: false,
             pane: None,
             name: name.into(),

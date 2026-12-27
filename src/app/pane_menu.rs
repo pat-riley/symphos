@@ -214,7 +214,7 @@ impl SymphosApp {
         if self.studio.master_view || !delete {
             return false;
         }
-        if focus == egui::Id::new("master-preview-focus") && self.studio.master_pane.is_some() {
+        if focus == master_pane::monitor_focus() && self.studio.master_pane.is_some() {
             self.studio.master_pane = None;
         } else if let Some(index) = self
             .canvas_layout()

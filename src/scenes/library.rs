@@ -831,7 +831,7 @@ mod tests {
                 |ui| {
                     let grid = Launcher::from_book(book, &book.current().unwrap().state);
                     let h = TrackHeader {
-                        hidden: false,
+                        visible: true,
                         pane: Some(0),
                         frozen: false,
                         name: "Lead".into(),

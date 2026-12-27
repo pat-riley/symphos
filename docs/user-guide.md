@@ -545,7 +545,7 @@ and choose a response to filter the audio or create a macro modulation signal.
 Click a colored channel header to open its inspector. To keep the final image
 visible alongside sources, drag the Master strip from Mixer to a canvas edge
 or drop it onto an existing pane. Scenes, Signals, Macros, Mixer, and Export share one dock height.
-Drag its top edge to resize it. Pull below its minimum height to close it.
+Drag its top edge to resize it. Click the active tab to close the dock.
 Reopening any tab restores the last height you set. Clicking a channel
 shows its right inspector; clicking a visual pane returns to component settings.
 The top-left plus button opens the component browser. Click an instrument or

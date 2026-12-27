@@ -353,7 +353,7 @@ fn clone_verified(_: &Path, _: &Path, _: &AssetRef) -> io::Result<bool> {
 }
 
 #[cfg(target_os = "macos")]
-fn publish_file(from: &Path, to: &Path) -> io::Result<()> {
+pub(crate) fn publish_file(from: &Path, to: &Path) -> io::Result<()> {
     // renamex_np supports no-clobber atomic rename even on external volumes
     // that don't support hard links, such as exFAT.
     use std::{ffi::CString, os::unix::ffi::OsStrExt};

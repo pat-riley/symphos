@@ -1,6 +1,6 @@
 #import <AVFoundation/AVFoundation.h>
 #import <AppKit/AppKit.h>
-#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+
 #include <string.h>
 
 @interface SymphosRecorder : NSObject
@@ -23,14 +23,36 @@
 static void report(char *error, size_t size, NSString *message) {
     if (error && size) snprintf(error, size, "%s", (message ?: @"Recording failed").UTF8String);
 }
-char *symphos_record_choose(void) {
-    NSSavePanel *panel = [NSSavePanel savePanel];
-    panel.title = @"Record Visualizer";
-    panel.allowedContentTypes = @[UTTypeMPEG4Movie];
-    panel.nameFieldStringValue = @"Symphos performance.mp4";
-    panel.canCreateDirectories = YES;
-    if ([panel runModal] != NSModalResponseOK) return NULL;
-    return strdup(panel.URL.path.UTF8String);
+static NSString *const RecordingFolder = @"SymphosRecordingFolder";
+char *symphos_record_folder(int choose) {
+    @autoreleasepool {
+        NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
+        NSString *folder = [prefs stringForKey:RecordingFolder] ?:
+            NSSearchPathForDirectoriesInDomains(NSMoviesDirectory, NSUserDomainMask, YES).firstObject;
+        if (choose) {
+            NSOpenPanel *panel = [NSOpenPanel openPanel];
+            panel.title = @"Choose Recording Folder";
+            panel.prompt = @"Choose Folder";
+            panel.canChooseFiles = NO;
+            panel.canChooseDirectories = YES;
+            panel.canCreateDirectories = YES;
+            panel.allowsMultipleSelection = NO;
+            if (folder) panel.directoryURL = [NSURL fileURLWithPath:folder isDirectory:YES];
+            if ([panel runModal] != NSModalResponseOK || !panel.URL) return NULL;
+            folder = panel.URL.path;
+            [prefs setObject:folder forKey:RecordingFolder];
+        }
+        return folder ? strdup(folder.UTF8String) : NULL;
+    }
+}
+char *symphos_record_name(void) {
+    @autoreleasepool {
+        NSDateFormatter *formatter = [NSDateFormatter new];
+        formatter.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+        formatter.dateFormat = @"yyyy-MM-dd HH.mm.ss";
+        NSString *stamp = [formatter stringFromDate:NSDate.date];
+        return strdup([@"Symphos " stringByAppendingString:stamp].UTF8String);
+    }
 }
 void *symphos_record_open(const char *path, int width, int height, int fps, int rate, int hevc, uint64_t bitrate, char *error, size_t size) {
     @autoreleasepool {

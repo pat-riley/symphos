@@ -422,11 +422,7 @@ impl SymphosApp {
         self.studio.remote = Default::default();
         self.studio.pane_views.clear();
         self.studio.pane_previews.clear();
-        if self.output.follow {
-            self.recording.transition(self.scene_fade());
-        } else {
-            self.recording.stop();
-        }
+        self.recording.transition(self.scene_fade());
         self.output.transition(self.scene_fade());
         self.studio.clips.invalidate = true;
         if let Some(midi) = &self.midi_runtime {
@@ -532,6 +528,7 @@ impl SymphosApp {
                 | Action::Row(_)
                 | Action::EditRow(..)
                 | Action::SelectTrack(_)
+                | Action::SetTrackPaneVisible(..)
                 | Action::SelectRow
                 | Action::AddRow
                 | Action::DeleteRow(_)
@@ -545,6 +542,7 @@ impl SymphosApp {
                 | Action::PasteAt(_)
                 | Action::RenameClip(..)
                 | Action::RenameTrack(..)
+                | Action::TrackColor(..)
                 | Action::EditTrackName(_)
                 | Action::EditRowName(_)
                 | Action::RenameRow(..)
@@ -615,6 +613,36 @@ impl SymphosApp {
                 self.studio.inspecting_mix = false;
                 return;
             }
+            Action::SetTrackPaneVisible(i, visible) => {
+                if !self
+                    .tiles
+                    .as_ref()
+                    .is_some_and(|tree| tree.ids().contains(&i))
+                {
+                    return;
+                }
+                self.begin_edit(true);
+                if visible {
+                    self.reveal_pane(i);
+                    self.selected_pane = i;
+                    self.pane_highlighted = true;
+                    self.studio.inspecting_scene = false;
+                    self.studio.inspecting_mix = false;
+                    self.inspecting_signal = false;
+                    self.inspecting_macro = None;
+                } else {
+                    let slots = self
+                        .canvas_layout()
+                        .map_or_else(Vec::new, |tree| tree.ids());
+                    for slot in slots {
+                        if self.pane_content(slot) == pane_menu::PaneContent::Visualizer(i) {
+                            self.close_pane(slot);
+                        }
+                    }
+                }
+                self.finish_edit();
+                return;
+            }
             Action::Master => {
                 let open = self.sidebar_open;
                 self.inspect_mix(None);
@@ -658,6 +686,19 @@ impl SymphosApp {
             Action::RenameTrack(id, name) => {
                 if let Some(pane) = self.panes.iter_mut().find(|p| p.instance_id() == id) {
                     pane.rename_channel(&name);
+                }
+                return;
+            }
+            Action::TrackColor(column, color) => {
+                let current = self
+                    .scenes
+                    .launcher
+                    .as_ref()
+                    .and_then(|grid| grid.tracks.get(column));
+                if current.is_some_and(|track| track.color != color) {
+                    self.begin_edit(true);
+                    self.scenes.launcher.as_mut().unwrap().tracks[column].color = color;
+                    self.finish_edit();
                 }
                 return;
             }
@@ -1483,6 +1524,19 @@ impl SymphosApp {
         self.pane_highlighted = true;
     }
 
+    fn toggle_focused_panel_fullscreen(&mut self, ctx: &egui::Context, now: Instant) {
+        if self.studio.master_view {
+            self.studio.master_view = false;
+        } else if self.panel_fullscreen.is_none()
+            && self.studio.master_pane.is_some()
+            && ctx.memory(|m| m.has_focus(master_pane::monitor_focus()))
+        {
+            self.studio.master_view = true;
+        } else if self.tiles.is_some() {
+            self.toggle_panel_fullscreen(self.selected_pane, now);
+        }
+    }
+
     fn inspect_panel(&mut self, index: usize) {
         self.studio.inspecting_mix = false;
         self.studio.inspecting_scene = false;
@@ -1717,6 +1771,7 @@ impl SymphosApp {
         }
         if self.tiles.is_none() {
             match crate::shortcuts::take_action(ctx, self.manager.modal_open()) {
+                Some(Action::PanelFullscreen) => self.toggle_focused_panel_fullscreen(ctx, now),
                 Some(Action::Fullscreen) => self.toggle_fullscreen(ctx),
                 Some(Action::Help) => self.help_open = !self.help_open,
                 Some(Action::Browser) => {
@@ -1766,7 +1821,7 @@ impl SymphosApp {
             Some(Action::Browser) => self.menu_action(ctx, crate::project_menu::Action::Components),
             Some(Action::Sidebar) => self.menu_action(ctx, crate::project_menu::Action::Inspector),
             Some(Action::Inspect) => self.inspect_panel(self.selected_pane),
-            Some(Action::PanelFullscreen) => self.toggle_panel_fullscreen(self.selected_pane, now),
+            Some(Action::PanelFullscreen) => self.toggle_focused_panel_fullscreen(ctx, now),
             Some(Action::Fullscreen) => self.toggle_fullscreen(ctx),
             Some(Action::Help) => self.help_open = !self.help_open,
             Some(Action::Bindings) => self.show_shortcuts = true,
@@ -1866,9 +1921,7 @@ impl SymphosApp {
                 .max_rect(rect),
         );
         child.set_clip_rect(rect.intersect(ui.clip_rect()));
-        child.spacing_mut().interact_size.y = 24.0;
-        child.spacing_mut().item_spacing.x = 6.0;
-        child.spacing_mut().button_padding = Vec2::new(6.0, 3.0);
+        workspace_ui::pane_header_spacing(&mut child);
         child.visuals_mut().override_text_color = Some(contrasting_color(
             self.background.sample([0.5, 0.0]),
             self.theme.foreground,
@@ -1902,7 +1955,7 @@ impl SymphosApp {
         });
         #[cfg(test)]
         child.data_mut(|d| d.insert_temp(egui::Id::new(("test-pane-canvas", index)), canvas));
-        let aspect = self.recording.canvas();
+        let aspect = self.recording.master_aspect();
         let pixels_per_point = child.ctx().pixels_per_point();
         if content == pane_menu::PaneContent::Master {
             let preview = self
@@ -2814,19 +2867,16 @@ impl SymphosApp {
                     sidebar: None,
                     help: None,
                 };
-                if let Some(bar_rect) = resize_performance_dock(
+                let bar_rect = resize_performance_dock(
                     ui,
                     &mut layout,
                     &mut self.dock_height,
                     DockKind::Macros,
                     &self.theme,
                     self.appearance.show_panel_gaps,
-                ) {
-                    panel_rect = layout.dashboard;
-                    self.scene_macro_bar(ui, bar_rect);
-                } else {
-                    self.fullscreen_macros = false;
-                }
+                );
+                panel_rect = layout.dashboard;
+                self.scene_macro_bar(ui, bar_rect);
             }
             self.scene_library.canvas = Some(panel_rect);
             self.pane(ui, index, panel_rect, snapshot);
@@ -3176,6 +3226,7 @@ impl SymphosApp {
                 "Scenes",
                 "Launch and arrange scenes",
                 tab_width,
+                None,
             )
             .clicked()
             {
@@ -3187,6 +3238,7 @@ impl SymphosApp {
                 "Signals",
                 "Audio routing, responses, LFOs and MIDI · Ctrl + Shift + B",
                 tab_width,
+                None,
             )
             .clicked()
             {
@@ -3198,6 +3250,7 @@ impl SymphosApp {
                 "Macros",
                 "Show / hide Macros · Ctrl + Shift + M",
                 tab_width,
+                None,
             )
             .clicked()
             {
@@ -3209,6 +3262,7 @@ impl SymphosApp {
                 "Mixer",
                 "Mix layers and Master output",
                 tab_width,
+                None,
             )
             .clicked()
             {
@@ -3224,17 +3278,11 @@ impl SymphosApp {
                     "Preview clean output"
                 },
                 tab_width,
+                self.recording.tab_badge(&self.theme),
             )
             .clicked()
             {
                 self.toggle_export();
-            }
-            if self.recording.active() {
-                ui.painter().circle_filled(
-                    dock_rect.right_top() + egui::vec2(-6., 6.),
-                    3.5,
-                    Color32::from_rgb(255, 72, 62),
-                );
             }
         });
         signals_open = self
@@ -3263,7 +3311,7 @@ impl SymphosApp {
         } else {
             None
         };
-        let dock = active_dock.and_then(|kind| {
+        let dock = active_dock.map(|kind| {
             resize_performance_dock(
                 ui,
                 &mut layout,
@@ -3273,26 +3321,21 @@ impl SymphosApp {
                 show_gaps,
             )
         });
-        // An open dock draws its own inset. Without one, line up the canvas
-        // (or help panel) with the browser, including the frame it collapses.
+        // An open dock draws its own inset. With the dock closed, line up the
+        // canvas (or help panel) with the browser.
         if dock.is_none() {
             layout.dashboard.max.y -= gap;
             if let Some(help) = &mut layout.help {
                 *help = help.translate(-Vec2::Y * gap);
             }
         }
-        if let Some(kind) = active_dock {
-            match (kind, dock) {
-                (DockKind::Scenes, Some(dock)) => self.scenes_dock(ui, dock),
-                (DockKind::Scenes, None) => self.toggle_scenes(),
-                (DockKind::Signals, Some(dock)) => self.signals_dock(ui, dock, snapshot),
-                (DockKind::Macros, Some(dock)) => self.scene_macro_bar(ui, dock),
-                (DockKind::Mixer, Some(dock)) => self.mixer_dock(ui, dock),
-                (DockKind::Export, Some(dock)) => self.export_dock(ui, dock, snapshot),
-                (DockKind::Signals, None) => self.toggle_signals(),
-                (DockKind::Macros, None) => self.toggle_macros(),
-                (DockKind::Mixer, None) => self.toggle_mixer(),
-                (DockKind::Export, None) => self.toggle_export(),
+        if let Some((kind, dock)) = active_dock.zip(dock) {
+            match kind {
+                DockKind::Scenes => self.scenes_dock(ui, dock),
+                DockKind::Signals => self.signals_dock(ui, dock, snapshot),
+                DockKind::Macros => self.scene_macro_bar(ui, dock),
+                DockKind::Mixer => self.mixer_dock(ui, dock),
+                DockKind::Export => self.export_dock(ui, dock, snapshot),
             }
         }
         if let Some(sidebar_rect) = layout.sidebar {
@@ -3847,13 +3890,19 @@ impl eframe::App for SymphosApp {
                 self.finish_edit();
             }
         }
-        self.performance.master = self.recording.preview_metrics().or_else(|| {
-            self.studio
-                .master_preview
-                .as_ref()
-                .unwrap_or(&self.output)
-                .metrics()
-        });
+        self.performance.master = self
+            .recording
+            .source
+            .is_none()
+            .then(|| self.recording.preview_metrics())
+            .flatten()
+            .or_else(|| {
+                self.studio
+                    .master_preview
+                    .as_ref()
+                    .unwrap_or(&self.output)
+                    .metrics()
+            });
         self.performance.show(
             ui.ctx(),
             self.render_fps
@@ -6050,7 +6099,7 @@ mod workspace_interaction_tests {
     }
 
     #[test]
-    fn bottom_tabs_share_the_dock_height_and_dragging_below_minimum_closes_it() {
+    fn bottom_docks_stay_open_and_resize_after_dragging_past_minimum() {
         let mut app = app();
         let ctx = egui::Context::default();
         let now = Instant::now();
@@ -6094,6 +6143,7 @@ mod workspace_interaction_tests {
         assert_eq!(session.macros_height, saved_height);
 
         for (tab, id) in [
+            ("Scenes", "scenes-resize"),
             ("Macros", "macros-resize"),
             ("Mixer", "mixer-resize"),
             ("Export", "export-resize"),
@@ -6131,18 +6181,56 @@ mod workspace_interaction_tests {
                 vec![egui::Event::PointerMoved(past_minimum)],
             );
             let minimum_canvas_bottom = app.scene_library.canvas.unwrap().bottom();
-            let collapsed = past_minimum + Vec2::new(0.0, DOCK_COLLAPSE_OVERSHOOT);
+            let overdrag = past_minimum + Vec2::new(0.0, 80.0);
             workspace_frame(
                 &mut app,
                 &ctx,
                 now,
-                vec![egui::Event::PointerMoved(collapsed)],
+                vec![egui::Event::PointerMoved(overdrag)],
             );
-            assert!(app.scene_library.canvas.unwrap().bottom() > minimum_canvas_bottom + 100.0);
-            assert!(!app.signal_ui.lock().unwrap().show_signals);
-            assert!(!app.scene_macros.open && !app.studio.mixer && !app.recording.open);
-            workspace_frame(&mut app, &ctx, now, vec![button(collapsed, false)]);
-            assert_eq!(app.dock_height, saved_height);
+            assert_eq!(
+                app.scene_library.canvas.unwrap().bottom(),
+                minimum_canvas_bottom
+            );
+            let reverse = overdrag - Vec2::new(0.0, 20.0);
+            workspace_frame(
+                &mut app,
+                &ctx,
+                now,
+                vec![egui::Event::PointerMoved(reverse)],
+            );
+            assert_eq!(
+                app.scene_library.canvas.unwrap().bottom(),
+                minimum_canvas_bottom - 20.0
+            );
+            workspace_frame(
+                &mut app,
+                &ctx,
+                now,
+                vec![egui::Event::PointerMoved(overdrag), button(overdrag, false)],
+            );
+            assert_eq!(app.dock_height, MIN_PERFORMANCE_DOCK_HEIGHT);
+            workspace_frame(&mut app, &ctx, now, vec![]);
+            let grip = tab_grip(id);
+            let hovered =
+                workspace_frame(&mut app, &ctx, now, vec![egui::Event::PointerMoved(grip)]);
+            assert_eq!(
+                hovered.platform_output.cursor_icon,
+                egui::CursorIcon::ResizeVertical,
+                "{tab} grip at {grip:?}"
+            );
+            workspace_frame(
+                &mut app,
+                &ctx,
+                now,
+                vec![egui::Event::PointerMoved(grip), button(grip, true)],
+            );
+            let raised = grip - Vec2::new(0.0, saved_height - MIN_PERFORMANCE_DOCK_HEIGHT);
+            workspace_frame(&mut app, &ctx, now, vec![egui::Event::PointerMoved(raised)]);
+            workspace_frame(&mut app, &ctx, now, vec![button(raised, false)]);
+            assert_eq!(app.dock_height, saved_height, "{tab}");
+            click_tab(&mut app, tab);
+            assert!(app.scene_library.canvas.unwrap().bottom() > minimum_canvas_bottom);
             click_tab(&mut app, tab);
             assert_eq!(
                 app.scene_library.canvas.unwrap().bottom(),
@@ -8069,6 +8157,7 @@ fn dock_toggle(
     label: &str,
     description: &str,
     width: f32,
+    badge: Option<(String, Color32)>,
 ) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(
         Vec2::new(width, crate::global_bar::DOCK_CONTROL_HEIGHT),
@@ -8118,12 +8207,27 @@ fn dock_toggle(
         egui::TextStyle::Button,
     );
     let center = rect.center();
-    icons::paint_dock_icon(
-        ui,
-        Rect::from_center_size(Pos2::new(center.x, rect.top() + 23.0), Vec2::splat(26.0)),
-        icon,
-        color,
-    );
+    let icon_center = Pos2::new(center.x, rect.top() + 23.);
+    if let Some((status, color)) = badge {
+        if width >= 78. {
+            ui.painter_at(rect).text(
+                icon_center,
+                egui::Align2::CENTER_CENTER,
+                status,
+                FontId::monospace(11.),
+                color,
+            );
+        } else {
+            ui.painter_at(rect).circle_filled(icon_center, 5., color);
+        }
+    } else {
+        icons::paint_dock_icon(
+            ui,
+            Rect::from_center_size(icon_center, Vec2::splat(26.0)),
+            icon,
+            color,
+        );
+    }
     ui.painter_at(rect).galley(
         Pos2::new(
             center.x - galley.size().x * 0.5,
@@ -8424,7 +8528,6 @@ impl DockKind {
 }
 
 const MIN_PERFORMANCE_DOCK_HEIGHT: f32 = 256.0;
-const DOCK_COLLAPSE_OVERSHOOT: f32 = 32.0;
 
 /// Center the resize guide between the canvas and the visible dock edge.
 fn resize_performance_dock(
@@ -8434,7 +8537,7 @@ fn resize_performance_dock(
     kind: DockKind,
     theme: &AppTheme,
     show_gaps: bool,
-) -> Option<Rect> {
+) -> Rect {
     let bottom = layout
         .help
         .map_or(layout.dashboard.bottom(), |r| r.bottom());
@@ -8442,7 +8545,38 @@ fn resize_performance_dock(
     let minimum = MIN_PERFORMANCE_DOCK_HEIGHT.min(maximum);
     let id = egui::Id::new(kind.id());
     let height = requested.clamp(minimum, maximum);
-    let center = bottom - height + if show_gaps { 1.0 } else { 0.0 };
+    let drag_id = id.with("origin");
+    let mut display_height = height;
+    // egui resolves input against the previous frame. Apply it before registering
+    // the next hit target so the grip stays on the visible divider as it moves.
+    if let Some(response) = ui.ctx().read_response(id) {
+        if response.drag_started()
+            && let Some(origin) = ui.input(|i| i.pointer.press_origin())
+        {
+            ui.data_mut(|d| d.insert_temp(drag_id, (height, origin.y)));
+        }
+        let drag_origin = ui.data(|d| d.get_temp::<(f32, f32)>(drag_id));
+        if response.double_clicked() {
+            *requested = workspace::default_macros_height();
+            display_height = requested.clamp(minimum, maximum);
+        } else if (response.dragged() || response.drag_stopped())
+            && let Some((start_height, start_y)) = drag_origin
+            && let Some(pointer) = response.interact_pointer_pos()
+        {
+            let dragged_height = start_height - (pointer.y - start_y);
+            display_height = dragged_height.clamp(minimum, maximum);
+            if response.drag_stopped() {
+                *requested = display_height.max(MIN_PERFORMANCE_DOCK_HEIGHT);
+            } else if display_height != dragged_height {
+                // Keep the grip responsive when the pointer reverses at a limit.
+                ui.data_mut(|d| d.insert_temp(drag_id, (display_height, pointer.y)));
+            }
+        }
+        if response.drag_stopped() {
+            ui.data_mut(|d| d.remove::<(f32, f32)>(drag_id));
+        }
+    }
+    let center = bottom - display_height + if show_gaps { 1.0 } else { 0.0 };
     let grip = Rect::from_min_max(
         Pos2::new(layout.dashboard.left(), center - 4.0),
         Pos2::new(layout.dashboard.right(), center + 4.0),
@@ -8451,38 +8585,9 @@ fn resize_performance_dock(
         .interact(grip, id, Sense::click_and_drag())
         .on_hover_and_drag_cursor(egui::CursorIcon::ResizeVertical)
         .help_text(format!(
-            "Drag to resize {} · pull below its minimum to collapse · double-click to reset",
+            "Drag to resize {} · double-click to reset",
             kind.label()
         ));
-    let drag_id = id.with("origin");
-    if response.drag_started()
-        && let Some(origin) = ui.input(|i| i.pointer.press_origin())
-    {
-        ui.data_mut(|d| d.insert_temp(drag_id, (height, origin.y)));
-    }
-    let drag_origin = ui.data(|d| d.get_temp::<(f32, f32)>(drag_id));
-    let mut display_height = height;
-    if response.double_clicked() {
-        *requested = workspace::default_macros_height();
-        display_height = requested.clamp(minimum, maximum);
-    } else if (response.dragged() || response.drag_stopped())
-        && let Some((start_height, start_y)) = drag_origin
-        && let Some(pointer) = response.interact_pointer_pos()
-    {
-        let dragged_height = start_height - (pointer.y - start_y);
-        if dragged_height < minimum - DOCK_COLLAPSE_OVERSHOOT {
-            ui.data_mut(|d| d.remove::<(f32, f32)>(drag_id));
-            ui.ctx().stop_dragging();
-            return None;
-        }
-        display_height = dragged_height.clamp(minimum, maximum);
-        if response.drag_stopped() {
-            *requested = display_height.max(MIN_PERFORMANCE_DOCK_HEIGHT);
-        }
-    }
-    if response.drag_stopped() {
-        ui.data_mut(|d| d.remove::<(f32, f32)>(drag_id));
-    }
     let dock = dock_performance(layout, display_height, show_gaps);
     if response.hovered() || response.dragged() {
         let gap = Rect::from_min_max(
@@ -8494,7 +8599,7 @@ fn resize_performance_dock(
         );
         paint_resize_divider(ui, gap, Axis::Vertical, theme.muted.gamma_multiply(0.8));
     }
-    Some(dock)
+    dock
 }
 
 fn paint_pane_frame(ui: &egui::Ui, rect: Rect, theme: &AppTheme, selected: bool) {
@@ -9145,8 +9250,7 @@ mod layout_tests {
                                 kind,
                                 &theme,
                                 true,
-                            )
-                            .unwrap();
+                            );
                             gap = Rect::from_min_max(
                                 layout.dashboard.left_bottom(),
                                 Pos2::new(layout.dashboard.right(), dock.top() + 8.0),

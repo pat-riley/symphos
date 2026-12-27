@@ -163,7 +163,7 @@ renderer resources while in the layer stack but skip frame encoding until
 visible again. The GPU regression exercises all effects on both an opaque
 source and Master, including bypass, combined effects, blend modes and fades.
 
-The output performance readout follows the recorder while a take is running.
+The output performance readout follows the recorder when sharing its frame.
 Its captured FPS measures frames accepted by the encoder over the latest sample
 interval. Outside recording it reports submitted preview frames. Export reports
 encoder, readback and queue misses separately so the source of a recording
@@ -191,10 +191,9 @@ changing it. **Save scene…** stores a reusable scene with an optional
 note. Open **Library** to add a saved or factory scene to the set.
 Save the project to keep the whole sequence.
 
-The audience display and [Export](live-recording.md) share the composed frame.
-With the external display open, it keeps its own canvas until recording starts.
-During a take the audience display follows the movie's dimensions and cadence.
-Unused space is letterboxed. Editor controls stay off the canvas.
+Choose the movie source in [Export](live-recording.md). The audience window
+retains its own source and canvas. It can share a matching Master frame during
+recording. Unused space is letterboxed. Editor controls stay off the canvas.
 
 ## A/B performance looks
 
